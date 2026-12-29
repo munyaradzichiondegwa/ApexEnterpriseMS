@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
-    public record NettingProposal(Guid CompanyAId, Guid CompanyBId, decimal GrossAToB, decimal GrossBToA, decimal NetAmount, Guid PayerCompanyId, List<Guid> TransactionIds);
+    public record NettingProposal(Guid CompanyAId, Guid CompanyBId, decimal GrossAToB, decimal GrossBToA,
+        decimal NetAmount, Guid PayerCompanyId, List<Guid> TransactionIds, string Currency);
 
     /// <summary>
     /// PRD Module 2 (GL including Inter-Company): when Company A invoices Company B (a fellow
@@ -244,12 +245,21 @@ namespace ApexERP.Application.Services
                              (t.FromCompanyId == companyBId && t.ToCompanyId == companyAId)))
                 .ToListAsync(ct);
 
+            if (companyAId == Guid.Empty || companyBId == Guid.Empty || companyAId == companyBId)
+                throw new InvalidOperationException("Netting requires two distinct companies.");
+            var currencies = open.Select(t => (t.Currency ?? string.Empty).Trim().ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (currencies.Length > 1)
+                throw new InvalidOperationException("Inter-company netting cannot aggregate different transaction currencies; settle each currency separately.");
+            var currency = currencies.SingleOrDefault() ?? string.Empty;
+            if (currency.Length > 0 && (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z')))
+                throw new InvalidOperationException("Inter-company netting contains an invalid transaction currency.");
             var aToB = open.Where(t => t.FromCompanyId == companyAId).Sum(t => t.Amount);
             var bToA = open.Where(t => t.FromCompanyId == companyBId).Sum(t => t.Amount);
             var net = Math.Abs(aToB - bToA);
-            var payer = aToB > bToA ? companyBId : companyAId; // whoever owes more, pays the net
-
-            return new NettingProposal(companyAId, companyBId, aToB, bToA, net, payer, open.Select(t => t.Id).ToList());
+            var payer = aToB > bToA ? companyBId : companyAId;
+            return new NettingProposal(companyAId, companyBId, aToB, bToA, net, payer,
+                open.Select(t => t.Id).ToList(), currency);
         }
 
         /// <summary>Posts a single settlement journal in each entity for the net amount, atomically,
@@ -257,66 +267,101 @@ namespace ApexERP.Application.Services
         /// control account (clearing the payable), Cr the bank/clearing account (cash out). In the
         /// payee entity: Dr the bank/clearing account (cash in), Cr the inter-company control
         /// account (clearing the receivable).</summary>
-        public async Task<NettingBatch> ExecuteNettingAsync(Guid companyAId, Guid companyBId, DateTime settlementDate,
+        public Task<NettingBatch> ExecuteNettingAsync(Guid companyAId, Guid companyBId, DateTime settlementDate,
             Guid companyABankAccountId, Guid companyBBankAccountId, CancellationToken ct = default)
         {
-            using var crossTenant = _db.CrossTenantScope();   // reads other companies on purpose (row-level security allows it only here)
-            var proposal = await ProposeNettingAsync(companyAId, companyBId, ct);
-            if (proposal.NetAmount <= 0) throw new InvalidOperationException("No open inter-company balance to net between these entities.");
+            if (companyAId == Guid.Empty || companyBId == Guid.Empty || companyAId == companyBId ||
+                settlementDate == default || companyABankAccountId == Guid.Empty || companyBBankAccountId == Guid.Empty)
+                throw new InvalidOperationException("Two distinct companies, a settlement date and both bank accounts are required.");
 
-            var payerCompanyId = proposal.PayerCompanyId;
-            var payeeCompanyId = payerCompanyId == companyAId ? companyBId : companyAId;
-            var payerBankAccountId = payerCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
-            var payeeBankAccountId = payeeCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
-
-            // The inter-company control account on each side comes from whichever rule governs that
-            // direction; rules are configured both ways when mirror-posting is bidirectional.
-            var payerRule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(r => r.CompanyId == payerCompanyId && r.IsActive, ct)
-                ?? throw new InvalidOperationException($"No inter-company rule configured for company {payerCompanyId}.");
-            var payeeRule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(r => r.CompanyId == payeeCompanyId && r.IsActive, ct)
-                ?? throw new InvalidOperationException($"No inter-company rule configured for company {payeeCompanyId}.");
-
-            var payerJe = await _gl.PostAsync(payerCompanyId, settlementDate, JournalSource.AP,
-                $"Inter-company netting settlement (payer)", $"NET-{settlementDate:yyyyMMdd}",
-                new[]
-                {
-                    new GlLineRequest(payerRule.DefaultReceiverApAccountId, proposal.NetAmount, 0, "USD", 1m, null, "Clear inter-company payable"),
-                    new GlLineRequest(payerBankAccountId, 0, proposal.NetAmount, "USD", 1m, null, "Cash paid in settlement")
-                }, ct);
-
-            var payeeJe = await _gl.PostAsync(payeeCompanyId, settlementDate, JournalSource.AR,
-                $"Inter-company netting settlement (payee)", $"NET-{settlementDate:yyyyMMdd}",
-                new[]
-                {
-                    new GlLineRequest(payeeBankAccountId, proposal.NetAmount, 0, "USD", 1m, null, "Cash received in settlement"),
-                    new GlLineRequest(payeeRule.DefaultSenderArAccountId, 0, proposal.NetAmount, "USD", 1m, null, "Clear inter-company receivable")
-                }, ct);
-
-            var batch = new NettingBatch
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyAId,
-                CompanyAId = companyAId,
-                CompanyBId = companyBId,
-                BatchDate = settlementDate,
-                NetAmount = proposal.NetAmount,
-                PayerCompanyId = payerCompanyId,
-                SettlementJournalEntryIdPayer = payerJe.Id,
-                SettlementJournalEntryIdPayee = payeeJe.Id
-            };
-            _db.NettingBatches.Add(batch);
+                using var crossTenant = _db.CrossTenantScope();
+                var companyIds = new[] { companyAId, companyBId }.OrderBy(x => x).ToArray();
+                // Deterministic lock ordering prevents reciprocal A-to-B / B-to-A netting deadlocks.
+                foreach (var companyId in companyIds)
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"intercompany-netting:{companyIds[0]:N}:{companyIds[1]:N}", token);
 
-            var transactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
-                .Where(t => proposal.TransactionIds.Contains(t.Id)).ToListAsync(ct);
-            foreach (var t in transactions)
-            {
-                t.Status = IntercompanyStatus.Settled;
-                t.NettingBatchId = batch.Id;
-            }
+                var proposal = await ProposeNettingAsync(companyAId, companyBId, token);
+                if (proposal.NetAmount <= 0m || string.IsNullOrWhiteSpace(proposal.Currency))
+                    throw new InvalidOperationException("No open inter-company balance to net between these entities.");
+                var companies = await _db.Companies.IgnoreQueryFilters().Where(x =>
+                    x.Id == companyAId || x.Id == companyBId).ToDictionaryAsync(x => x.Id, token);
+                if (companies.Count != 2)
+                    throw new InvalidOperationException("Both inter-company entities must exist and be accessible.");
+                var currencyA = companies[companyAId].FunctionalCurrency.Trim().ToUpperInvariant();
+                var currencyB = companies[companyBId].FunctionalCurrency.Trim().ToUpperInvariant();
+                if (!string.Equals(currencyA, currencyB, StringComparison.Ordinal) ||
+                    !string.Equals(currencyA, proposal.Currency, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Netting currently requires both entities and all included inter-company transactions to use the same functional currency. Cross-currency netting requires an approved settlement FX workflow.");
 
-            await _db.SaveChangesAsync(ct);
-            return batch;
+                var payerCompanyId = proposal.PayerCompanyId;
+                var payeeCompanyId = payerCompanyId == companyAId ? companyBId : companyAId;
+                var payerBankAccountId = payerCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
+                var payeeBankAccountId = payeeCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
+
+                var payerRule = await _db.InterCompanyRules.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(r => r.CompanyId == payerCompanyId && r.IsActive, token)
+                    ?? throw new InvalidOperationException($"No active inter-company rule configured for payer {payerCompanyId}.");
+                var payeeRule = await _db.InterCompanyRules.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(r => r.CompanyId == payeeCompanyId && r.IsActive, token)
+                    ?? throw new InvalidOperationException($"No active inter-company rule configured for payee {payeeCompanyId}.");
+
+                var payerBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == payerBankAccountId && x.CompanyId == payerCompanyId && x.IsActive && x.IsPostable &&
+                    x.Type == GlAccountType.Asset && x.IsBankAccount, token)
+                    ?? throw new InvalidOperationException("The payer settlement account must be an active, postable bank asset in the payer company.");
+                var payeeBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == payeeBankAccountId && x.CompanyId == payeeCompanyId && x.IsActive && x.IsPostable &&
+                    x.Type == GlAccountType.Asset && x.IsBankAccount, token)
+                    ?? throw new InvalidOperationException("The payee settlement account must be an active, postable bank asset in the payee company.");
+                var payerControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == payerRule.DefaultReceiverApAccountId && x.CompanyId == payerCompanyId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability, token)
+                    ?? throw new InvalidOperationException("The payer inter-company AP control must be an active, postable same-company liability account.");
+                var payeeControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == payeeRule.DefaultSenderArAccountId && x.CompanyId == payeeCompanyId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset, token)
+                    ?? throw new InvalidOperationException("The payee inter-company AR control must be an active, postable same-company asset account.");
+
+                var payerJe = await _gl.PostAsync(payerCompanyId, settlementDate, JournalSource.AP,
+                    "Inter-company netting settlement (payer)", $"NET-{settlementDate:yyyyMMdd}",
+                    new[]
+                    {
+                        new GlLineRequest(payerControl.Id, proposal.NetAmount, 0m, proposal.Currency, 1m, null, "Clear inter-company payable"),
+                        new GlLineRequest(payerBank.Id, 0m, proposal.NetAmount, proposal.Currency, 1m, null, "Cash paid in settlement")
+                    }, token);
+
+                var payeeJe = await _gl.PostAsync(payeeCompanyId, settlementDate, JournalSource.AR,
+                    "Inter-company netting settlement (payee)", $"NET-{settlementDate:yyyyMMdd}",
+                    new[]
+                    {
+                        new GlLineRequest(payeeBank.Id, proposal.NetAmount, 0m, proposal.Currency, 1m, null, "Cash received in settlement"),
+                        new GlLineRequest(payeeControl.Id, 0m, proposal.NetAmount, proposal.Currency, 1m, null, "Clear inter-company receivable")
+                    }, token);
+
+                var batch = new NettingBatch
+                {
+                    CompanyId = companyAId, CompanyAId = companyAId, CompanyBId = companyBId,
+                    BatchDate = settlementDate, NetAmount = proposal.NetAmount, PayerCompanyId = payerCompanyId,
+                    SettlementJournalEntryIdPayer = payerJe.Id, SettlementJournalEntryIdPayee = payeeJe.Id
+                };
+                _db.NettingBatches.Add(batch);
+                var transactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+                    .Where(t => proposal.TransactionIds.Contains(t.Id) && t.Status == IntercompanyStatus.Matched)
+                    .ToListAsync(token);
+                if (transactions.Count != proposal.TransactionIds.Count)
+                    throw new InvalidOperationException("The open inter-company population changed during netting; retry from a fresh proposal.");
+                foreach (var transaction in transactions)
+                {
+                    transaction.Status = IntercompanyStatus.Settled;
+                    transaction.NettingBatchId = batch.Id;
+                }
+                await _db.SaveChangesAsync(token);
+                return batch;
+            }, ct);
         }
     }
 }
