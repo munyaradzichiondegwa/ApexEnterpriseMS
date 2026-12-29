@@ -18,7 +18,7 @@ namespace ApexERP.API.Controllers
     public record LinkSupplierProcurementVendorRequest(Guid VendorId, string Reason, string EvidenceReference);
     public record PostApInvoiceRequest(Guid ApControlAccountId, Guid VatInputAccountId, Guid WhtPayableAccountId);
     public record ReverseApInvoiceRequest(DateTime ReversalDate, string Reason);
-    public record ReverseApPaymentRequest(DateTime ReversalDate, string Reason);
+    public record ReverseApPaymentRequest(DateTime ReversalDate, string Reason, string? BankReference = null);
     public record CreateSupplierCreditNotesRequest(DateTime CreditNoteDate);
     public record ApplySupplierCreditRequest(Guid TargetInvoiceId, decimal Amount, DateTime ApplicationDate);
     public record ReverseSupplierCreditRequest(DateTime ReversalDate, string Reason);
@@ -310,7 +310,7 @@ namespace ApexERP.API.Controllers
                     x.CompanyId == CompanyId && x.Id == id, ct);
                 if (payment == null) return NotFound(new { error = "AP payment not found." });
                 var reversal = await _ap.ReversePaymentAsync(
-                    CompanyId, id, request.ReversalDate, request.Reason, UserId, ct);
+                    CompanyId, id, request.ReversalDate, request.Reason, UserId, ct, request.BankReference);
                 return Ok(new
                 {
                     payment.Id, payment.PaymentNo, payment.JournalEntryId,
