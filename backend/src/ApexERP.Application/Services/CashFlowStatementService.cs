@@ -41,12 +41,12 @@ namespace ApexERP.Application.Services
             decimal Amount, decimal TaxExpenseAddBack, bool IsApplicable, bool IsComplete, string? Exception);
 
         internal static Ifrs18CashFlowStartingPoint ResolveIfrs18CashFlowStartingPoint(
-            decimal netProfit, DateTime periodStart, bool mappingComplete,
+            decimal netProfit, bool isApplicable, bool mappingComplete,
             decimal operatingProfitOrLoss, decimal profitOrLossBeforeIncomeTaxes,
             decimal profitOrLossFromContinuingOperations, decimal discontinuedOperations,
             decimal presentedProfitOrLoss)
         {
-            if (periodStart.Date < new DateTime(2027, 1, 1))
+            if (!isApplicable)
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null);
             if (!mappingComplete)
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
@@ -154,7 +154,7 @@ namespace ApexERP.Application.Services
             var netProfit = incomeStatement.NetProfit;
             var ifrs18StartingPoint = ifrs18Presentation == null
                 ? new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null)
-                : ResolveIfrs18CashFlowStartingPoint(netProfit, periodStart,
+                : ResolveIfrs18CashFlowStartingPoint(netProfit, true,
                     ifrs18Presentation.MappingComplete, ifrs18Presentation.OperatingProfitOrLoss,
                     ifrs18Presentation.ProfitOrLossBeforeIncomeTaxes,
                     ifrs18Presentation.ProfitOrLossFromContinuingOperations,
