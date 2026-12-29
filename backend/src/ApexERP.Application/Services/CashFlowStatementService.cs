@@ -268,6 +268,28 @@ namespace ApexERP.Application.Services
                 var categories = journalGroup.Select(line => line.CashFlowCategory).Distinct().ToList();
                 var journal = journalGroup.First();
                 var reference = journal.Reference ?? journal.Description ?? journal.EntryNo;
+                var hasCashMovement = cashMovements.TryGetValue(journalGroup.Key, out var cashMovement) &&
+                    cashMovement != 0m;
+
+                if (!hasCashMovement)
+                {
+                    // Non-cash operating journals (for example impairment expense) are handled
+                    // by indirect-method adjustments, not by investing/financing disclosure.
+                    var nonCashCategories = categories.Where(c =>
+                        c is CashFlowCategory.Investing or CashFlowCategory.Financing).Distinct().ToList();
+                    if (nonCashCategories.Count == 0) continue;
+                    if (categories.Any(c => c is not (CashFlowCategory.Investing or CashFlowCategory.Financing)) ||
+                        nonCashCategories.Count > 1)
+                    {
+                        classificationExceptions.Add($"Journal {journal.EntryNo} ({reference}) has ambiguous non-cash investing/financing classifications.");
+                        continue;
+                    }
+
+                    var nonCashCategory = nonCashCategories[0];
+                    nonCash.Add(new CashFlowLine($"{nonCashCategory} non-cash transaction — {reference}",
+                        Math.Max(journalGroup.Sum(line => line.BaseDebit), journalGroup.Sum(line => line.BaseCredit))));
+                    continue;
+                }
 
                 if (categories.Any(c => c is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing)))
                 {
@@ -275,7 +297,7 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                if (categories.Count > 1)
+                if (categories.Count != 1)
                 {
                     classificationExceptions.Add($"Journal {journal.EntryNo} ({reference}) mixes operating, investing or financing classifications; cash movement was not allocated.");
                     continue;
@@ -283,12 +305,6 @@ namespace ApexERP.Application.Services
 
                 var category = categories[0];
                 if (category == CashFlowCategory.Operating) continue;
-
-                if (!cashMovements.TryGetValue(journalGroup.Key, out var cashMovement) || cashMovement == 0m)
-                {
-                    nonCash.Add(new CashFlowLine($"{category} non-cash transaction — {reference}", Math.Max(journalGroup.Sum(line => line.BaseDebit), journalGroup.Sum(line => line.BaseCredit))));
-                    continue;
-                }
 
                 var line = new CashFlowLine(reference, cashMovement);
                 if (category == CashFlowCategory.Investing) investing.Add(line);
