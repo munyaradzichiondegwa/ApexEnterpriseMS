@@ -399,6 +399,60 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var f = await SeedAsync(db, InvoiceStatus.Posted, 1.2m, "ZWL");
         await using var ctx = db.NewContext(f.CompanyId);
         var ap = Ap(ctx);
+        // Seed a fully evidenced prior partial payment at a settlement rate of 1.0.
+        // The target invoice is carried at 1.2, so its payment already has a realised FX gain.
+        var bankGlAccountId = Guid.NewGuid();
+        var paymentJournalId = Guid.NewGuid();
+        const string paymentNo = "PAY-CROSS-RATE-CREDIT";
+        var periodId = await ctx.AccountingPeriods.Where(x => x.CompanyId == f.CompanyId)
+            .Select(x => x.Id).SingleAsync();
+        ctx.GlAccounts.Add(new GlAccount
+        {
+            Id = bankGlAccountId, CompanyId = f.CompanyId, Code = "BANK-CROSS-01",
+            Name = "Cross-rate test bank", Type = GlAccountType.Asset, Currency = "USD",
+            IsActive = true, IsPostable = true
+        });
+        ctx.JournalEntries.Add(new JournalEntry
+        {
+            Id = paymentJournalId, CompanyId = f.CompanyId, EntryNo = "JE-PAY-CROSS-RATE-CREDIT",
+            Description = "Prior partial AP settlement", EntryDate = new DateTime(2026, 12, 19),
+            PeriodId = periodId, Source = JournalSource.AP, Reference = paymentNo,
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new()
+                {
+                    GlAccountId = f.ApControlAccountId, Debit = 10m, BaseDebit = 12m,
+                    Currency = "USD", ExchangeRate = 1.2m,
+                    Narrative = $"AP settlement invoice {f.TargetInvoiceId:N}"
+                },
+                new()
+                {
+                    GlAccountId = bankGlAccountId, Credit = 10m, BaseCredit = 10m,
+                    Currency = "USD", ExchangeRate = 1m, Narrative = "Cash/bank paid out"
+                },
+                new()
+                {
+                    GlAccountId = Guid.Parse("10000000-0000-0000-0000-000000000001"),
+                    Credit = 2m, BaseCredit = 2m, Currency = "ZWL", ExchangeRate = 1m,
+                    Narrative = $"Realised FX gain/loss AP settlement invoice {f.TargetInvoiceId:N}"
+                }
+            }
+        });
+        ctx.ApPayments.Add(new ApPayment
+        {
+            CompanyId = f.CompanyId, PaymentNo = paymentNo, SupplierId = f.SupplierId,
+            PaymentDate = new DateTime(2026, 12, 19), Currency = "USD", Amount = 10m,
+            PaymentMethod = PaymentMethod.BankTransfer, JournalEntryId = paymentJournalId,
+            Allocations = new List<ApPaymentAllocation>
+            {
+                new() { ApInvoiceId = f.TargetInvoiceId, AmountApplied = 10m }
+            }
+        });
+        var targetInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
+        targetInvoice.Outstanding = 40m;
+        await ctx.SaveChangesAsync();
+
         var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
             f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
         note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
