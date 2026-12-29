@@ -599,6 +599,11 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A valid reversal date, reason, authenticated actor and bank reference (up to 160 characters) are required.");
             return _db.InTransactionAsync(async token =>
             {
+                // Preserve the global lock order used by AP/AR settlement and FX revaluation:
+                // company accounting configuration -> FX settlement -> source-document locks.
+                // Acquiring FX first here can deadlock against a concurrent settlement that
+                // already holds the company lock and is waiting for the FX lock.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync($"ap-payment-reversal:{companyId:N}:{paymentId:N}", token);
                 var payment = await _db.ApPayments.Include(x => x.Allocations).FirstOrDefaultAsync(x =>
