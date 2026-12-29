@@ -36,6 +36,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A work centre requires a code, name, positive daily capacity and non-negative labour/overhead rates.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var normalizedCode = code.Trim().ToUpperInvariant();
                 if (await _db.ManufacturingWorkCentres.AnyAsync(x =>
                     x.CompanyId == companyId && x.Code == normalizedCode, token))
@@ -67,6 +68,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A routing operation requires a sequence, name, positive planned hours and valid schedule dates.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == workOrderId && x.CompanyId == companyId, token)
@@ -147,6 +149,7 @@ namespace ApexERP.Application.Services
 
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
                     x.Id == operationId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Work-order routing operation not found.");
@@ -230,6 +233,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("An operator and actual start date are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
                     x.Id == operationId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Work-order routing operation not found.");
@@ -265,6 +269,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("Operation completion requires positive actual hours, an end date and a completing user.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var operation = await _db.WorkOrderRoutingOperations.FirstOrDefaultAsync(x =>
                     x.Id == operationId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Work-order routing operation not found.");
@@ -329,6 +334,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("Inspection quantities must reconcile exactly and include a valid inspection type, date, inspector and evidence reference.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == workOrderId && x.CompanyId == companyId, token)
@@ -478,6 +484,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("Scrap preparation requires a positive quantity, reason code and preparer.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == workOrderId && x.CompanyId == companyId, token)
@@ -529,6 +536,7 @@ namespace ApexERP.Application.Services
             if (approvedBy == Guid.Empty) throw new InvalidOperationException("A scrap approver is required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var scrap = await _db.ManufacturingScrapRecords.FirstOrDefaultAsync(x =>
                     x.Id == scrapId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Scrap record not found.");
@@ -551,6 +559,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A posting user and accounting date are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var scrap = await _db.ManufacturingScrapRecords.FirstOrDefaultAsync(x =>
                     x.Id == scrapId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Scrap record not found.");
@@ -627,6 +636,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("Rework preparation requires a positive quantity, non-negative cost, reason and preparer.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("manufacturing:work-order:" + companyId.ToString("N") + ":" + workOrderId.ToString("N"), token);
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(x =>
                     x.Id == workOrderId && x.CompanyId == companyId && x.Status == WorkOrderStatus.InProgress, token)
@@ -670,6 +680,7 @@ namespace ApexERP.Application.Services
             if (approvedBy == Guid.Empty) throw new InvalidOperationException("A rework approver is required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var record = await _db.ManufacturingReworkRecords.FirstOrDefaultAsync(x =>
                     x.Id == reworkId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Rework record not found.");
@@ -692,6 +703,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A posting user and accounting date are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var record = await _db.ManufacturingReworkRecords.FirstOrDefaultAsync(x =>
                     x.Id == reworkId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Rework record not found.");
@@ -785,6 +797,7 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"manufacturing:work-order:{companyId:N}:{workOrderId:N}", token);
 
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(
@@ -880,6 +893,7 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"manufacturing:work-order:{companyId:N}:{workOrderId:N}", token);
 
                 var wo = await _db.WorkOrders.FirstOrDefaultAsync(
