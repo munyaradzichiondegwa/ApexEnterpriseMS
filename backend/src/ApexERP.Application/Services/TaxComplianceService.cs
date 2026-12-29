@@ -209,6 +209,14 @@ namespace ApexERP.Application.Services
                 : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
+            var reversals = journalIds.Count == 0
+                ? new List<JournalEntry>()
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        journalIds.Contains(x.ReversalOfId.Value))
+                    .ToListAsync(ct);
+            var reversalsByOriginal = reversals.GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => x.ToList());
             var accountIds = notes.SelectMany(note => new[]
                 {
                     note.RevenueReversalAccountId, note.ArControlAccountId, note.VatOutputAccountId
@@ -231,33 +239,79 @@ namespace ApexERP.Application.Services
                     exceptions.Add($"AR credit note {note.CreditNoteNo} has no same-company journal evidence and was excluded from output VAT.");
                     continue;
                 }
-                // A valid journal date determines the tax period. Historical/future credit notes
-                // do not contaminate this return's exception list or movement total.
-                if (journal.EntryDate < start || journal.EntryDate >= endExclusive)
-                    continue;
+
+                var noteReversals = reversalsByOriginal.GetValueOrDefault(journal.Id) ??
+                    new List<JournalEntry>();
+                var noteReversalInPeriod = noteReversals.Any(x =>
+                    x.EntryDate >= start && x.EntryDate < endExclusive);
+                var noteInPeriod = journal.EntryDate >= start && journal.EntryDate < endExclusive;
+                if (!noteInPeriod && !noteReversalInPeriod) continue;
+
                 if (!invoices.TryGetValue(note.ArInvoiceId, out var invoice) ||
                     !invoice.JournalEntryId.HasValue ||
-                    !journals.TryGetValue(invoice.JournalEntryId.Value, out var original) ||
-                    original.Source != JournalSource.AR || original.Status != JournalStatus.Posted ||
-                    original.Reference != invoice.InvoiceNo || original.EntryDate.Date != invoice.InvoiceDate.Date ||
-                    invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled ||
+                    !journals.TryGetValue(invoice.JournalEntryId.Value, out var originalInvoiceJournal) ||
+                    originalInvoiceJournal.Source != JournalSource.AR ||
+                    originalInvoiceJournal.Reference != invoice.InvoiceNo ||
+                    originalInvoiceJournal.EntryDate.Date != invoice.InvoiceDate.Date ||
+                    originalInvoiceJournal.ReversalOfId.HasValue ||
+                    originalInvoiceJournal.Status is not (JournalStatus.Posted or JournalStatus.Reversed) ||
+                    invoice.Status == InvoiceStatus.Draft ||
                     (invoice.VatAmount > 0m && (!invoice.VatOutputAccountId.HasValue ||
                         !accounts.TryGetValue(invoice.VatOutputAccountId.Value, out var originalVatAccount) ||
                         !originalVatAccount.IsActive || !originalVatAccount.IsPostable ||
                         originalVatAccount.Type != GlAccountType.Liability ||
-                        !HasOriginalInvoiceVatEvidence(invoice, original))) ||
+                        !HasOriginalInvoiceVatEvidence(invoice, originalInvoiceJournal))) ||
                     !HasValidCreditNoteAccounts(note, invoice, accounts) ||
-                    journal.Source != JournalSource.AR || journal.Status != JournalStatus.Posted ||
-                    journal.ReversalOfId.HasValue || journal.Reference != note.CreditNoteNo ||
+                    journal.Source != JournalSource.AR || journal.ReversalOfId.HasValue ||
+                    journal.Reference != note.CreditNoteNo ||
+                    journal.EntryDate.Date < invoice.InvoiceDate.Date ||
+                    Math.Abs(journal.Lines.Sum(x => x.Debit) - journal.Lines.Sum(x => x.Credit)) > 0.005m ||
                     note.Amount <= 0m || invoice.Total <= 0m || invoice.VatAmount < 0m ||
                     note.Amount > invoice.Total ||
                     !HasExactCreditNoteLines(note, invoice, journal))
                 {
-                    exceptions.Add($"AR credit note {note.CreditNoteNo} has missing or non-matching same-company posted journal evidence and was excluded from output VAT.");
+                    exceptions.Add($"AR credit note {note.CreditNoteNo} has missing or non-matching source invoice, VAT or posted journal evidence and was excluded from output VAT.");
                     continue;
                 }
 
-                creditVat += CalculateCreditNoteVat(note.Amount, invoice.VatAmount, invoice.Total);
+                var invoiceReversals = reversalsByOriginal.GetValueOrDefault(originalInvoiceJournal.Id) ??
+                    new List<JournalEntry>();
+                var invoiceReversalValid = originalInvoiceJournal.Status == JournalStatus.Posted
+                    ? invoiceReversals.Count == 0 && invoice.Status != InvoiceStatus.Cancelled
+                    : invoiceReversals.Count == 1 &&
+                        invoiceReversals[0].Source == JournalSource.AR &&
+                        invoiceReversals[0].Status == JournalStatus.Posted &&
+                        invoiceReversals[0].ReversalOfId == originalInvoiceJournal.Id &&
+                        invoiceReversals[0].Reference == originalInvoiceJournal.Reference &&
+                        invoiceReversals[0].EntryDate >= originalInvoiceJournal.EntryDate &&
+                        invoiceReversals[0].EntryDate >= journal.EntryDate &&
+                        HasExactOppositeLines(originalInvoiceJournal, invoiceReversals[0]) &&
+                        invoice.Status == InvoiceStatus.Cancelled;
+                if (!invoiceReversalValid)
+                {
+                    exceptions.Add($"AR credit note {note.CreditNoteNo} does not resolve to an invoice that was active when the credit note was posted.");
+                    continue;
+                }
+
+                var validNoteReversal = noteReversals.Count == 1 &&
+                    noteReversals[0].Source == JournalSource.AR &&
+                    noteReversals[0].Status == JournalStatus.Posted &&
+                    noteReversals[0].ReversalOfId == journal.Id &&
+                    noteReversals[0].Reference == journal.Reference &&
+                    noteReversals[0].EntryDate >= journal.EntryDate &&
+                    HasExactOppositeLines(journal, noteReversals[0]);
+                var reversalEvidenceConsistent =
+                    journal.Status == JournalStatus.Posted && noteReversals.Count == 0 ||
+                    journal.Status == JournalStatus.Reversed && validNoteReversal;
+                if (!reversalEvidenceConsistent)
+                    exceptions.Add($"AR credit note {note.CreditNoteNo} has incomplete or ambiguous reversal evidence; its original dated VAT movement is retained and no reversal is recognised.");
+
+                var includeOriginal = noteInPeriod;
+                var includeReversal = journal.Status == JournalStatus.Reversed && validNoteReversal &&
+                    noteReversals[0].EntryDate >= start && noteReversals[0].EntryDate < endExclusive;
+                var creditNoteVat = CalculateCreditNoteVat(note.Amount, invoice.VatAmount, invoice.Total);
+                creditVat += (includeOriginal ? creditNoteVat : 0m) -
+                    (includeReversal ? creditNoteVat : 0m);
             }
 
             return (creditVat, exceptions);

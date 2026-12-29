@@ -346,8 +346,24 @@ namespace ApexERP.Application.Services
                     .Sum(x => x.Amount);
                 var outstandingAtDate = Math.Max(0m, invoice.Total - appliedAtDate - creditedAtDate);
                 if (outstandingAtDate <= 0m) continue;
-                var closingRate = ExchangeRateResolver.SelectEffectiveRate(
-                    fxRates, company.FunctionalCurrency, invoice.Currency, asOfDate.Date);
+                var fromCurrency = invoice.Currency.Trim().ToUpperInvariant();
+                var toCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
+                decimal closingRate;
+                if (string.Equals(fromCurrency, toCurrency, StringComparison.OrdinalIgnoreCase))
+                    closingRate = 1m;
+                else
+                {
+                    var direct = fxRates.Where(x =>
+                        x.FromCurrency.Equals(fromCurrency, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(toCurrency, StringComparison.OrdinalIgnoreCase));
+                    var inverse = fxRates.Where(x =>
+                        x.FromCurrency.Equals(toCurrency, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(fromCurrency, StringComparison.OrdinalIgnoreCase));
+                    var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, asOfDate.Date);
+                    if (selected == null)
+                        throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no effective {fromCurrency}/{toCurrency} closing rate at the ECL reporting date.");
+                    closingRate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                }
                 var functionalExposure = JournalValidator.Round(outstandingAtDate * closingRate);
                 var daysPastDue = Math.Max(0, (asOfDate.Date - invoice.DueDate.Date).Days);
                 exposures.Add(new EclReceivable(

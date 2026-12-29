@@ -250,6 +250,12 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
 
         // The credit-note effect remains in a historical balance before its exact reversal,
         // then returns to the original invoice VAT liability from the reversal's effective date.
+        var taxCompliance = new TaxComplianceService(context);
+        var vatBeforeCreditReversal = await taxCompliance.GenerateVatReturnAsync(
+            companyId, invoiceDate, invoiceDate.AddDays(20));
+        Assert.Equal(12m, vatBeforeCreditReversal.OutputVat);
+        Assert.Empty(vatBeforeCreditReversal.Exceptions);
+
         var creditNoteReversal = await gl.ReverseAsync(companyId, creditNoteJournalId,
             invoiceDate.AddDays(4), "Reverse the posted credit note for lifecycle acceptance.");
         Assert.Equal(creditNoteJournalId, creditNoteReversal.ReversalOfId);
@@ -263,6 +269,10 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         Assert.Equal(15m, afterCreditNoteReversal.SubledgerTotal);
         Assert.Equal(15m, afterCreditNoteReversal.GlTotal);
         Assert.Equal(0m, afterCreditNoteReversal.Difference);
+        var vatAfterCreditReversal = await taxCompliance.GenerateVatReturnAsync(
+            companyId, invoiceDate, invoiceDate.AddDays(20));
+        Assert.Equal(15m, vatAfterCreditReversal.OutputVat);
+        Assert.Empty(vatAfterCreditReversal.Exceptions);
     }
 
 }
