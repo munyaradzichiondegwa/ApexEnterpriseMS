@@ -436,34 +436,8 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         // Runs
         // ---------------------------------------------------------------------------------------------
-        private static bool PayrollJournalMatchesRun(PayrollRun run, JournalEntry journal)
-        {
-            var expected = new Dictionary<string, (decimal Debit, decimal Credit)>(StringComparer.Ordinal)
-            {
-                ["Gross salaries expense"] = (run.Lines.Sum(x => x.GrossPay), 0m),
-                ["NSSA employer contribution expense"] = (run.Lines.Sum(x => x.NssaEmployer), 0m),
-                ["PAYE payable to ZIMRA"] = (0m, run.Lines.Sum(x => x.Paye)),
-                ["NSSA payable (employee + employer)"] = (0m, run.Lines.Sum(x => x.NssaEmployee + x.NssaEmployer)),
-                ["AIDS Levy payable"] = (0m, run.Lines.Sum(x => x.AidsLevy)),
-                ["Net salaries payable to employees"] = (0m, run.Lines.Sum(x => x.NetPay))
-            };
-            var actual = journal.Lines.GroupBy(x => x.Narrative ?? string.Empty, StringComparer.Ordinal)
-                .ToDictionary(x => x.Key, x => (Debit: x.Sum(y => y.Debit), Credit: x.Sum(y => y.Credit)), StringComparer.Ordinal);
-            if (actual.Keys.Any(x => !expected.ContainsKey(x))) return false;
-            foreach (var (narrative, amounts) in expected)
-            {
-                var observed = actual.GetValueOrDefault(narrative);
-                if (Math.Abs(observed.Debit - amounts.Debit) > Tolerance ||
-                    Math.Abs(observed.Credit - amounts.Credit) > Tolerance)
-                    return false;
-            }
-            return journal.Lines.All(line =>
-                string.Equals(line.Currency, run.Currency, StringComparison.OrdinalIgnoreCase) &&
-                line.ExchangeRate > 0m &&
-                Math.Abs(line.BaseDebit - line.Debit * line.ExchangeRate) <= Tolerance &&
-                Math.Abs(line.BaseCredit - line.Credit * line.ExchangeRate) <= Tolerance) &&
-                journal.Lines.Select(x => x.ExchangeRate).Distinct().Count() <= 1;
-        }
+        private static bool PayrollJournalMatchesRun(PayrollRun run, JournalEntry journal) =>
+            PayrollStatutoryPaymentEvidenceValidator.PayrollJournalMatchesRun(run, journal);
 
         private static bool IsBalancedPostedSourceJournal(JournalEntry journal) =>
             journal.Lines.Count >= 2 &&
@@ -839,6 +813,15 @@ namespace ApexERP.Application.Services
             var prepared = events.Where(x => x.Action == "PayrollStatutoryReturn.Prepared").ToList();
             if (prepared.Count == 0)
                 return "No prepared statutory return evidence exists for the posted payroll population.";
+
+            var usedPaymentBankTransactions = new HashSet<Guid>();
+            foreach (var paymentEvent in events.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed"))
+            {
+                if (!TryReadJson(paymentEvent.AfterValueJson, out var paymentEvidence) ||
+                    !TryReadGuid(paymentEvidence, "BankTransactionId", out var bankTransactionId) ||
+                    bankTransactionId == Guid.Empty || !usedPaymentBankTransactions.Add(bankTransactionId))
+                    return "A payroll statutory payment is missing its unique reconciled bank-transaction identity or reuses a bank transaction.";
+            }
             foreach (var filing in prepared)
             {
                 if (!TryReadJson(filing.AfterValueJson, out var snapshot))
@@ -968,6 +951,7 @@ namespace ApexERP.Application.Services
                     var payments = related.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed" &&
                         HasAgency(x.AfterValueJson, agency)).ToList();
                     decimal paid = 0m;
+                    DateTime? previousPaidAt = null;
                     var paymentReferences = new HashSet<string>(StringComparer.Ordinal);
                     foreach (var paymentEvent in payments)
                     {
@@ -975,11 +959,26 @@ namespace ApexERP.Application.Services
                             !TryReadDate(payment, "PaidAt", out var paidAt) ||
                             !TryReadDecimal(payment, "Amount", out var amount) || amount <= 0m ||
                             paidAt < acknowledgedAt || paidAt.Date > asOf.Date ||
+                            (previousPaidAt.HasValue && paidAt < previousPaidAt.Value) ||
                             !TryReadString(payment, "PaymentReference", out var paymentReference) ||
                             string.IsNullOrWhiteSpace(paymentReference) ||
                             !paymentReferences.Add(paymentReference.Trim()) ||
+                            !TryReadGuid(payment, "BankTransactionId", out var bankTransactionId) ||
+                            !TryReadGuid(payment, "JournalEntryId", out var journalEntryId) ||
+                            !TryReadGuid(payment, "StatementLineId", out var statementLineId) ||
                             !HasNonBlankString(payment, "EvidenceReference"))
-                            return "Recorded statutory payments exceed the filing liability.";
+                            return "A statutory payment is missing its bank/GL evidence, has duplicate references or is out of sequence.";
+
+                        var paymentValidation = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+                            _db, companyId, filingId, payrollRunIds, currency, agency, amount,
+                            paidAt, paymentReference, bankTransactionId, ct);
+                        if (!paymentValidation.IsValid ||
+                            paymentValidation.JournalEntryId != journalEntryId ||
+                            paymentValidation.StatementLineId != statementLineId)
+                            return paymentValidation.Error ??
+                                "A statutory payment no longer matches its exact posted tax-liability journal and certified bank statement.";
+
+                        previousPaidAt = paidAt;
                         paid += amount;
                     }
 
