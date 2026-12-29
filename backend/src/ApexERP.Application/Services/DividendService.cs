@@ -60,29 +60,29 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        public async Task<DividendDeclaration> ClassifyRecipientAsync(Guid companyId, Guid dividendDeclarationId,
+        public Task<DividendDeclaration> ClassifyRecipientAsync(Guid companyId, Guid dividendDeclarationId,
             DividendRecipientClassification recipientClassification, Guid? recipientCompanyId,
             CancellationToken ct = default)
         {
-            var declaration = await _db.DividendDeclarations.FirstOrDefaultAsync(
-                d => d.Id == dividendDeclarationId && d.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Dividend declaration not found.");
-            await ValidateRecipientAsync(companyId, recipientClassification, recipientCompanyId, ct);
-            var before = new
+            return _db.InTransactionAsync(async token =>
             {
-                declaration.RecipientClassification,
-                declaration.RecipientCompanyId
-            };
-            declaration.RecipientClassification = recipientClassification;
-            declaration.RecipientCompanyId = recipientCompanyId;
-            _audit.Record(companyId, _db.CurrentUserId, "Dividend recipient classified", "Equity",
-                nameof(DividendDeclaration), declaration.Id, before, new
-                {
-                    declaration.RecipientClassification,
-                    declaration.RecipientCompanyId
-                });
-            await _db.SaveChangesAsync(ct);
-            return declaration;
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync($"dividend-declaration:{companyId:N}:{dividendDeclarationId:N}", token);
+                var declaration = await _db.DividendDeclarations.FirstOrDefaultAsync(
+                    d => d.Id == dividendDeclarationId && d.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Dividend declaration not found.");
+                if (declaration.IsPaid)
+                    throw new InvalidOperationException("A paid dividend recipient classification is immutable; use a controlled disclosure correction.");
+                await ValidateRecipientAsync(companyId, recipientClassification, recipientCompanyId, token);
+                var before = new { declaration.RecipientClassification, declaration.RecipientCompanyId };
+                declaration.RecipientClassification = recipientClassification;
+                declaration.RecipientCompanyId = recipientCompanyId;
+                _audit.Record(companyId, _db.CurrentUserId, "Dividend recipient classified", "Equity",
+                    nameof(DividendDeclaration), declaration.Id, before,
+                    new { declaration.RecipientClassification, declaration.RecipientCompanyId });
+                await _db.SaveChangesAsync(token);
+                return declaration;
+            }, ct);
         }
 
         private async Task ValidateRecipientAsync(Guid companyId, DividendRecipientClassification classification,
