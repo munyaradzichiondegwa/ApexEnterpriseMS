@@ -117,7 +117,7 @@ public sealed class PayrollStatutoryPaymentEvidenceValidatorTests
                 Id = statementBatchId, CompanyId = companyId, BankAccountId = bankAccountId,
                 SourceInstitution = "Test Bank", SourceAccountReference = "TEST-001",
                 StatementReference = "STATEMENT-2026-12", PeriodStart = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
-                PeriodEnd = new DateTime(2026, 12, 31, 23, 59, 59, DateTimeKind.Utc),
+                PeriodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc),
                 OpeningBalance = 1000m, ClosingBalance = 897m, TotalDebits = 103m,
                 TotalCredits = 0m, TransactionCount = 1, OriginalFileName = "statement.csv",
                 MediaType = "text/csv", ParserVersion = "test-v1", Sha256 = new string('a', 64),
