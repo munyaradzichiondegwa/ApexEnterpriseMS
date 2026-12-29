@@ -258,7 +258,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("invoices/{id:guid}/reverse")]
-        [HasPermission(Permissions.ApInvoicesPost)]
+        [HasPermission(Permissions.GlJournalsReverse)]
         public async Task<IActionResult> ReverseInvoice(Guid id, ReverseApInvoiceRequest request, CancellationToken ct)
         {
             try { return Ok(await _ap.ReverseInvoiceAsync(CompanyId, id, request.ReversalDate, request.Reason, UserId, ct)); }
@@ -396,7 +396,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("supplier-credit-applications/{id:guid}/reverse")]
-        [HasPermission(Permissions.ApPaymentsCreate)]
+        [HasPermission(Permissions.GlJournalsReverse)]
         public async Task<IActionResult> ReverseSupplierCreditApplication(Guid id, ReverseSupplierCreditRequest request, CancellationToken ct)
         {
             try
@@ -408,7 +408,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("supplier-credit-notes/{id:guid}/reverse")]
-        [HasPermission(Permissions.ApInvoicesPost)]
+        [HasPermission(Permissions.GlJournalsReverse)]
         public async Task<IActionResult> ReverseSupplierCreditNote(Guid id, ReverseSupplierCreditRequest request, CancellationToken ct)
         {
             try
