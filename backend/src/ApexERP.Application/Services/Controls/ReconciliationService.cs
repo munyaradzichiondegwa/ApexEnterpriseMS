@@ -141,21 +141,15 @@ namespace ApexERP.Application.Services
         // GL balance helper
         // ---------------------------------------------------------------------------------------------
         private async Task<(decimal Balance, int ExceptionCount, string Explanation)> ReconstructHistoricalFixedAssetNbvAsync(
-            Guid companyId, IReadOnlyList<FixedAsset> assetsExistingByAsOf,
-            IReadOnlyList<FixedAsset> assetsActiveAtAsOf, DateTime endExclusive, CancellationToken ct)
+            Guid companyId, IReadOnlyList<FixedAsset> allAssets, DateTime endExclusive, CancellationToken ct)
         {
-            if (assetsExistingByAsOf.Count == 0)
-                return (0m, 0, "No fixed asset had been acquired by the selected as-of date; historical NBV is zero and every configured asset-cost and accumulated-depreciation control account is still checked.");
-
             var lifecycle = await new FixedAssetService(_db, _gl).GetLifecycleReconciliationAsync(companyId, ct);
             var lifecycleByAsset = lifecycle.Rows.ToDictionary(x => x.AssetId);
-            var assetIds = assetsExistingByAsOf.Select(x => x.Id).ToArray();
+            var assetIds = allAssets.Select(x => x.Id).ToArray();
             var depreciationEntries = await _db.DepreciationEntries.AsNoTracking()
-                .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .ToListAsync(ct);
+                .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId)).ToListAsync(ct);
             var revaluations = await _db.AssetRevaluations.AsNoTracking()
-                .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .ToListAsync(ct);
+                .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId)).ToListAsync(ct);
             var impairments = await _db.ImpairmentAssessments.AsNoTracking()
                 .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId) && x.Status == "Posted")
                 .ToListAsync(ct);
@@ -164,7 +158,7 @@ namespace ApexERP.Application.Services
                     (assetIds.Contains(x.ParentAssetId) || assetIds.Contains(x.ComponentAssetId)))
                 .ToListAsync(ct);
 
-            var acquisitionLineIds = assetsExistingByAsOf.Where(x => x.AcquisitionJournalLineId.HasValue)
+            var acquisitionLineIds = allAssets.Where(x => x.AcquisitionJournalLineId.HasValue)
                 .Select(x => x.AcquisitionJournalLineId!.Value).Distinct().ToArray();
             var acquisitionSources = acquisitionLineIds.Length == 0
                 ? new List<(Guid LineId, Guid JournalId, Guid GlAccountId, decimal BaseDebit, decimal BaseCredit, JournalStatus Status, Guid? ReversalOfId)>()
@@ -188,47 +182,86 @@ namespace ApexERP.Application.Services
 
             var exceptions = 0;
             var balance = 0m;
-            var activeAssetIds = assetsActiveAtAsOf.Select(x => x.Id).ToHashSet();
-            foreach (var asset in assetsExistingByAsOf)
+            var recognizedAssetCount = 0;
+            var activeAssetCount = 0;
+            foreach (var asset in allAssets)
             {
-                if (!lifecycleByAsset.TryGetValue(asset.Id, out var lifecycleRow) ||
-                    !lifecycleRow.JournalEvidenceComplete || !lifecycleRow.DisposalEvidenceComplete ||
-                    !lifecycleRow.ChronologyValid)
-                    exceptions++;
-
                 var initialNbv = 0m;
+                var sourceJournal = (JournalEntry?)null;
+                var recognizedAtAsOf = false;
+
                 if (asset.AcquisitionJournalLineId.HasValue)
                 {
                     var lineId = asset.AcquisitionJournalLineId.Value;
                     if (!acquisitionSourceByLine.TryGetValue(lineId, out var source) ||
-                        !acquisitionJournals.TryGetValue(source.JournalId, out var sourceJournal) ||
-                        source.Status != JournalStatus.Posted || source.ReversalOfId.HasValue)
+                        !acquisitionJournals.TryGetValue(source.JournalId, out sourceJournal))
+                    {
+                        if (asset.AcquisitionDate < endExclusive) exceptions++;
+                        continue;
+                    }
+                    if (sourceJournal.EntryDate >= endExclusive) continue;
+                    if (asset.AcquisitionDate >= endExclusive)
+                    {
+                        exceptions++;
+                        continue;
+                    }
+                    recognizedAtAsOf = true;
+                    if (source.Status != JournalStatus.Posted || source.ReversalOfId.HasValue)
+                        exceptions++;
+                    var sourceLine = sourceJournal.Lines.SingleOrDefault(x => x.Id == lineId);
+                    if (sourceLine == null || asset.Category == null ||
+                        sourceLine.GlAccountId != asset.Category.AssetAccountId ||
+                        sourceLine.BaseDebit <= 0m || sourceLine.BaseCredit != 0m)
                     {
                         exceptions++;
                     }
                     else
                     {
-                        var sourceLine = sourceJournal.Lines.SingleOrDefault(x => x.Id == lineId);
-                        if (sourceLine == null || asset.Category == null ||
-                            sourceLine.GlAccountId != asset.Category.AssetAccountId ||
-                            sourceLine.BaseDebit <= 0m || sourceLine.BaseCredit != 0m)
-                        {
-                            exceptions++;
-                        }
-                        else
-                        {
-                            var openingAccumulatedDepreciation = sourceJournal.Lines
-                                .Where(x => x.GlAccountId == asset.Category.AccumulatedDepreciationAccountId)
-                                .Sum(x => x.BaseCredit - x.BaseDebit);
-                            initialNbv = sourceLine.BaseDebit - openingAccumulatedDepreciation;
-                        }
+                        var openingAccumulatedDepreciation = sourceJournal.Lines
+                            .Where(x => x.GlAccountId == asset.Category.AccumulatedDepreciationAccountId)
+                            .Sum(x => x.BaseCredit - x.BaseDebit);
+                        initialNbv = sourceLine.BaseDebit - openingAccumulatedDepreciation;
                     }
                 }
-                else if (!asset.ParentAssetId.HasValue ||
-                    !allocations.Any(x => x.ComponentAssetId == asset.Id && x.Status == "Posted"))
+                else if (asset.ParentAssetId.HasValue)
                 {
-                    exceptions++;
+                    var componentAllocations = allocations.Where(x =>
+                        x.ComponentAssetId == asset.Id && x.Status == "Posted").ToList();
+                    if (componentAllocations.Any(x => x.AllocationDate < endExclusive))
+                    {
+                        if (asset.AcquisitionDate >= endExclusive)
+                        {
+                            exceptions++;
+                            continue;
+                        }
+                        recognizedAtAsOf = true;
+                    }
+                    else if (componentAllocations.Count > 0)
+                    {
+                        continue;
+                    }
+                    else if (asset.AcquisitionDate < endExclusive)
+                    {
+                        exceptions++;
+                        continue;
+                    }
+                    else
+                    {
+                        continue;
+                    }
                 }
+                else
+                {
+                    if (asset.AcquisitionDate < endExclusive) exceptions++;
+                    continue;
+                }
+
+                if (!recognizedAtAsOf) continue;
+                recognizedAssetCount++;
+                if (!lifecycleByAsset.TryGetValue(asset.Id, out var lifecycleRow) ||
+                    !lifecycleRow.JournalEvidenceComplete || !lifecycleRow.DisposalEvidenceComplete ||
+                    !lifecycleRow.ChronologyValid)
+                    exceptions++;
 
                 decimal ComponentMovement(DateTime? beforeExclusive)
                 {
@@ -246,8 +279,7 @@ namespace ApexERP.Application.Services
                 var historicalDepreciation = depreciationEntries.Where(x =>
                     x.FixedAssetId == asset.Id && x.PeriodDate < endExclusive).Sum(x => x.Amount);
                 var historicalRevaluation = revaluations.Where(x =>
-                    x.FixedAssetId == asset.Id && x.RevaluationDate < endExclusive)
-                    .Sum(x => x.SurplusAmount);
+                    x.FixedAssetId == asset.Id && x.RevaluationDate < endExclusive).Sum(x => x.SurplusAmount);
                 var historicalImpairment = impairments.Where(x =>
                     x.FixedAssetId == asset.Id && x.AssessmentDate < endExclusive).Sum(x => x.ImpairmentLoss);
                 var historicalNbv = initialNbv + historicalRevaluation - historicalDepreciation -
@@ -264,15 +296,18 @@ namespace ApexERP.Application.Services
                         exceptions++;
                 }
 
-                if (activeAssetIds.Contains(asset.Id))
+                if (!asset.DisposalDate.HasValue || asset.DisposalDate.Value >= endExclusive)
                 {
+                    activeAssetCount++;
                     if (historicalNbv < -Tolerance || historicalNbv + Tolerance < asset.ResidualValue)
                         exceptions++;
                     balance += historicalNbv;
                 }
             }
 
-            var explanation = $"Historical fixed-asset NBV reconstructed from immutable acquisition-source debits and dated depreciation, revaluation, impairment and posted component-transfer events; assets acquired by period end: {assetsExistingByAsOf.Count}; assets active at period end: {assetsActiveAtAsOf.Count}; reconstructed NBV: {balance:0.00}; lifecycle/source/current-register exceptions: {exceptions}. Assets disposed on or before period end are excluded only after their disposal journal evidence and event chronology validate.";
+            var explanation = recognizedAssetCount == 0
+                ? $"No fixed asset had a posted acquisition or component-allocation source on or before {endExclusive.AddDays(-1):yyyy-MM-dd}; historical NBV is zero and every configured asset-cost and accumulated-depreciation control account is still checked."
+                : $"Historical fixed-asset NBV reconstructed from posted acquisition-source journals and dated depreciation, revaluation, impairment and component-transfer events; assets recognized by period end: {recognizedAssetCount}; assets active at period end: {activeAssetCount}; reconstructed NBV: {balance:0.00}; lifecycle/source/current-register exceptions: {exceptions}. Assets disposed on or before period end are excluded only after their disposal journal evidence and event chronology validate.";
             if (exceptions > 0)
                 explanation += " The historical reconciliation remains blocked until missing acquisition, lifecycle, disposal, component-transfer or current-register evidence is corrected.";
             return (balance, exceptions, explanation);
@@ -1801,10 +1836,6 @@ namespace ApexERP.Application.Services
                     var assetsExistingByAsOf = historicalAsOf
                         ? allAssets.Where(asset => asset.AcquisitionDate < endExclusive).ToList()
                         : activeAssets;
-                    var assetsActiveAtAsOf = historicalAsOf
-                        ? assetsExistingByAsOf.Where(asset =>
-                            !asset.DisposalDate.HasValue || asset.DisposalDate.Value >= endExclusive).ToList()
-                        : activeAssets;
                     if (invalidCategoryAccounts || assetsExistingByAsOf.Any(asset =>
                         asset.Category == null || asset.Category.CompanyId != companyId))
                         hasBlockingExceptions = true;
@@ -1812,7 +1843,7 @@ namespace ApexERP.Application.Services
                     if (historicalAsOf)
                     {
                         var historical = await ReconstructHistoricalFixedAssetNbvAsync(
-                            companyId, assetsExistingByAsOf, assetsActiveAtAsOf, endExclusive, ct);
+                            companyId, allAssets, endExclusive, ct);
                         sub = historical.Balance;
                         hasBlockingExceptions = hasBlockingExceptions || historical.ExceptionCount > 0;
                         basis = historical.Explanation;
