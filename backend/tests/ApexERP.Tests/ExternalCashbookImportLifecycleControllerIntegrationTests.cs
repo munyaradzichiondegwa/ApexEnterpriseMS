@@ -175,7 +175,7 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
             var gl = Gl(posting);
             bankJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.Manual,
                 "Cashbook bank source match", "BANK-REF-25",
-                new[] { Dr(bankGlId, 25m), Cr(clearingGlId, 25m) }, default, matcherId)).Id;
+                new[] { Cr(bankGlId, 25m), Dr(clearingGlId, 25m) }, default, matcherId)).Id;
             arJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.Manual,
                 "Cashbook AR receipt source match", "AR-REF-50",
                 new[] { Dr(bankGlId, 50m), Cr(arGlId, 50m) }, default, matcherId)).Id;
