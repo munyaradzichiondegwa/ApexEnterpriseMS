@@ -1,3 +1,4 @@
+using ApexERP.Domain.Common;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -154,7 +155,7 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         {
             journalSeed.JournalEntries.Add(new JournalEntry
             {
-                Id = journalId, TenantId = tenantId, CompanyId = companyId, PeriodId = periodId,
+                Id = journalId, CompanyId = companyId, PeriodId = periodId,
                 EntryNo = "JE-JURISDICTION-LOCK", EntryDate = new DateTime(2026, 1, 15),
                 Source = JournalSource.Manual, Description = "Posted journal currency lock evidence",
                 Status = JournalStatus.Posted
