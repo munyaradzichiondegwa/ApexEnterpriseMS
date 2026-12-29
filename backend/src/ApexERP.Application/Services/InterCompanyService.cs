@@ -97,6 +97,10 @@ namespace ApexERP.Application.Services
                     x.Id == mirrorSupplier.ApAccountId.Value && x.CompanyId == toCompanyId &&
                     x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability, token)
                     ?? throw new InvalidOperationException("The linked inter-company supplier AP account must be an active, postable same-company liability.");
+                var receiverExpenseAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == rule.DefaultReceiverApAccountId && x.CompanyId == toCompanyId &&
+                    x.IsActive && x.IsPostable && (x.Type == GlAccountType.Expense || x.Type == GlAccountType.Asset), token)
+                    ?? throw new InvalidOperationException("The receiver's inter-company debit account must be an active, postable same-company expense or asset account.");
 
                 var mirrorLines = invoice.Lines.Select(l => new ApInvoiceLine
                 {
@@ -106,7 +110,7 @@ namespace ApexERP.Application.Services
                     LineSubtotal = l.LineSubtotal,
                     LineVat = 0m,
                     LineTotal = l.LineSubtotal,
-                    GlAccountId = rule.DefaultReceiverApAccountId
+                    GlAccountId = receiverExpenseAccount.Id
                 }).ToList();
 
                 var prefix = $"ICO-{DateTime.UtcNow:yyyy}-";
@@ -126,7 +130,7 @@ namespace ApexERP.Application.Services
 
                 var glLines = new List<GlLineRequest>
                 {
-                    new(rule.DefaultReceiverApAccountId, mirrorInvoice.Subtotal, 0m, mirrorInvoice.Currency,
+                    new(receiverExpenseAccount.Id, mirrorInvoice.Subtotal, 0m, mirrorInvoice.Currency,
                         mirrorExchangeRate, null, "Inter-company mirror expense/clearing"),
                     new(supplierApAccount.Id, 0m, mirrorInvoice.Subtotal, mirrorInvoice.Currency,
                         mirrorExchangeRate, null, $"Inter-company: {mirrorInvoice.InvoiceNo}")
