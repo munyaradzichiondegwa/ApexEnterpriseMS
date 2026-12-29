@@ -452,6 +452,9 @@ namespace ApexERP.API.Controllers
         {
             if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
                 return BadRequest(new { error = "Current and comparative periods must both be valid." });
+            if (scenarioRequest == null || scenarioRequest.AsOfDate == default ||
+                scenarioRequest.AsOfDate.Date != to.Date)
+                return BadRequest(new { error = "The scenario as-of date must match the management dashboard reporting-period end date." });
             return Ok(await _operational.GetManagementPerformanceAsync(
                 CompanyId, from, to, compareFrom, compareTo, ct));
         }

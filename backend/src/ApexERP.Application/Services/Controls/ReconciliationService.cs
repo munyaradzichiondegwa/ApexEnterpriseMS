@@ -1444,33 +1444,78 @@ namespace ApexERP.Application.Services
                     });
                     var inventoryControlExceptionCount = movementExceptionCount + lotLocationExceptionCount +
                         fifoLocationExceptionCount + traceabilityExceptionCount;
-                    hasBlockingExceptions = valuationExceptionCount > 0 || inventoryControlExceptionCount > 0;
-                    basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; valuation exceptions: {valuationExceptionCount}; movement-ledger exceptions: {movementExceptionCount}; warehouse/lot balance exceptions: {lotLocationExceptionCount}; FIFO location exceptions: {fifoLocationExceptionCount}; traceability/quarantine exceptions: {traceabilityExceptionCount}.";
-
-                    if (asOf.Date < DateTime.UtcNow.Date)
+                    var historicalInventoryAsOf = asOf.Date < DateTime.UtcNow.Date;
+                    if (historicalInventoryAsOf && movementRows.Count == 0)
                     {
-                        hasBlockingExceptions = true;
-                        basis += " Historical inventory valuation is not reconstructed from dated movements; the current stock register cannot support a historical as-of reconciliation.";
+                        // No dated stock movement exists by the requested period end. Later
+                        // current-register quantities, cost layers and lot balances are excluded.
+                        // The mapped inventory control accounts are still checked against the GL.
+                        sub = 0m;
+                        hasBlockingExceptions = false;
+                        basis = $"No inventory movements exist on or before {asOf:yyyy-MM-dd}; historical inventory quantity and value are zero. Future current-register, cost-layer and lot balances are excluded. Mapped GL control accounts are still checked.";
+                    }
+                    else
+                    {
+                        hasBlockingExceptions = valuationExceptionCount > 0 || inventoryControlExceptionCount > 0;
+                        basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; valuation exceptions: {valuationExceptionCount}; movement-ledger exceptions: {movementExceptionCount}; warehouse/lot balance exceptions: {lotLocationExceptionCount}; FIFO location exceptions: {fifoLocationExceptionCount}; traceability/quarantine exceptions: {traceabilityExceptionCount}.";
+                        if (historicalInventoryAsOf)
+                        {
+                            hasBlockingExceptions = true;
+                            basis += " Historical inventory valuation is not reconstructed from dated movements; the current stock register cannot support a historical as-of reconciliation.";
+                        }
+                        if (valuationExceptionCount > 0 || inventoryControlExceptionCount > 0)
+                            basis += " The reconciliation is blocked until valuation, movement, warehouse, FIFO and traceability exceptions are resolved.";
                     }
 
                     gl = await GlDebitBalanceAsync(companyId, items.Select(i => i.AssetAccountId).Distinct().ToList(), asOf, ct);
-                    if (valuationExceptionCount > 0 || inventoryControlExceptionCount > 0)
-                        basis += " The reconciliation is blocked until valuation, movement, warehouse, FIFO and traceability exceptions are resolved.";
                     break;
                 }
                 case "FixedAssets":
                 {
-                    var assets = await _db.FixedAssets.Include(a => a.Category).Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active).ToListAsync(ct);
-                    sub = assets.Sum(a => a.CurrentNbv);
-                    var cost = assets.Where(a => a.Category != null).Select(a => a.Category!.AssetAccountId).Distinct().ToList();
-                    var dep = assets.Where(a => a.Category != null).Select(a => a.Category!.AccumulatedDepreciationAccountId).Distinct().ToList();
-                    gl = await GlDebitBalanceAsync(companyId, cost, asOf, ct) + await GlDebitBalanceAsync(companyId, dep, asOf, ct);
-                    basis = "Net book value of active assets (current position) against cost less accumulated depreciation accounts.";
-                    if (asOf.Date < DateTime.UtcNow.Date)
+                    var assets = await _db.FixedAssets.Include(asset => asset.Category)
+                        .Where(asset => asset.CompanyId == companyId && asset.Status == AssetStatus.Active)
+                        .ToListAsync(ct);
+                    var categories = await _db.AssetCategories.AsNoTracking()
+                        .Where(category => category.CompanyId == companyId).ToListAsync(ct);
+                    var cost = categories.Select(category => category.AssetAccountId).Distinct().ToList();
+                    var depreciation = categories.Select(category => category.AccumulatedDepreciationAccountId)
+                        .Distinct().ToList();
+                    var categoryAccountIds = cost.Concat(depreciation).Distinct().ToList();
+                    var categoryAccounts = await _db.GlAccounts.AsNoTracking()
+                        .Where(account => account.CompanyId == companyId && categoryAccountIds.Contains(account.Id))
+                        .Select(account => new { account.Id, account.Type, account.IsActive, account.IsPostable })
+                        .ToListAsync(ct);
+                    var invalidCategoryAccounts = categoryAccounts.Count != categoryAccountIds.Count ||
+                        categoryAccounts.Any(account => account.Type != GlAccountType.Asset ||
+                            !account.IsActive || !account.IsPostable);
+                    if (invalidCategoryAccounts || assets.Any(asset =>
+                        asset.Category == null || asset.Category.CompanyId != companyId))
+                        hasBlockingExceptions = true;
+
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var assetsActiveAtAsOf = asOf.Date < DateTime.UtcNow.Date
+                        ? await _db.FixedAssets.AsNoTracking().CountAsync(asset =>
+                            asset.CompanyId == companyId && asset.AcquisitionDate < endExclusive &&
+                            (!asset.DisposalDate.HasValue || asset.DisposalDate.Value >= endExclusive), ct)
+                        : assets.Count;
+                    var historicalAsOf = asOf.Date < DateTime.UtcNow.Date;
+                    sub = historicalAsOf && assetsActiveAtAsOf == 0
+                        ? 0m
+                        : assets.Sum(asset => asset.CurrentNbv);
+                    gl = await GlDebitBalanceAsync(companyId, cost, asOf, ct) +
+                        await GlDebitBalanceAsync(companyId, depreciation, asOf, ct);
+                    basis = historicalAsOf && assetsActiveAtAsOf == 0
+                        ? "No fixed asset was active at the selected as-of date; the zero historical asset subledger is checked against every configured asset-cost and accumulated-depreciation control account."
+                        : "Net book value of active fixed assets against all company asset-category cost less accumulated-depreciation control accounts.";
+                    if (historicalAsOf && assetsActiveAtAsOf > 0)
                     {
                         hasBlockingExceptions = true;
-                        basis += " Historical NBV is not reconstructed from dated acquisition, depreciation, revaluation and disposal events; current NBV cannot support a historical as-of reconciliation.";
+                        basis += " Historical NBV is not reconstructed from dated acquisition, depreciation, revaluation, impairment, component-allocation and disposal events; current NBV cannot support this historical as-of reconciliation.";
                     }
+                    if (invalidCategoryAccounts)
+                        basis += " One or more asset-category control-account mappings are missing, inactive, non-postable or not same-company Asset accounts.";
+                    if (assets.Any(asset => asset.Category == null || asset.Category.CompanyId != companyId))
+                        basis += " One or more active assets have no valid same-company category.";
                     break;
                 }
                 case "Payroll":
@@ -2507,14 +2552,13 @@ namespace ApexERP.Application.Services
                             hasBlockingExceptions = true;
                         }
 
-                        var unmatchedCashbook = await _db.BankTransactions.AsNoTracking()
+                        var unmatchedTransactions = await _db.BankTransactions.AsNoTracking()
                             .Where(transaction => transaction.CompanyId == companyId &&
                                 transaction.BankAccountId == bank.Id &&
-                                !transaction.IsReconciled && !transaction.JournalEntryId.HasValue &&
-                                transaction.TransactionDate <= asOf.Date)
+                                !transaction.IsReconciled &&
+                                transaction.TransactionDate < ReportingDates.EndExclusive(asOf))
                             .ToListAsync(ct);
-                        var unmatchedNet = unmatchedCashbook.Sum(transaction =>
-                            transaction.Debit - transaction.Credit);
+                        var unmatchedNet = BankReconciliationOutstandingAdjustment(unmatchedTransactions);
                         if (Math.Abs(unmatchedNet - certificate.UnreconciledItemsTotal) > Tolerance)
                         {
                             bankIssues.Add($"{bank.Name}: unreconciled cashbook items changed after the certified reconciliation.");
@@ -2979,6 +3023,11 @@ namespace ApexERP.Application.Services
         private async Task<ReconciliationRun> LoadRun(Guid companyId, Guid id, CancellationToken ct) =>
             await _db.ReconciliationRuns.FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Reconciliation run not found.");
 
+        private static decimal BankReconciliationOutstandingAdjustment(IEnumerable<BankTransaction> transactions) =>
+            transactions.Sum(transaction => transaction.JournalEntryId.HasValue
+                ? transaction.Debit - transaction.Credit
+                : transaction.Credit - transaction.Debit);
+
         private async Task<decimal> BankBookBalanceAsync(Guid companyId, BankAccount bank, DateTime asOfDate,
             CancellationToken ct)
         {
@@ -3003,7 +3052,9 @@ namespace ApexERP.Application.Services
         // Bank reconciliation certification (spec 18)
         // ---------------------------------------------------------------------------------------------
         /// <summary>
-        /// Statement balance must equal the book balance plus statement items not yet in the books (receipts positive, payments negative).
+        /// BankTransaction uses bank-statement signs (debits are outflows; credits are inflows).
+        /// Unmatched posted cashbook payments increase the statement-to-book adjustment; unmatched
+        /// statement items not yet posted to the GL use the opposite sign. The statement date is inclusive.
         /// </summary>
         public Task<BankReconciliation> PrepareBankReconciliationAsync(Guid companyId, Guid bankAccountId, DateTime statementDate, decimal statementBalance, string? notes, Guid userId, CancellationToken ct = default)
         {
@@ -3017,9 +3068,10 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Bank account not found.");
                 var book = await BankBookBalanceAsync(companyId, bank, statementDate.Date, token);
                 var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
-                    t.BankAccountId == bankAccountId && !t.IsReconciled && !t.JournalEntryId.HasValue && t.TransactionDate <= statementDate.Date)
+                    t.BankAccountId == bankAccountId && !t.IsReconciled &&
+                    t.TransactionDate < ReportingDates.EndExclusive(statementDate))
                     .ToListAsync(token);
-                var unmatchedNet = unmatched.Sum(t => t.Debit - t.Credit);
+                var unmatchedNet = BankReconciliationOutstandingAdjustment(unmatched);
                 var diff = Math.Round(statementBalance - (book + unmatchedNet), 2);
                 var rec = new BankReconciliation
                 {
@@ -3055,9 +3107,10 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The bank account no longer belongs to this company.");
                 var book = await BankBookBalanceAsync(companyId, bank, rec.StatementDate, token);
                 var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
-                    t.BankAccountId == rec.BankAccountId && !t.IsReconciled && !t.JournalEntryId.HasValue &&
-                    t.TransactionDate <= rec.StatementDate).ToListAsync(token);
-                var unmatchedNet = unmatched.Sum(t => t.Debit - t.Credit);
+                    t.BankAccountId == rec.BankAccountId && !t.IsReconciled &&
+                    t.TransactionDate < ReportingDates.EndExclusive(rec.StatementDate))
+                    .ToListAsync(token);
+                var unmatchedNet = BankReconciliationOutstandingAdjustment(unmatched);
                 var currentDifference = Math.Round(rec.StatementBalance - (book + unmatchedNet), 2);
                 if (Math.Abs(book - rec.BookBalance) > Tolerance ||
                     Math.Abs(unmatchedNet - rec.UnreconciledItemsTotal) > Tolerance ||

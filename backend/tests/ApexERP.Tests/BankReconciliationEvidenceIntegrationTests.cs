@@ -43,7 +43,7 @@ public sealed class BankReconciliationEvidenceIntegrationTests
             {
                 CompanyId = companyId, BankAccountId = bankAccountId,
                 TransactionDate = statementDate, Description = "First cashbook item",
-                Debit = 10m, Credit = 0m, Reference = "BANK-ITEM-001"
+                Debit = 0m, Credit = 10m, Reference = "BANK-ITEM-001"
             });
             await seed.SaveChangesAsync();
         }
@@ -63,7 +63,7 @@ public sealed class BankReconciliationEvidenceIntegrationTests
         {
             CompanyId = companyId, BankAccountId = bankAccountId,
             TransactionDate = statementDate, Description = "Late cashbook item",
-            Debit = 5m, Credit = 0m, Reference = "BANK-ITEM-002"
+            Debit = 0m, Credit = 5m, Reference = "BANK-ITEM-002"
         });
         await ctx.SaveChangesAsync();
 
@@ -111,8 +111,8 @@ public sealed class BankReconciliationEvidenceIntegrationTests
                     new() { GlAccountId = offsetAccountId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m }
                 }});
             seed.BankTransactions.Add(new BankTransaction { CompanyId = companyId, BankAccountId = bankAccountId,
-                TransactionDate = date, Description = "Posted AR receipt", Debit = 10m, Credit = 0m,
-                Reference = "BANK-DOUBLE-001", JournalEntryId = journalId, IsReconciled = false });
+                TransactionDate = date, Description = "Posted AR receipt", Debit = 0m, Credit = 10m,
+                Reference = "BANK-DOUBLE-001", JournalEntryId = journalId, IsReconciled = true });
             await seed.SaveChangesAsync();
         }
 
@@ -231,8 +231,8 @@ public sealed class BankReconciliationEvidenceIntegrationTests
                 }});
             seed.BankTransactions.Add(new BankTransaction { CompanyId = companyId,
                 BankAccountId = bankAccountId, TransactionDate = statementDate,
-                Description = "Posted receipt", Debit = 100m, Credit = 0m,
-                Reference = "BANK-HIST-001", JournalEntryId = journalId });
+                Description = "Posted receipt", Debit = 0m, Credit = 100m,
+                Reference = "BANK-HIST-001", JournalEntryId = journalId, IsReconciled = true });
             seed.BankReconciliations.Add(new BankReconciliation { CompanyId = companyId,
                 BankAccountId = bankAccountId, StatementDate = statementDate,
                 StatementBalance = 100m, BookBalance = 100m, UnreconciledItemsTotal = 0m,
@@ -314,6 +314,52 @@ public sealed class BankReconciliationEvidenceIntegrationTests
         Assert.Equal("Unreconciled", run.Status);
         Assert.Equal(-10m, run.Difference);
         Assert.Contains("no longer agrees", run.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+
+    [PostgresFact]
+    public async Task Bank_reconciliation_applies_opposite_signs_to_posted_outstanding_payments_and_unposted_statement_items()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid(); var periodId = Guid.NewGuid(); var bankAccountId = Guid.NewGuid();
+        var bankGlAccountId = Guid.NewGuid(); var incomeAccountId = Guid.NewGuid(); var expenseAccountId = Guid.NewGuid();
+        var receiptJournalId = Guid.NewGuid(); var paymentJournalId = Guid.NewGuid();
+        var statementDate = DateTime.UtcNow.Date;
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Bank reconciliation sign convention", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId, Year = statementDate.Year,
+                PeriodNo = statementDate.Month, StartDate = new DateTime(statementDate.Year, statementDate.Month, 1),
+                EndDate = new DateTime(statementDate.Year, statementDate.Month, DateTime.DaysInMonth(statementDate.Year, statementDate.Month)), Status = PeriodStatus.Open });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = bankGlAccountId, CompanyId = companyId, Code = "1000", Name = "Operating bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true },
+                new GlAccount { Id = incomeAccountId, CompanyId = companyId, Code = "4000", Name = "Receipt income", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6000", Name = "Payment expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.BankAccounts.Add(new BankAccount { Id = bankAccountId, CompanyId = companyId, Name = "Operating bank", AccountNo = "BANK-SIGN-001", BankName = "Test Bank", Currency = "USD", GlAccountId = bankGlAccountId });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = receiptJournalId, CompanyId = companyId, PeriodId = periodId, EntryNo = "BANK-SIGN-RECEIPT", EntryDate = statementDate.AddHours(8), Source = JournalSource.AR, Reference = "BANK-SIGN-RECEIPT", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine> { new() { GlAccountId = bankGlAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m }, new() { GlAccountId = incomeAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m } } },
+                new JournalEntry { Id = paymentJournalId, CompanyId = companyId, PeriodId = periodId, EntryNo = "BANK-SIGN-PAYMENT", EntryDate = statementDate.AddHours(12), Source = JournalSource.AP, Reference = "BANK-SIGN-PAYMENT", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine> { new() { GlAccountId = expenseAccountId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m }, new() { GlAccountId = bankGlAccountId, Credit = 20m, BaseCredit = 20m, Currency = "USD", ExchangeRate = 1m } } });
+            seed.BankTransactions.AddRange(
+                new BankTransaction { CompanyId = companyId, BankAccountId = bankAccountId, TransactionDate = statementDate.AddHours(8), Description = "Receipt already on statement", Debit = 0m, Credit = 100m, Reference = "BANK-SIGN-RECEIPT", JournalEntryId = receiptJournalId, IsReconciled = true },
+                new BankTransaction { CompanyId = companyId, BankAccountId = bankAccountId, TransactionDate = statementDate.AddHours(12), Description = "Posted payment not yet on statement", Debit = 20m, Credit = 0m, Reference = "BANK-SIGN-PAYMENT", JournalEntryId = paymentJournalId, IsReconciled = false },
+                new BankTransaction { CompanyId = companyId, BankAccountId = bankAccountId, TransactionDate = statementDate.AddHours(15), Description = "Unposted bank fee", Debit = 5m, Credit = 0m, Reference = "BANK-SIGN-FEE", IsReconciled = false });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context); var settings = new SettingsService(context);
+        var governance = new GovernanceService(context, audit, settings);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new ReconciliationService(context, gl, governance, settings, audit);
+        var prepared = await service.PrepareBankReconciliationAsync(companyId, bankAccountId, statementDate, 95m,
+            "Includes the unposted bank fee; posted payment is outstanding.", Guid.NewGuid());
+        Assert.Equal(80m, prepared.BookBalance);
+        Assert.Equal(15m, prepared.UnreconciledItemsTotal);
+        Assert.Equal(0m, prepared.Difference);
+        var certified = await service.CertifyBankReconciliationAsync(companyId, prepared.Id, Guid.NewGuid(), null);
+        Assert.Equal("Certified", certified.Status);
+        Assert.Equal(15m, certified.UnreconciledItemsTotal);
     }
 
 }

@@ -1221,6 +1221,17 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.True(dashboardResponse.StatusCode == HttpStatusCode.OK,
             $"Dashboard returned {dashboardResponse.StatusCode}: {await dashboardResponse.Content.ReadAsStringAsync()}");
         var dashboard = await dashboardResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var dashboardMismatchedAsOf = await client.PostAsJsonAsync(
+            "/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31",
+            new
+            {
+                asOfDate = new DateTime(2026, 1, 30),
+                horizonMonths = 2,
+                scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
+            });
+        Assert.Equal(HttpStatusCode.BadRequest, dashboardMismatchedAsOf.StatusCode);
+        Assert.Contains("match", await dashboardMismatchedAsOf.Content.ReadAsStringAsync(),
+            StringComparison.OrdinalIgnoreCase);
         Assert.Equal(20m, dashboard.GetProperty("performance").GetProperty("current").GetProperty("revenue").GetDecimal());
         Assert.True(dashboard.TryGetProperty("operationalKpis", out _));
         Assert.True(dashboard.TryGetProperty("dataCoverage", out _));
