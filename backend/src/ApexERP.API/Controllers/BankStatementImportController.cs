@@ -478,8 +478,10 @@ public sealed class BankStatementImportController : ApiControllerBase
                     var paymentJournalId = journal.ReversalOfId ?? journal.Id;
                     var payment = await _db.ApPayments.SingleOrDefaultAsync(x =>
                         x.CompanyId == CompanyId && x.JournalEntryId == paymentJournalId, token);
-                    var expectedReference = payment == null ? string.Empty :
-                        (isPaymentReversal ? "REV-" : string.Empty) + (payment.BankReference ?? payment.PaymentNo);
+                    var referenceIsExact = payment != null && (isPaymentReversal
+                        ? !string.IsNullOrWhiteSpace(bankTransaction.Reference)
+                        : string.Equals(payment.BankReference ?? payment.PaymentNo,
+                            bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal));
                     var amountDirectionIsExact = payment != null && (isPaymentReversal
                         ? bankTransaction.Debit == 0m && bankTransaction.Credit == payment.Amount
                         : bankTransaction.Debit == payment.Amount && bankTransaction.Credit == 0m);
@@ -491,7 +493,7 @@ public sealed class BankStatementImportController : ApiControllerBase
                             !JournalReversesExactly(originalJournal, journal))) ||
                         !amountDirectionIsExact ||
                         !string.Equals(payment.Currency, account.Currency, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(expectedReference, bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal))
+                        !referenceIsExact)
                         throw new InvalidOperationException("The AP cashbook transaction is not linked to its exact same-company payment or payment-reversal source.");
                 }
                 else if (journal.Source == JournalSource.AR)
@@ -723,8 +725,7 @@ public sealed class BankStatementImportController : ApiControllerBase
                             payment.BankAccountId != bankAccount.Id ||
                             (isJournalReversal
                                 ? bankTransaction.Debit != 0m || bankTransaction.Credit != payment.Amount ||
-                                    !string.Equals("REV-" + (payment.BankReference ?? payment.PaymentNo),
-                                        bankTransaction.Reference ?? string.Empty, StringComparison.Ordinal)
+                                    string.IsNullOrWhiteSpace(bankTransaction.Reference)
                                 : payment.PaymentDate.Date != bankTransaction.TransactionDate.Date ||
                                     payment.Amount != bankTransaction.Debit || bankTransaction.Credit != 0m ||
                                     !string.Equals(payment.BankReference ?? payment.PaymentNo,
