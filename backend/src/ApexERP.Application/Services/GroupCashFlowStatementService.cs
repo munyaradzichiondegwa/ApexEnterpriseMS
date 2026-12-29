@@ -39,6 +39,11 @@ public sealed class GroupCashFlowStatementService
             category is CashFlowCategory.Investing or CashFlowCategory.Financing);
     }
 
+    internal static bool IsUnclassifiedNonCashBalanceSheetMovement(
+        GlAccountType accountType, CashFlowCategory cashFlowCategory) =>
+        (accountType is GlAccountType.Asset or GlAccountType.Liability or GlAccountType.Equity) &&
+        cashFlowCategory == CashFlowCategory.NotApplicable;
+
     internal static decimal CalculateNonCashInvestingFinancingAmount(
         IEnumerable<(CashFlowCategory? Category, decimal Debit, decimal Credit)> counterpartLines)
     {
@@ -136,6 +141,30 @@ public sealed class GroupCashFlowStatementService
 
         var cashAtStart = await CashBalanceAtAsync(start);
         var cashAtEnd = await CashBalanceAtAsync(endExclusive);
+        // Match entity reporting's treatment of non-cash balance-sheet movements:
+        // depreciation and impairment are known non-cash sources; other unclassified
+        // asset/liability/equity movements must not disappear from the group statement.
+        var depreciationSourceIds = _db.JournalEntries.IgnoreQueryFilters()
+            .Where(j => companyIds.Contains(j.CompanyId) && j.Status == JournalStatus.Posted &&
+                j.ReversalOfId.HasValue && j.EntryDate >= start && j.EntryDate < endExclusive)
+            .Select(j => j.ReversalOfId!.Value);
+        var depreciationEntryJournalIds = await _db.DepreciationEntries.IgnoreQueryFilters()
+            .Where(d => companyIds.Contains(d.CompanyId) &&
+                ((d.PeriodDate >= start && d.PeriodDate < endExclusive) ||
+                 (d.JournalEntryId.HasValue && depreciationSourceIds.Contains(d.JournalEntryId.Value))))
+            .Where(d => d.JournalEntryId.HasValue)
+            .Select(d => d.JournalEntryId!.Value).Distinct().ToListAsync(ct);
+        var knownDepreciationJournalIds = depreciationEntryJournalIds.ToHashSet();
+        if (depreciationEntryJournalIds.Count > 0)
+        {
+            var depreciationReversalIds = await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(j => companyIds.Contains(j.CompanyId) && j.Status == JournalStatus.Posted &&
+                    j.ReversalOfId.HasValue && depreciationEntryJournalIds.Contains(j.ReversalOfId.Value) &&
+                    j.EntryDate >= start && j.EntryDate < endExclusive)
+                .Select(j => j.Id).ToListAsync(ct);
+            knownDepreciationJournalIds.UnionWith(depreciationReversalIds);
+        }
+
         var rows = await (
             from line in _db.JournalLines.IgnoreQueryFilters()
             join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
@@ -145,9 +174,11 @@ public sealed class GroupCashFlowStatementService
                 journal.Source != JournalSource.YearEnd && journal.Source != JournalSource.FxRevaluation &&
                 journal.EntryDate >= start && journal.EntryDate < endExclusive
             select new { JournalId = journal.Id, journal.CompanyId, journal.EntryDate, journal.EntryNo,
-                line.GlAccountId, account.CashFlowCategory, line.BaseDebit, line.BaseCredit }
+                JournalSource = journal.Source, line.GlAccountId, AccountType = account.Type,
+                account.CashFlowCategory, line.BaseDebit, line.BaseCredit }
         ).ToListAsync(ct);
 
+        var unclassifiedNonCashExceptions = new List<string>();
         var journals = new Dictionary<Guid, CashJournal>();
         foreach (var journal in rows.GroupBy(x => new { x.JournalId, x.CompanyId, x.EntryDate, x.EntryNo }))
         {
@@ -157,6 +188,14 @@ public sealed class GroupCashFlowStatementService
                 ((CashFlowCategory?)x.CashFlowCategory, x.BaseDebit, x.BaseCredit)), cash);
             var nonCash = CalculateNonCashInvestingFinancingAmount(counterpart.Select(x =>
                 ((CashFlowCategory?)x.CashFlowCategory, x.BaseDebit, x.BaseCredit)));
+            if (cash == 0m && nonCash == 0m &&
+                journal.Any(x => IsUnclassifiedNonCashBalanceSheetMovement(x.AccountType, x.CashFlowCategory)) &&
+                journal.First().JournalSource != JournalSource.Impairment &&
+                !knownDepreciationJournalIds.Contains(journal.Key.JournalId))
+            {
+                unclassifiedNonCashExceptions.Add(
+                    $"Journal {journal.Key.EntryNo} contains non-cash balance-sheet movements without an explicit cash-flow classification or recognised non-cash source.");
+            }
             if (cash != 0m || nonCash != 0m)
                 journals[journal.Key.JournalId] = new CashJournal(journal.Key.JournalId, journal.Key.CompanyId,
                     journal.Key.EntryDate, journal.Key.EntryNo, cash,
@@ -165,7 +204,7 @@ public sealed class GroupCashFlowStatementService
                     counterpart.Select(x => x.CashFlowCategory).Distinct().ToArray(), nonCash);
         }
 
-        var exceptions = new List<string>();
+        var exceptions = new List<string>(unclassifiedNonCashExceptions);
         var eliminations = new List<GroupCashFlowElimination>();
         var eliminated = new HashSet<Guid>();
         var eliminatedPairs = new HashSet<(Guid First, Guid Second)>();
