@@ -49,17 +49,17 @@ namespace ApexERP.Application.Services
                 record.DebitAccountId == record.CreditAccountId || journal.Lines.Count != 2)
                 return false;
 
-            var debit = journal.Lines.SingleOrDefault(line =>
+            var debitLines = journal.Lines.Where(line =>
                 line.GlAccountId == record.DebitAccountId && line.Debit == record.Amount &&
                 line.Credit == 0m && line.BaseDebit == record.Amount && line.BaseCredit == 0m &&
-                line.ProjectId == record.ProjectId && line.ExchangeRate == 1m);
-            var credit = journal.Lines.SingleOrDefault(line =>
+                line.ProjectId == record.ProjectId && line.ExchangeRate == 1m).ToList();
+            var creditLines = journal.Lines.Where(line =>
                 line.GlAccountId == record.CreditAccountId && line.Credit == record.Amount &&
                 line.Debit == 0m && line.BaseCredit == record.Amount && line.BaseDebit == 0m &&
-                line.ProjectId == record.ProjectId && line.ExchangeRate == 1m);
-            return debit != null && credit != null &&
-                !string.IsNullOrWhiteSpace(debit.Currency) &&
-                string.Equals(debit.Currency, credit.Currency, StringComparison.OrdinalIgnoreCase) &&
+                line.ProjectId == record.ProjectId && line.ExchangeRate == 1m).ToList();
+            return debitLines.Count == 1 && creditLines.Count == 1 &&
+                !string.IsNullOrWhiteSpace(debitLines[0].Currency) &&
+                string.Equals(debitLines[0].Currency, creditLines[0].Currency, StringComparison.OrdinalIgnoreCase) &&
                 Math.Abs(journal.Lines.Sum(line => line.Debit) - record.Amount) <= Tolerance &&
                 Math.Abs(journal.Lines.Sum(line => line.Credit) - record.Amount) <= Tolerance &&
                 Math.Abs(journal.Lines.Sum(line => line.BaseDebit) - record.Amount) <= Tolerance &&
