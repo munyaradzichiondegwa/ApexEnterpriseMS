@@ -358,6 +358,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("An authenticated posting user is required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 var note = await _db.ApSupplierCreditNotes.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
@@ -559,6 +560,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A positive amount, non-future application date and authenticated actor are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 if (!await _db.TryAcquireTransactionLockAsync("ap-settlement:" + companyId.ToString("N") + ":" + targetInvoiceId.ToString("N"), token))
                     throw new InvalidOperationException("Another AP settlement is already changing the target invoice; retry this credit application.");
@@ -753,6 +755,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A non-future reversal date, authenticated actor and reason are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var application = await _db.ApSupplierCreditApplications.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == applicationId, token)
                     ?? throw new InvalidOperationException("Supplier credit application not found.");
@@ -1035,6 +1038,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A non-future reversal date, authenticated actor and reason are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("ap-supplier-credit:" + companyId.ToString("N") + ":" + creditNoteId.ToString("N"), token);
                 var note = await _db.ApSupplierCreditNotes.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == creditNoteId, token)
                     ?? throw new InvalidOperationException("Supplier credit note not found.");
