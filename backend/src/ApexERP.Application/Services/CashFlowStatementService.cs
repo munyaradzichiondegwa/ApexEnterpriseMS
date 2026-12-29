@@ -171,6 +171,21 @@ namespace ApexERP.Application.Services
             if (depreciationCharge != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Depreciation (non-cash add-back)", depreciationCharge));
 
+            // Impairment journals may split the loss between OCI and profit or loss.
+            // Add back only the net expense actually recognised in profit or loss; OCI
+            // reversals are not part of net profit and must not be added back.
+            var impairmentExpenseEffect = await (
+                from line in _db.JournalLines
+                join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId && journal.Source == JournalSource.Impairment
+                    && (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                    && journal.EntryDate >= start && journal.EntryDate < endExclusive
+                    && account.Type == GlAccountType.Expense
+                select line.BaseDebit - line.BaseCredit).SumAsync(ct);
+            if (impairmentExpenseEffect != 0m)
+                operatingAdjustments.Add(new CashFlowLine("Impairment losses / reversals (non-cash)", impairmentExpenseEffect));
+
             var operatingMovements = await _db.JournalLines
                 .Where(line => line.JournalEntry!.CompanyId == companyId
                     && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
@@ -208,7 +223,7 @@ namespace ApexERP.Application.Services
             var nonCashFxAdjustment = -fxProfitLossEffect;
             if (nonCashFxAdjustment != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Remove non-cash foreign exchange gains / add back losses", nonCashFxAdjustment));
-            var netCashFromOperating = netProfit + depreciationCharge + workingCapitalMovement + nonCashFxAdjustment;
+            var netCashFromOperating = netProfit + depreciationCharge + impairmentExpenseEffect + workingCapitalMovement + nonCashFxAdjustment;
 
             // ---- Investing and financing activities ----
             // A register event is not proof of cash paid/received. Pair activity-classified
