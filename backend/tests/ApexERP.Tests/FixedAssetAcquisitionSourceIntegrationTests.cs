@@ -48,16 +48,6 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
                         new() { Id = apLine, GlAccountId = cost, Debit = 200m, BaseDebit = 200m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase expense/asset" },
                         new() { Id = Guid.NewGuid(), GlAccountId = bank, Credit = 200m, BaseCredit = 200m, Currency = "USD", ExchangeRate = 1m }
                     } });
-            var fakeJournal = new JournalEntry
-            {
-                CompanyId = company, EntryNo = "AP-FA-FAKE", EntryDate = date, PeriodId = period,
-                Source = JournalSource.AP, Reference = "PINV-NOT-EXIST", Status = JournalStatus.Posted,
-                Lines = new List<JournalLine> {
-                    new() { Id = fakeLine, GlAccountId = cost, Debit = 200m, BaseDebit = 200m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase expense/asset" },
-                    new() { GlAccountId = bank, Credit = 200m, BaseCredit = 200m, Currency = "USD", ExchangeRate = 1m }
-                }
-            };
-            seed.JournalEntries.Add(fakeJournal);
             var supplier = new Supplier { Id = Guid.NewGuid(), CompanyId = company, Code = "FA-SUP", Name = "Asset supplier", Currency = "USD" };
             seed.Suppliers.Add(supplier);
             seed.ApInvoices.Add(new ApInvoice
@@ -76,7 +66,6 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterAssetAsync(company, "BAD", "Bad", category, date, 99m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: line));
         var asset = await service.RegisterAssetAsync(company, "FA-1", "Plant", category, date, 100m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: line);
         Assert.Equal(line, asset.AcquisitionJournalLineId);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterAssetAsync(company, "FA-FAKE", "No invoice", category, date, 200m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: fakeLine));
         var apAcquiredAsset = await service.RegisterAssetAsync(company, "FA-AP-1", "AP-invoiced plant", category,
             date, 200m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: apLine);
         Assert.Equal(apLine, apAcquiredAsset.AcquisitionJournalLineId);
@@ -97,6 +86,23 @@ public sealed class FixedAssetAcquisitionSourceIntegrationTests
         await ctx.SaveChangesAsync();
         var restored = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(restored.Reconciled, string.Join("; ", restored.Rows.SelectMany(x => x.Exceptions)));
+        // An orphan AP journal must not qualify, even when its debit otherwise matches.
+        await using (var seed = db.NewContext(null))
+        {
+            var fakeJournal = new JournalEntry
+            {
+                CompanyId = company, EntryNo = "AP-FA-FAKE", EntryDate = date, PeriodId = period,
+                Source = JournalSource.AP, Reference = "PINV-NOT-EXIST", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine> {
+                    new() { Id = fakeLine, GlAccountId = cost, Debit = 200m, BaseDebit = 200m, Currency = "USD", ExchangeRate = 1m, Narrative = "Purchase expense/asset" },
+                    new() { GlAccountId = bank, Credit = 200m, BaseCredit = 200m, Currency = "USD", ExchangeRate = 1m }
+                }
+            };
+            seed.JournalEntries.Add(fakeJournal);
+            await seed.SaveChangesAsync();
+        }
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RegisterAssetAsync(company, "FA-FAKE", "No invoice", category, date, 200m, DepreciationMethod.StraightLine, 60, 0m, null, acquisitionJournalLineId: fakeLine));
+
     }
 
     [PostgresFact]
