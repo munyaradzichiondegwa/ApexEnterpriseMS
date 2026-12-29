@@ -1813,7 +1813,7 @@ public sealed class GroupFinancialStatementPackService
 
         var intercompany = await _db.IntercompanyTransactions.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
-                x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd)
+                x.TransactionDate >= ReportingDates.StartInclusive(periodStart) && x.TransactionDate < ReportingDates.EndExclusive(periodEnd))
             .OrderBy(x => x.TransactionDate).ThenBy(x => x.Id)
             .Select(x => new
             {
