@@ -107,7 +107,7 @@ public sealed class InventoryReconciliationIntegrationTests
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var service = new ReconciliationService(ctx, gl, governance, settings, audit);
 
-        var result = await service.RunAsync(companyId, "Inventory", new DateTime(2026, 12, 15), Guid.NewGuid());
+        var result = await service.RunAsync(companyId, "Inventory", DateTime.UtcNow.Date, Guid.NewGuid());
 
         // FIFO is valued at 8 x 5 = 40; AVCO is 4 x 3 = 12. The old all-AVCO
         // calculation returned 32 and incorrectly ignored FIFO cost layers.
