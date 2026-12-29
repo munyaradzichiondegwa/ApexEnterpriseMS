@@ -30,4 +30,81 @@ public sealed class FxSettlementPostingIntegrationTests
             FxSettlementPosting.RateAsync(ctx, company, "EUR", "USD", date.AddDays(8), default));
         Assert.Equal(1m, await FxSettlementPosting.RateAsync(ctx, company, "USD", "USD", date, default));
     }
+    [PostgresFact]
+    public async Task Shared_AR_control_revaluation_is_allocated_and_consumed_proportionally_per_invoice()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var company = Guid.NewGuid();
+        var ar = Guid.NewGuid(); var income = Guid.NewGuid();
+        var gain = Guid.NewGuid(); var loss = Guid.NewGuid();
+        var customer = Guid.NewGuid(); var period = Guid.NewGuid();
+        var firstInvoice = Guid.NewGuid(); var secondInvoice = Guid.NewGuid();
+        var firstJournal = Guid.NewGuid(); var secondJournal = Guid.NewGuid();
+        var invoiceDate = new DateTime(2026, 12, 10);
+        var revaluationDate = new DateTime(2026, 12, 20);
+
+        await using (var seed = db.NewContext(company))
+        {
+            seed.Companies.Add(new Company { Id = company, Name = "Shared FX control",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = period, CompanyId = company,
+                Year = 2026, PeriodNo = 12, StartDate = invoiceDate.AddDays(-1),
+                EndDate = revaluationDate.AddDays(12), Status = PeriodStatus.Open });
+            seed.Customers.Add(new Customer { Id = customer, CompanyId = company, Code = "FX-C",
+                Name = "FX customer", Currency = "EUR", IsActive = true });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = ar, CompanyId = company, Code = "1200", Name = "Trade receivables",
+                    Type = GlAccountType.Asset, Currency = "EUR", IsActive = true, IsPostable = true, IsMonetary = true },
+                new GlAccount { Id = income, CompanyId = company, Code = "4000", Name = "Sales",
+                    Type = GlAccountType.Income, Currency = "EUR", IsActive = true, IsPostable = true },
+                new GlAccount { Id = gain, CompanyId = company, Code = "4100", Name = "FX gain",
+                    Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = loss, CompanyId = company, Code = "5100", Name = "FX loss",
+                    Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.ExchangeRates.Add(new ExchangeRate { CompanyId = company, FromCurrency = "EUR",
+                ToCurrency = "USD", RateDate = revaluationDate, Rate = 1.2m, RateSource = "test" });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = firstJournal, CompanyId = company, PeriodId = period,
+                    EntryNo = "AR-FX-1", Reference = "AR-FX-1", EntryDate = invoiceDate,
+                    Source = JournalSource.AR, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
+                        new() { GlAccountId = ar, Debit = 100m, BaseDebit = 100m, Currency = "EUR", ExchangeRate = 1m },
+                        new() { GlAccountId = income, Credit = 100m, BaseCredit = 100m, Currency = "EUR", ExchangeRate = 1m } } },
+                new JournalEntry { Id = secondJournal, CompanyId = company, PeriodId = period,
+                    EntryNo = "AR-FX-2", Reference = "AR-FX-2", EntryDate = invoiceDate,
+                    Source = JournalSource.AR, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
+                        new() { GlAccountId = ar, Debit = 100m, BaseDebit = 100m, Currency = "EUR", ExchangeRate = 1m },
+                        new() { GlAccountId = income, Credit = 100m, BaseCredit = 100m, Currency = "EUR", ExchangeRate = 1m } } });
+            seed.ArInvoices.AddRange(
+                new ArInvoice { Id = firstInvoice, CompanyId = company, CustomerId = customer,
+                    InvoiceNo = "AR-FX-1", InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
+                    Currency = "EUR", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
+                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = firstJournal },
+                new ArInvoice { Id = secondInvoice, CompanyId = company, CustomerId = customer,
+                    InvoiceNo = "AR-FX-2", InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
+                    Currency = "EUR", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
+                    Outstanding = 100m, Status = InvoiceStatus.Posted, JournalEntryId = secondJournal });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(company);
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var service = new FxRevaluationService(ctx, gl);
+        var journal = await service.PostAsync(company, revaluationDate, gain, loss, Guid.NewGuid());
+
+        var allocatedLines = await ctx.JournalLines.Where(x => x.JournalEntryId == journal.Id &&
+            x.GlAccountId == ar && x.Narrative!.Contains("ApexERP-FX-INV:")).ToListAsync();
+        Assert.Equal(2, allocatedLines.Count);
+        Assert.All(allocatedLines, x => Assert.Contains("ApexERP-FX-FOREIGN:100", x.Narrative));
+
+        var firstRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
+            firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(1), 100m, 50m, default);
+        Assert.Equal(60m, firstRelease);
+
+        // A subsequent partial settlement/credit-adjusted open balance consumes only
+        // the proportional remainder of the invoice's allocated revaluation.
+        var residualRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
+            firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(2), 50m, 50m, default);
+        Assert.Equal(60m, residualRelease);
+    }
+
 }
