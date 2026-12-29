@@ -336,15 +336,15 @@ namespace ApexERP.Application.Services
 
                 // The payer's AP control comes from the rule where the payee is sender and
                 // payer is receiver; the payee's AR control comes from the reverse direction.
-                var payerRuleExists = await _db.InterCompanyRules.IgnoreQueryFilters().AnyAsync(r =>
-                    r.CompanyId == payeeCompanyId && r.FromCompanyId == payeeCompanyId &&
-                    r.ToCompanyId == payerCompanyId && r.IsActive, token);
-                if (!payerRuleExists)
-                    throw new InvalidOperationException($"No active inter-company rule configured for {payeeCompanyId} -> {payerCompanyId}.");
-                var payeeRule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(r => r.CompanyId == payerCompanyId &&
-                        r.FromCompanyId == payerCompanyId && r.ToCompanyId == payeeCompanyId && r.IsActive, token)
-                    ?? throw new InvalidOperationException($"No active inter-company rule configured for {payerCompanyId} -> {payeeCompanyId}.");
+                var payeeReceivableRule = await _db.InterCompanyRules.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(r => r.CompanyId == payeeCompanyId &&
+                        r.FromCompanyId == payeeCompanyId && r.ToCompanyId == payerCompanyId && r.IsActive, token)
+                    ?? throw new InvalidOperationException($"No active inter-company rule configured for {payeeCompanyId} -> {payerCompanyId}.");
+                var payerReciprocalRuleExists = await _db.InterCompanyRules.IgnoreQueryFilters().AnyAsync(r =>
+                    r.CompanyId == payerCompanyId && r.FromCompanyId == payerCompanyId &&
+                    r.ToCompanyId == payeeCompanyId && r.IsActive, token);
+                if (!payerReciprocalRuleExists)
+                    throw new InvalidOperationException($"No active inter-company rule configured for {payerCompanyId} -> {payeeCompanyId}.");
 
                 var payerBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == payerBankAccountId && x.CompanyId == payerCompanyId && x.IsActive && x.IsPostable &&
@@ -352,7 +352,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The payer settlement account must be an active, postable bank asset in the payer company.");
                 var payeeBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == payeeBankAccountId && x.CompanyId == payeeCompanyId && x.IsActive && x.IsPostable &&
-                    x.Type == GlAccountType.Asset && x.IsBankAccount, token)
+                    x.Type == GlAccountType.Asset && x.IsBankAccount && x.Currency == proposal.Currency, token)
                     ?? throw new InvalidOperationException("The payee settlement account must be an active, postable bank asset in the payee company.");
                 var payerSupplier = await _db.Suppliers.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.CompanyId == payerCompanyId && x.LinkedCompanyId == payeeCompanyId, token)
@@ -361,10 +361,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The payer's linked supplier must have an explicit AP control account before netting.");
                 var payerControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
                     x.Id == (payerSupplier.ApAccountId ?? Guid.Empty) && x.CompanyId == payerCompanyId &&
-                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability, token)
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability && x.Currency == proposal.Currency, token)
                     ?? throw new InvalidOperationException("The payer linked-supplier AP control must be an active, postable same-company liability account.");
                 var payeeControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
-                    x.Id == payeeRule.DefaultSenderArAccountId && x.CompanyId == payeeCompanyId &&
+                    x.Id == payeeReceivableRule.DefaultSenderArAccountId && x.CompanyId == payeeCompanyId &&
                     x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset && x.Currency == proposal.Currency, token)
                     ?? throw new InvalidOperationException("The payee inter-company AR control must be an active, postable same-company asset account.");
 
