@@ -55,22 +55,21 @@ public sealed class GroupCashFlowStatementServiceTests
             new[] { CashFlowCategory.Financing }));
     }
 
-    [Theory]
-    [InlineData(CashFlowCategory.Investing, true)]
-    [InlineData(CashFlowCategory.Financing, true)]
-    [InlineData(CashFlowCategory.Operating, false)]
-    [InlineData(CashFlowCategory.NotApplicable, false)]
-    public void Non_cash_group_disclosure_requires_investing_or_financing_classification(
-        CashFlowCategory category, bool expected)
-    {
-        Assert.Equal(expected,
-            GroupCashFlowStatementService.IsNonCashDisclosureClassifiable(category));
-    }
-
     [Fact]
-    public void Non_cash_group_disclosure_rejects_missing_classification()
+    public void Non_cash_disclosure_accepts_investing_and_financing_but_rejects_operating_or_unclassified_legs()
     {
-        Assert.False(GroupCashFlowStatementService.IsNonCashDisclosureClassifiable(null));
+        Assert.True(GroupCashFlowStatementService.AreNonCashDisclosureCategoriesClassifiable(
+            new[] { CashFlowCategory.Investing }));
+        Assert.True(GroupCashFlowStatementService.AreNonCashDisclosureCategoriesClassifiable(
+            new[] { CashFlowCategory.Financing }));
+        Assert.True(GroupCashFlowStatementService.AreNonCashDisclosureCategoriesClassifiable(
+            new[] { CashFlowCategory.Investing, CashFlowCategory.Financing }));
+        Assert.False(GroupCashFlowStatementService.AreNonCashDisclosureCategoriesClassifiable(
+            new[] { CashFlowCategory.Operating }));
+        Assert.False(GroupCashFlowStatementService.AreNonCashDisclosureCategoriesClassifiable(
+            new[] { CashFlowCategory.Investing, CashFlowCategory.NotApplicable }));
+        Assert.False(GroupCashFlowStatementService.AreNonCashDisclosureCategoriesClassifiable(
+            Array.Empty<CashFlowCategory>()));
     }
 
     [Fact]
