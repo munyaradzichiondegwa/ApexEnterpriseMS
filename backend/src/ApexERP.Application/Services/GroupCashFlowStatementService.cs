@@ -161,7 +161,6 @@ public sealed class GroupCashFlowStatementService
         {
             var cash = journal.Where(x => cashAccountIds.Contains(x.GlAccountId)).Sum(x => x.BaseDebit - x.BaseCredit);
             var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId)).ToList();
-            var category = ResolveCashCategory(counterpart.Select(x => x.CashFlowCategory));
             var allocation = CashFlowActivityAllocationService.Resolve(counterpart.Select(x =>
                 ((CashFlowCategory?)x.CashFlowCategory, x.BaseDebit, x.BaseCredit)), cash);
             var nonCash = CalculateNonCashInvestingFinancingAmount(counterpart.Select(x =>
@@ -263,7 +262,7 @@ public sealed class GroupCashFlowStatementService
                     nonCashLines.Add(new GroupCashFlowLine($"Non-cash investing/financing — {item.EntryNo}",
                         item.NonCashAmount * RateAt(item.CompanyId, item.Date), item.CompanyId));
                     if (!AreNonCashDisclosureCategoriesClassifiable(item.NonCashCategories))
-                        exceptions.Add($"Journal {item.EntryNo} contains non-cash investing/financing movements without one unambiguous activity classification.");
+                        exceptions.Add($"Journal {item.EntryNo} contains non-cash investing/financing movements with an operating or unclassified counterpart.");
                 }
                 continue;
             }
