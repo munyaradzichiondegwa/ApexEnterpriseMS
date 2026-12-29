@@ -159,9 +159,9 @@ public sealed class CashFlowStatementIntegrationTests
         };
         var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
         {
-            [postedId] = new(date, JournalSource.Assets, JournalStatus.Posted, null),
+            [postedId] = new(date, JournalSource.Assets, JournalStatus.Posted, null, false),
             [reversedId] = new(date, JournalSource.Assets, JournalStatus.Reversed, date),
-            [wrongSourceId] = new(date, JournalSource.Manual, JournalStatus.Posted, null)
+            [wrongSourceId] = new(date, JournalSource.Manual, JournalStatus.Posted, null, false)
         };
 
         var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, date, date);
@@ -183,8 +183,8 @@ public sealed class CashFlowStatementIntegrationTests
         };
         var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
         {
-            [wrongDateId] = new(date.AddDays(-1), JournalSource.Assets, JournalStatus.Posted, null),
-            [draftId] = new(date, JournalSource.Assets, JournalStatus.Draft, null)
+            [wrongDateId] = new(date.AddDays(-1), JournalSource.Assets, JournalStatus.Posted, null, false),
+            [draftId] = new(date, JournalSource.Assets, JournalStatus.Draft, null, false)
         };
 
         var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, date, date);
@@ -205,7 +205,7 @@ public sealed class CashFlowStatementIntegrationTests
         };
         var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
         {
-            [sourceId] = new(date, JournalSource.Assets, JournalStatus.Reversed, reversalDate)
+            [sourceId] = new(date, JournalSource.Assets, JournalStatus.Reversed, reversalDate, true)
         };
 
         var historical = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 3, 1), new DateTime(2026, 3, 31));
