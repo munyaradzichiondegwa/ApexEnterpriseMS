@@ -935,10 +935,19 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo} or is not positive.");
 
                 var controlLines = await _db.JournalLines.Where(l => l.JournalEntryId == sourceJournal.Id &&
-                    l.GlAccountId == apControlAccountId && l.Credit == invoice.Total - invoice.WhtAmount).ToListAsync(ct);
-                if (controlLines.Count != 1 || !string.Equals(controlLines[0].Currency, currency, StringComparison.OrdinalIgnoreCase) ||
-                    controlLines[0].ExchangeRate != invoice.ExchangeRate)
-                    throw new InvalidOperationException("AP settlement requires the exact invoice control-account posting.");
+                    l.GlAccountId == apControlAccountId && l.Narrative == "AP: " + invoice.InvoiceNo &&
+                    l.Credit == invoice.Total - invoice.WhtAmount && l.Debit == 0m).ToListAsync(ct);
+                if (controlLines.Count != 1 ||
+                    !string.Equals(controlLines[0].Currency, currency, StringComparison.OrdinalIgnoreCase) ||
+                    controlLines[0].ExchangeRate != invoice.ExchangeRate ||
+                    controlLines[0].ProjectId != invoice.ProjectId ||
+                    controlLines[0].FundCentreId != invoice.FundCentreId ||
+                    controlLines[0].GrantId != invoice.GrantId ||
+                    Math.Abs(controlLines[0].BaseCredit -
+                        Math.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate, 6,
+                            MidpointRounding.AwayFromZero)) > 0.01m ||
+                    controlLines[0].BaseDebit != 0m)
+                    throw new InvalidOperationException("AP settlement requires the exact invoice control-account posting, including its original carrying value and project/fund/grant attribution.");
                 // Verify the functional carrying amount on the immutable invoice source journal
                 // before either original-rate or revalued settlement releases it. AP control excludes WHT.
                 FxSettlementPosting.ValidateOriginalSourceCarrying(
