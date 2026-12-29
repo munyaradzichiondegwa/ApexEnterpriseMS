@@ -496,12 +496,14 @@ namespace ApexERP.API.Controllers
                 return Conflict(new { error = "The statutory-return snapshot is invalid or outside the active company." });
 
             var events = await GetPayrollStatutoryEventsAsync(id, ct);
-            var acceptedAcknowledgements = events.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged")
+            var agencyAcknowledgements = events.Where(x =>
+                    x.Action == "PayrollStatutoryReturn.Acknowledged" ||
+                    x.Action == "PayrollStatutoryReturn.Rejected")
                 .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
-                .Where(x => x != null && x.Agency == agencyCode && x.Accepted).ToList();
-            if (acceptedAcknowledgements.Count == 0)
+                .Where(x => x != null && x.Agency == agencyCode).ToList();
+            if (agencyAcknowledgements.Count != 1 || !agencyAcknowledgements[0]!.Accepted)
                 return Ok(Array.Empty<object>());
-            var acknowledgedAt = acceptedAcknowledgements.Max(x => x!.AcknowledgedAt);
+            var acknowledgedAt = agencyAcknowledgements[0]!.AcknowledgedAt;
 
             var usedIds = await _db.AuditLogs.AsNoTracking().Where(x =>
                 x.CompanyId == CompanyId && x.EntityType == "PayrollStatutoryReturn" &&
@@ -764,12 +766,14 @@ namespace ApexERP.API.Controllers
                         !VerifyPayrollStatutorySnapshot(snapshot))
                         throw new InvalidOperationException("The immutable statutory-return snapshot is unreadable, altered or outside the active company.");
                     var prior = await GetPayrollStatutoryEventsAsync(id, token);
-                    var acknowledgements = prior.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged")
+                    var acknowledgements = prior.Where(x =>
+                            x.Action == "PayrollStatutoryReturn.Acknowledged" ||
+                            x.Action == "PayrollStatutoryReturn.Rejected")
                         .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
-                        .Where(x => x != null && x.Agency == agency && x.Accepted).ToList();
-                    if (acknowledgements.Count == 0)
-                        throw new InvalidOperationException($"Payment evidence can only be recorded after an accepted {agency} acknowledgement.");
-                    var acknowledgedAt = acknowledgements.Max(x => x!.AcknowledgedAt);
+                        .Where(x => x != null && x.Agency == agency).ToList();
+                    if (acknowledgements.Count != 1 || !acknowledgements[0]!.Accepted)
+                        throw new InvalidOperationException($"Payment evidence requires exactly one accepted {agency} acknowledgement and no later rejection.");
+                    var acknowledgedAt = acknowledgements[0]!.AcknowledgedAt;
                     if (request.PaidAt.Date < acknowledgedAt.Date)
                         throw new InvalidOperationException("The statutory payment date cannot precede the accepted agency acknowledgement.");
                     var priorPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
