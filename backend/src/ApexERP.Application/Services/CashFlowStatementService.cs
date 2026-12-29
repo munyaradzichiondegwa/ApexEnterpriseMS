@@ -22,6 +22,8 @@ namespace ApexERP.Application.Services
 
         /// <summary>IAS 7 separate effect of exchange-rate changes on cash and cash equivalents.</summary>
         public decimal FxEffectOnCash { get; init; }
+        public decimal OperatingProfitStartingPoint { get; init; } = NetProfit;
+        public string OperatingProfitStartingPointLabel { get; init; } = "Profit or loss";
     }
 
     /// <summary>
@@ -34,6 +36,31 @@ namespace ApexERP.Application.Services
     public class CashFlowStatementService
     {
         internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status, DateTime? ReversalDate, bool ReversalEvidenceValid);
+
+        internal sealed record Ifrs18CashFlowStartingPoint(
+            decimal Amount, decimal TaxExpenseAddBack, bool IsApplicable, bool IsComplete, string? Exception);
+
+        internal static Ifrs18CashFlowStartingPoint ResolveIfrs18CashFlowStartingPoint(
+            decimal netProfit, DateTime periodStart, bool mappingComplete,
+            decimal operatingProfitOrLoss, decimal profitOrLossBeforeIncomeTaxes,
+            decimal profitOrLossFromContinuingOperations, decimal discontinuedOperations,
+            decimal presentedProfitOrLoss)
+        {
+            if (periodStart.Date < new DateTime(2027, 1, 1))
+                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null);
+            if (!mappingComplete)
+                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                    "IFRS 18 operating-profit starting point is incomplete because approved effective-dated P&L mappings do not cover every account.");
+            if (Math.Abs(discontinuedOperations) > 0.01m)
+                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                    "Discontinued-operation cash-flow allocation is not yet supported by the IFRS 18 indirect-method bridge.");
+            if (Math.Abs(presentedProfitOrLoss - netProfit) > 0.01m)
+                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                    "The IFRS 18 profit-or-loss presentation does not reconcile to the ledger-derived income statement.");
+            var taxExpenseAddBack = profitOrLossBeforeIncomeTaxes - profitOrLossFromContinuingOperations;
+            return new Ifrs18CashFlowStartingPoint(
+                operatingProfitOrLoss + taxExpenseAddBack, taxExpenseAddBack, true, true, null);
+        }
 
         internal static (decimal Amount, int UnsupportedCount) ResolveDepreciationAddBack(
             IReadOnlyList<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)> entries,
@@ -115,7 +142,7 @@ namespace ApexERP.Application.Services
             _reporting = reporting;
         }
 
-        public async Task<CashFlowStatementResult> GetStatementAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
+        public async Task<CashFlowStatementResult> GetStatementAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default, Ifrs18ProfitOrLossPresentation? ifrs18Presentation = null)
         {
             if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
                 throw new ArgumentException("A valid cash-flow reporting period is required.");
@@ -125,6 +152,13 @@ namespace ApexERP.Application.Services
             var startAsOf = start.AddDays(-1);
             var incomeStatement = await _reporting.GetIncomeStatementAsync(companyId, start, periodEnd.Date, ct);
             var netProfit = incomeStatement.NetProfit;
+            var ifrs18StartingPoint = ifrs18Presentation == null
+                ? new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null)
+                : ResolveIfrs18CashFlowStartingPoint(netProfit, periodStart,
+                    ifrs18Presentation.MappingComplete, ifrs18Presentation.OperatingProfitOrLoss,
+                    ifrs18Presentation.ProfitOrLossBeforeIncomeTaxes,
+                    ifrs18Presentation.ProfitOrLossFromContinuingOperations,
+                    ifrs18Presentation.DiscontinuedOperations, ifrs18Presentation.ProfitOrLoss);
 
             var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId).ToListAsync(ct);
             var cashAccounts = accounts
@@ -140,6 +174,13 @@ namespace ApexERP.Application.Services
             // ---- Operating activities (indirect method) ----
             var operatingAdjustments = new List<CashFlowLine>();
             var classificationExceptions = new List<string>();
+            if (ifrs18StartingPoint.Exception != null)
+                classificationExceptions.Add(ifrs18StartingPoint.Exception);
+            if (ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete &&
+                ifrs18StartingPoint.TaxExpenseAddBack != 0m)
+                operatingAdjustments.Add(new CashFlowLine(
+                    "Income tax expense added back to IFRS 18 operating profit starting point",
+                    ifrs18StartingPoint.TaxExpenseAddBack));
 
             // Depreciation add-backs and their reversals are reconstructed from exact source
             // journals so historical periods retain the original charge while the reversal
@@ -240,19 +281,23 @@ namespace ApexERP.Application.Services
             // P&L gains and expenses assigned to investing or financing must be removed
             // from indirect operating profit; the corresponding cash component is presented
             // in its own activity category. Already-adjusted non-cash sources are excluded.
-            var nonOperatingProfitLossEffect = await (
-                from line in _db.JournalLines
-                join account in _db.GlAccounts on line.GlAccountId equals account.Id
-                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
-                where journal.CompanyId == companyId &&
-                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                    journal.EntryDate >= start && journal.EntryDate < endExclusive &&
-                    !knownNonCashJournalIds.Contains(journal.Id) &&
-                    (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense) &&
-                    (account.CashFlowCategory == CashFlowCategory.Investing ||
-                     account.CashFlowCategory == CashFlowCategory.Financing)
-                select line.BaseCredit - line.BaseDebit).SumAsync(ct);
-            var nonOperatingProfitLossAdjustment = -nonOperatingProfitLossEffect;
+            var nonOperatingProfitLossAdjustment = 0m;
+            if (!ifrs18StartingPoint.IsApplicable || !ifrs18StartingPoint.IsComplete)
+            {
+                var nonOperatingProfitLossEffect = await (
+                    from line in _db.JournalLines
+                    join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                    join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                    where journal.CompanyId == companyId &&
+                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                        journal.EntryDate >= start && journal.EntryDate < endExclusive &&
+                        !knownNonCashJournalIds.Contains(journal.Id) &&
+                        (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense) &&
+                        (account.CashFlowCategory == CashFlowCategory.Investing ||
+                         account.CashFlowCategory == CashFlowCategory.Financing)
+                    select line.BaseCredit - line.BaseDebit).SumAsync(ct);
+                nonOperatingProfitLossAdjustment = -nonOperatingProfitLossEffect;
+            }
             if (nonOperatingProfitLossAdjustment != 0m)
                 operatingAdjustments.Add(new CashFlowLine(
                     "Remove investing/financing income and expenses from operating profit",
@@ -295,7 +340,7 @@ namespace ApexERP.Application.Services
             var nonCashFxAdjustment = -fxProfitLossEffect;
             if (nonCashFxAdjustment != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Remove non-cash foreign exchange gains / add back losses", nonCashFxAdjustment));
-            var netCashFromOperating = netProfit + depreciationCharge + impairmentExpenseEffect + nonOperatingProfitLossAdjustment + workingCapitalMovement + nonCashFxAdjustment;
+            var netCashFromOperating = ifrs18StartingPoint.Amount + depreciationCharge + impairmentExpenseEffect + nonOperatingProfitLossAdjustment + workingCapitalMovement + nonCashFxAdjustment;
 
             // ---- Investing and financing activities ----
             // A register event is not proof of cash paid/received. Pair activity-classified
@@ -418,7 +463,11 @@ namespace ApexERP.Application.Services
             {
                 NonCashInvestingAndFinancing = nonCash,
                 ClassificationExceptions = classificationExceptions,
-                FxEffectOnCash = fxEffectOnCash
+                FxEffectOnCash = fxEffectOnCash,
+                OperatingProfitStartingPoint = ifrs18StartingPoint.Amount,
+                OperatingProfitStartingPointLabel = ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
+                    ? "Operating profit or loss plus income-tax expense (IFRS 18 / IAS 7)"
+                    : "Profit or loss"
             };
         }
     }
