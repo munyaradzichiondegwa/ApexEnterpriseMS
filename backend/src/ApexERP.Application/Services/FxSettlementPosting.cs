@@ -38,7 +38,7 @@ public static class FxSettlementPosting
     /// posted journal evidence; credits are rejected by the caller.</summary>
     public static async Task<decimal> OriginalCarryingAsync(ApexErpDbContext db, Guid companyId,
         Guid control, Guid invoiceId, bool receivable, decimal outstanding, decimal applied,
-        decimal sourceBase, CancellationToken ct)
+        decimal sourceBase, DateTime settlementDate, CancellationToken ct)
     {
         var ids = receivable
             ? await (from a in db.ArReceiptAllocations join p in db.ArReceipts on a.ArReceiptId equals p.Id
@@ -54,7 +54,7 @@ public static class FxSettlementPosting
         var adjustmentLabel = $"Revalued {(receivable ? "AR" : "AP")} settlement invoice {invoiceId:N}";
         var rows = await db.JournalLines.AsNoTracking().Where(l => journalIds.Contains(l.JournalEntryId) &&
             l.GlAccountId == control && l.JournalEntry!.CompanyId == companyId &&
-            l.JournalEntry.Status == JournalStatus.Posted &&
+            l.JournalEntry.Status == JournalStatus.Posted && l.JournalEntry.EntryDate < settlementDate.Date.AddDays(1) &&
             (l.Narrative == label || l.Narrative == adjustmentLabel))
             .Select(l => new { l.JournalEntryId, l.BaseDebit, l.BaseCredit }).ToListAsync(ct);
         if (rows.Select(x => x.JournalEntryId).Distinct().Count() != journalIds.Length)
