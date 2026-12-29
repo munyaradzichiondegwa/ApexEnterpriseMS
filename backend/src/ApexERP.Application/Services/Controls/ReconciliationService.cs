@@ -520,9 +520,10 @@ namespace ApexERP.Application.Services
                 {
                     if (invoice.ProjectId.HasValue || invoice.FundCentreId.HasValue || invoice.GrantId.HasValue)
                         return false; // Historical aggregate FX journals cannot prove project/fund attribution.
-                    expectedLegacyDifference = JournalValidator.Round(expectedLegacyDifference + realisedDifference);
+                    expectedLegacyDifference += carryingReleased - allocation.AmountApplied * bankLines[0].ExchangeRate;
                 }
             }
+            expectedLegacyDifference = JournalValidator.Round(expectedLegacyDifference);
             if (legacyFxLines.Count > 0)
             {
                 if (hasPerInvoiceFx || hasProjectDimensions || legacyFxLines.Count != 1 ||
