@@ -254,16 +254,29 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("Only fully source-linked inter-company transactions with posted source and mirror evidence can be netted.");
             var sourceInvoiceIds = open.Select(t => t.SourceArInvoiceId!.Value).Distinct().ToArray();
             var mirrorInvoiceIds = open.Select(t => t.MirrorApInvoiceId!.Value).Distinct().ToArray();
+            if (sourceInvoiceIds.Length != open.Count || mirrorInvoiceIds.Length != open.Count)
+                throw new InvalidOperationException("An invoice can participate in only one matched inter-company netting item.");
+            var sourceEvidence = await _db.ArInvoices.IgnoreQueryFilters().Where(x =>
+                sourceInvoiceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id,
+                    x => new { x.CompanyId, x.JournalEntryId, x.Status }, ct);
+            var mirrorEvidence = await _db.ApInvoices.IgnoreQueryFilters().Where(x =>
+                mirrorInvoiceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id,
+                    x => new { x.CompanyId, x.JournalEntryId, x.Status }, ct);
+            foreach (var transaction in open)
+            {
+                var source = sourceEvidence[transaction.SourceArInvoiceId!.Value];
+                var mirror = mirrorEvidence[transaction.MirrorApInvoiceId!.Value];
+                if (source.CompanyId != transaction.FromCompanyId || source.Status != InvoiceStatus.Posted ||
+                    source.JournalEntryId != transaction.SourceJournalEntryId ||
+                    mirror.CompanyId != transaction.ToCompanyId || mirror.Status != InvoiceStatus.Posted ||
+                    mirror.JournalEntryId != transaction.MirrorJournalEntryId)
+                    throw new InvalidOperationException("Inter-company netting source and mirror invoices must remain posted and retain their exact linked journal identities.");
+            }
             var journalIds = open.SelectMany(t => new[] { t.SourceJournalEntryId!.Value, t.MirrorJournalEntryId!.Value }).Distinct().ToArray();
-            var postedSourceCount = await _db.ArInvoices.IgnoreQueryFilters().CountAsync(x =>
-                sourceInvoiceIds.Contains(x.Id) && x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue, ct);
-            var postedMirrorCount = await _db.ApInvoices.IgnoreQueryFilters().CountAsync(x =>
-                mirrorInvoiceIds.Contains(x.Id) && x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue, ct);
             var postedJournalCount = await _db.JournalEntries.IgnoreQueryFilters().CountAsync(x =>
                 journalIds.Contains(x.Id) && x.Status == JournalStatus.Posted, ct);
-            if (postedSourceCount != sourceInvoiceIds.Length || postedMirrorCount != mirrorInvoiceIds.Length ||
-                postedJournalCount != journalIds.Length)
-                throw new InvalidOperationException("Inter-company netting source invoices, mirror invoices and both posted journals must all remain intact.");
+            if (postedJournalCount != journalIds.Length)
+                throw new InvalidOperationException("Both source and mirror journals must remain posted before inter-company netting.");
             var currencies = open.Select(t => (t.Currency ?? string.Empty).Trim().ToUpperInvariant())
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (currencies.Length > 1)
