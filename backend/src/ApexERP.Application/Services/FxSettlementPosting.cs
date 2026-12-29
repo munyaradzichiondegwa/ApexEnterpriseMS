@@ -125,6 +125,11 @@ public static class FxSettlementPosting
         DateTime date, decimal outstanding, decimal applied, CancellationToken ct)
     {
         var end = date.Date.AddDays(1);
+        // Revalued releases must prove the same prior settlement chain as original-rate releases.
+        // Otherwise a forged or unjournaled earlier allocation could reduce the outstanding
+        // balance while still consuming a proportional share of immutable FX evidence.
+        await ValidatePriorSettlementEvidenceAsync(db, companyId, control, invoiceId,
+            receivable, date, ct);
         // A shared control account can carry several foreign currencies. Only a
         // revaluation for this invoice currency may affect its carrying amount.
         // Legacy rows without currency provenance remain fail-closed because their
