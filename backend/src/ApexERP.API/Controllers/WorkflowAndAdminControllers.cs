@@ -318,8 +318,8 @@ namespace ApexERP.API.Controllers
                 // lock is held by posting before it reads company configuration.
                 var currencyChanged = !string.Equals(company.BaseCurrency, baseCurrency, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(company.FunctionalCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase);
-                if (currencyChanged && await _db.JournalEntries.AnyAsync(j => j.CompanyId == CompanyId, token))
-                    return BadRequest(new { error = "The base and functional currency cannot be changed once journal entries exist." });
+                if (currencyChanged && await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(_db, CompanyId, token))
+                    return BadRequest(new { error = "The base and functional currency cannot be changed once financial source records or journal entries exist." });
 
                 var before = new { company.Name, company.BaseCurrency, company.FunctionalCurrency };
                 company.Name = update.Name.Trim();
