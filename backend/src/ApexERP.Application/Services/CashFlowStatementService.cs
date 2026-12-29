@@ -62,12 +62,6 @@ namespace ApexERP.Application.Services
             return categories.Length == 1 ? categories[0] : null;
         }
 
-        internal static decimal CalculateIfrs18OperatingTaxExpenseAddBack(
-            IEnumerable<(string? Ifrs18Category, CashFlowCategory CashFlowCategory, decimal Debit, decimal Credit)> lines) =>
-            lines.Where(line => string.Equals(line.Ifrs18Category, Ifrs18PresentationCategories.IncomeTax,
-                    StringComparison.Ordinal) && line.CashFlowCategory == CashFlowCategory.Operating)
-                .Sum(line => line.Debit - line.Credit);
-
         internal static decimal CalculateIfrs18CashFlowPnlAdjustment(
             IEnumerable<(string? Ifrs18Category, CashFlowCategory CashFlowCategory, decimal Debit, decimal Credit)> lines)
         {
@@ -93,8 +87,7 @@ namespace ApexERP.Application.Services
             decimal netProfit, bool isApplicable, bool mappingComplete,
             decimal operatingProfitOrLoss, decimal profitOrLossBeforeIncomeTaxes,
             decimal profitOrLossFromContinuingOperations, decimal discontinuedOperations,
-            decimal presentedProfitOrLoss, decimal totalTaxAccountEffect,
-            decimal operatingTaxExpenseAddBack)
+            decimal presentedProfitOrLoss, decimal totalTaxAccountEffect)
         {
             if (!isApplicable)
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null);
@@ -111,9 +104,11 @@ namespace ApexERP.Application.Services
             if (Math.Abs(expectedTaxExpense + totalTaxAccountEffect) > 0.01m)
                 return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
                     "IFRS 18 income-tax account movements do not reconcile to the presented tax expense.");
+            if (Math.Abs(expectedTaxExpense) > 0.01m)
+                return new Ifrs18CashFlowStartingPoint(netProfit, 0m, true, false,
+                    "Income-tax cash flows are not yet linked to approved tax control-account evidence; the IFRS 18 indirect-method report cannot be approved.");
             return new Ifrs18CashFlowStartingPoint(
-                operatingProfitOrLoss + operatingTaxExpenseAddBack,
-                operatingTaxExpenseAddBack, true, true, null);
+                operatingProfitOrLoss, 0m, true, true, null);
         }
 
         internal static (decimal Amount, int UnsupportedCount) ResolveDepreciationAddBack(
@@ -231,9 +226,6 @@ namespace ApexERP.Application.Services
                 string.Equals(line.Ifrs18Category, Ifrs18PresentationCategories.IncomeTax,
                     StringComparison.Ordinal)).ToList();
             var totalTaxAccountEffect = taxPnlLines.Sum(line => line.BaseCredit - line.BaseDebit);
-            var operatingTaxExpenseAddBack = CalculateIfrs18OperatingTaxExpenseAddBack(
-                taxPnlLines.Select(line =>
-                    (line.Ifrs18Category, line.CashFlowCategory, line.BaseDebit, line.BaseCredit)));
             var ifrs18StartingPoint = ifrs18Presentation == null
                 ? new Ifrs18CashFlowStartingPoint(netProfit, 0m, false, true, null)
                 : ResolveIfrs18CashFlowStartingPoint(netProfit, true,
@@ -242,7 +234,7 @@ namespace ApexERP.Application.Services
                     ifrs18Presentation.ProfitOrLossBeforeIncomeTaxes,
                     ifrs18Presentation.ProfitOrLossFromContinuingOperations,
                     ifrs18Presentation.DiscontinuedOperations, ifrs18Presentation.ProfitOrLoss,
-                    totalTaxAccountEffect, operatingTaxExpenseAddBack);
+                    totalTaxAccountEffect);
 
             var cashAccounts = accounts
                 .Where(a => a.IsBankAccount || a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
@@ -259,12 +251,6 @@ namespace ApexERP.Application.Services
             var classificationExceptions = new List<string>();
             if (ifrs18StartingPoint.Exception != null)
                 classificationExceptions.Add(ifrs18StartingPoint.Exception);
-            if (ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete &&
-                ifrs18StartingPoint.TaxExpenseAddBack != 0m)
-                operatingAdjustments.Add(new CashFlowLine(
-                    "Income tax expense added back to IFRS 18 operating profit starting point",
-                    ifrs18StartingPoint.TaxExpenseAddBack));
-
             // Depreciation add-backs and their reversals are reconstructed from exact source
             // journals so historical periods retain the original charge while the reversal
             // appears as a negative non-cash adjustment in its own posting period.
@@ -569,7 +555,7 @@ namespace ApexERP.Application.Services
                 FxEffectOnCash = fxEffectOnCash,
                 OperatingProfitStartingPoint = ifrs18StartingPoint.Amount,
                 OperatingProfitStartingPointLabel = ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
-                    ? "Operating profit or loss plus income-tax expense (IFRS 18 / IAS 7)"
+                    ? "Operating profit or loss (IFRS 18 / IAS 7)"
                     : "Profit or loss"
             };
         }
