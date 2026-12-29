@@ -602,10 +602,26 @@ namespace ApexERP.Application.Services
                     categoryAccounts[category.AccumulatedDepreciationAccountId].IsPostable == false)
                     throw new InvalidOperationException("Fixed-asset disposal requires active, postable same-company asset-cost and accumulated-depreciation control accounts.");
                 var gainLoss = proceeds - asset.CurrentNbv;
-                if (proceeds > 0m && !await _db.GlAccounts.AnyAsync(a =>
-                    a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
-                    a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, token))
-                    throw new InvalidOperationException("Disposal proceeds require an active, postable same-company asset account.");
+                BankAccount? proceedsBankAccount = null;
+                if (proceeds > 0m)
+                {
+                    var proceedsAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                        a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
+                        a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, token)
+                        ?? throw new InvalidOperationException("Disposal proceeds require an active, postable same-company asset account.");
+                    if (proceedsAccount.IsBankAccount)
+                    {
+                        var bankRegisters = await _db.BankAccounts.Where(x =>
+                            x.CompanyId == companyId && x.GlAccountId == proceedsAccount.Id)
+                            .OrderBy(x => x.Id).Take(2).ToListAsync(token);
+                        if (bankRegisters.Count != 1)
+                            throw new InvalidOperationException("Cash proceeds from an asset disposal require exactly one registered bank account mapped to the selected bank GL account.");
+                        proceedsBankAccount = bankRegisters[0];
+                        if (!string.Equals(proceedsAccount.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(proceedsBankAccount.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("Asset disposal bank proceeds must use the company functional currency in both the GL and bank register.");
+                    }
+                }
                 if (gainLoss != 0m)
                 {
                     var expectedType = gainLoss > 0m ? GlAccountType.Income : GlAccountType.Expense;
@@ -631,6 +647,21 @@ namespace ApexERP.Application.Services
 
                 var disposalJournal = await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
                     $"Disposal of {asset.AssetNo}", asset.AssetNo, glLines, token);
+                if (proceedsBankAccount != null)
+                {
+                    _db.BankTransactions.Add(new BankTransaction
+                    {
+                        CompanyId = companyId,
+                        BankAccountId = proceedsBankAccount.Id,
+                        TransactionDate = disposalDate.Date,
+                        Description = $"Fixed asset disposal proceeds {asset.AssetNo}",
+                        Debit = 0m,
+                        Credit = proceeds,
+                        Reference = asset.AssetNo,
+                        IsReconciled = false,
+                        JournalEntryId = disposalJournal.Id
+                    });
+                }
 
                 asset.Status = AssetStatus.Disposed;
                 asset.DisposalJournalEntryId = disposalJournal.Id;
