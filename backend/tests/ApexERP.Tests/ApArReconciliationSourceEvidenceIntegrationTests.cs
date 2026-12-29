@@ -10,6 +10,20 @@ namespace ApexERP.Tests;
 public sealed class ApArReconciliationSourceEvidenceIntegrationTests
 {
     [PostgresFact]
+    public async Task Reconciliation_rejects_missing_authenticated_company_context()
+    {
+        await using var db = await TestDb.CreateAsync();
+        await using var context = db.NewContext(null);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new ReconciliationService(context, gl, null!, settings, audit);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            service.RunAsync(Guid.NewGuid(), "AP", new DateTime(2026, 12, 31), Guid.NewGuid()));
+    }
+
+    [PostgresFact]
     public async Task AP_reconciliation_blocks_a_missing_invoice_journal_even_when_the_control_balance_matches()
     {
         await using var db = await TestDb.CreateAsync();
