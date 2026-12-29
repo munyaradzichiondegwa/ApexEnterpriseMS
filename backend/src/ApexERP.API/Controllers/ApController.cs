@@ -18,6 +18,7 @@ namespace ApexERP.API.Controllers
     public record LinkSupplierProcurementVendorRequest(Guid VendorId, string Reason, string EvidenceReference);
     public record PostApInvoiceRequest(Guid ApControlAccountId, Guid VatInputAccountId, Guid WhtPayableAccountId);
     public record ReverseApInvoiceRequest(DateTime ReversalDate, string Reason);
+    public record ReverseApPaymentRequest(DateTime ReversalDate, string Reason);
     public record CreateSupplierCreditNotesRequest(DateTime CreditNoteDate);
     public record ApplySupplierCreditRequest(Guid TargetInvoiceId, decimal Amount, DateTime ApplicationDate);
     public record ReverseSupplierCreditRequest(DateTime ReversalDate, string Reason);
@@ -297,6 +298,29 @@ namespace ApexERP.API.Controllers
             var query = _db.ApPayments.Where(x => x.CompanyId == CompanyId);
             if (year.HasValue) query = query.Where(x => x.PaymentDate.Year == year.Value);
             return Ok(await query.OrderByDescending(x => x.PaymentDate).Take(500).ToListAsync(ct));
+        }
+
+        [HttpPost("payments/{id:guid}/reverse")]
+        [HasPermission(Permissions.ApPaymentsCreate)]
+        public async Task<IActionResult> ReversePayment(Guid id, ReverseApPaymentRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var payment = await _db.ApPayments.FirstOrDefaultAsync(x =>
+                    x.CompanyId == CompanyId && x.Id == id, ct);
+                if (payment == null) return NotFound(new { error = "AP payment not found." });
+                var reversal = await _ap.ReversePaymentAsync(
+                    CompanyId, id, request.ReversalDate, request.Reason, UserId, ct);
+                return Ok(new
+                {
+                    payment.Id, payment.PaymentNo, payment.JournalEntryId,
+                    ReversalJournalEntryId = reversal.Id,
+                    ReversalDate = reversal.EntryDate,
+                    ReversalStatus = reversal.Status.ToString(),
+                    ReversalReason = reversal.Description
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
 
