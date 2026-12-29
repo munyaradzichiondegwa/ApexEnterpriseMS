@@ -479,6 +479,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpGet("statutory-returns/{id:guid}/eligible-bank-transactions")]
+        [HasPermission("payroll.write")]
         public async Task<IActionResult> GetEligibleStatutoryBankTransactions(
             Guid id, [FromQuery] string agency, CancellationToken ct)
         {
