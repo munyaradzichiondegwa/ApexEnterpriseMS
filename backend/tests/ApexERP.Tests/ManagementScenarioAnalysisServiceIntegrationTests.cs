@@ -9,7 +9,7 @@ namespace ApexERP.Tests;
 public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 {
     [PostgresFact]
-    public async Task Scenarios_use_three_month_posted_gl_actuals_and_exclude_activity_after_the_as_of_date()
+    public async Task Scenarios_use_completed_month_gl_actuals_and_exclude_partial_as_of_month()
     {
         await using var db = await TestDb.CreateAsync();
         var tenantId = Guid.NewGuid();
@@ -19,7 +19,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         var expenseId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
         var asOf = DateTime.UtcNow.Date;
-        var actualsStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-2);
+        var actualsStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-3);
 
         await using (var seed = db.NewContext(null))
         {
@@ -117,20 +117,20 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 
         Assert.Equal("USD", result.FunctionalCurrency);
         Assert.Equal(actualsStart, result.ActualsPeriodStart);
-        Assert.Equal(asOf, result.ActualsPeriodEnd);
+        Assert.Equal(new DateTime(asOf.Year, asOf.Month, 1).AddDays(-1), result.ActualsPeriodEnd);
         Assert.Equal(3, result.ActualsMonths);
-        Assert.Equal(3800m, result.ActualRevenue);
-        Assert.Equal(2250m, result.ActualOperatingExpense);
-        Assert.Equal(1266.67m, Math.Round(result.AverageMonthlyRevenue, 2));
-        Assert.Equal(750m, result.AverageMonthlyOperatingExpense);
+        Assert.Equal(2600m, result.ActualRevenue);
+        Assert.Equal(1550m, result.ActualOperatingExpense);
+        Assert.Equal(866.67m, Math.Round(result.AverageMonthlyRevenue, 2));
+        Assert.Equal(516.67m, Math.Round(result.AverageMonthlyOperatingExpense, 2));
         Assert.Equal(new DateTime(asOf.Year, asOf.Month, 1).AddMonths(1), result.ForecastStart);
         Assert.Equal(2, result.HorizonMonths);
         Assert.Equal(3, result.MonthlyActuals.Count);
         Assert.Equal(1000m, result.MonthlyActuals[0].Revenue);
         Assert.Equal(600m, result.MonthlyActuals[0].OperatingExpense);
         Assert.Equal(400m, result.MonthlyActuals[0].OperatingResult);
-        Assert.Equal(1200m, result.MonthlyActuals[2].Revenue);
-        Assert.Equal(700m, result.MonthlyActuals[2].OperatingExpense);
+        Assert.Equal(0m, result.MonthlyActuals[2].Revenue);
+        Assert.Equal(0m, result.MonthlyActuals[2].OperatingExpense);
         Assert.Equal(result.ActualRevenue, result.ActualAccountBreakdown
             .Where(x => x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.Amount));
         Assert.Equal(result.ActualOperatingExpense, result.ActualAccountBreakdown
@@ -184,9 +184,9 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         }
 
         var baseline = result.Scenarios.Single(x => x.Name == "Baseline");
-        Assert.Equal(2533.34m, baseline.TotalProjectedRevenue);
-        Assert.Equal(1500m, baseline.TotalProjectedOperatingExpense);
-        Assert.Equal(1033.34m, baseline.TotalProjectedOperatingResult);
+        Assert.Equal(1733.34m, baseline.TotalProjectedRevenue);
+        Assert.Equal(1033.34m, baseline.TotalProjectedOperatingExpense);
+        Assert.Equal(700m, baseline.TotalProjectedOperatingResult);
         foreach (var scenario in result.Scenarios)
         {
             foreach (var month in scenario.Months)
