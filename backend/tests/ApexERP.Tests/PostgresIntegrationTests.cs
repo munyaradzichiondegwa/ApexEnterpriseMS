@@ -1280,6 +1280,11 @@ namespace ApexERP.Tests
             var effectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             await using (var seed = db.NewContext(company))
             {
+                seed.Companies.Add(new Company
+                {
+                    Id = company, Name = "Tax settlement component allocation",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
                 seed.GlAccounts.AddRange(accounts.Values);
                 seed.BankAccounts.Add(new BankAccount
                 {
