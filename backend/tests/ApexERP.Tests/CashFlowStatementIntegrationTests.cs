@@ -219,4 +219,25 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(0m, combinedPeriod.Amount);
         Assert.Equal(0, combinedPeriod.UnsupportedCount);
     }
+
+    [Fact]
+    public void Depreciation_reversal_with_wrong_source_or_ambiguous_chain_is_not_recognised()
+    {
+        var sourceId = Guid.NewGuid();
+        var date = new DateTime(2026, 3, 31);
+        var entries = new List<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)>
+        {
+            (50m, date, sourceId)
+        };
+        var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
+        {
+            [sourceId] = new(date, JournalSource.Assets, JournalStatus.Reversed, date.AddDays(3), false)
+        };
+
+        var result = CashFlowStatementService.ResolveDepreciationAddBack(
+            entries, journals, date, date.AddDays(5));
+
+        Assert.Equal(0m, result.Amount);
+        Assert.Equal(1, result.UnsupportedCount);
+    }
 }
