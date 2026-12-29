@@ -1392,9 +1392,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
         if (addPartialReceipt)
         {
+            var warehouse = new Warehouse { CompanyId = companyId, Code = "CO-WH", Name = "Receipt warehouse" };
+            context.Warehouses.Add(warehouse);
             var receipt = new GoodsReceipt
             {
-                CompanyId = companyId, GrnNo = "GRN-CO-001", PurchaseOrderId = poId,
+                CompanyId = companyId, WarehouseId = warehouse.Id, GrnNo = "GRN-CO-001", PurchaseOrderId = poId,
                 ReceiptDate = new DateTime(2026, 12, 10)
             };
             var receiptLine = new GoodsReceiptLine
