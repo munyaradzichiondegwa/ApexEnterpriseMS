@@ -57,7 +57,10 @@ The reporting layer is not yet complete for an international enterprise ERP. It 
 - Provide controlled PDF and multi-sheet Excel statutory/management packs with metadata and reconciliation status; exports must match the rendered report data exactly.
 
 ### 4. Cash-flow correctness
-- Retain IAS 7 indirect-method support but validate the opening/closing cash reconciliation and every account classification.
+- Entity and group IAS 7 cash-flow schedules now share line-level activity allocation for mixed journals; classified counterpart totals must reconcile to the exact journal cash movement, and unexplained or conflicting classifications block report approval. The indirect method removes investing/financing P&L effects from operating profit and reconciles opening/closing cash.
+- Depreciation and profit-or-loss impairment adjustments are source-journal-backed; reversals are reflected in their effective reporting periods. Non-cash investing/financing transactions are separately disclosed without double-counting debit and credit legs.
+- For full-IFRS periods beginning on or after 1 January 2027, or earlier periods covered by an effective published IFRS 18 profile, the indirect method starts from IFRS 18 operating profit or loss plus the income-tax expense add-back. Incomplete approved mappings, unreconciled P&L totals or unsupported discontinued-operation allocation remain report exceptions.
+- Remaining cash-flow acceptance still includes restricted cash/cash-equivalent treatment, tax-paid evidence, and the applicable interest/dividend classification policy; no blanket IAS 7 compliance claim is made.
 - Do not treat fixed-asset acquisition cost as cash paid or disposal proceeds as cash received without matching cash/bank evidence; reconcile non-cash acquisitions, disposals on credit, and proceeds actually collected.
 - Separate non-cash investing/financing transactions, FX effects on cash and cash equivalents, restricted cash/cash equivalents, tax paid, and the selected policy for interest/dividends.
 - Identify missing or conflicting cash-flow classifications as report exceptions; never silently substitute zero or force a reconciliation.
