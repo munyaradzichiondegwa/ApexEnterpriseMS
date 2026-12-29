@@ -80,4 +80,24 @@ public sealed class ReportingReconciliationTests
         Assert.False(result.IsReconciled);
         Assert.Contains(result.Checks, check => check.Code == "CF-006" && !check.Passed);
     }
+
+    [Fact]
+    public void Evaluate_UsesTheEffectiveIfrs18OperatingProfitStartingSubtotal()
+    {
+        var pack = BalancedPack();
+        var cashFlow = pack.CashFlow with
+        {
+            OperatingProfitStartingPoint = 15m,
+            OperatingProfitStartingPointLabel = "IFRS 18 operating profit or loss",
+            OperatingAdjustments = new() { new("Income-tax expense add-back", 10m) }
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, pack.BalanceSheet, pack.Income, pack.Equity, cashFlow);
+
+        var operatingCheck = Assert.Single(result.Checks.Where(check => check.Code == "CF-001"));
+        Assert.True(operatingCheck.Passed);
+        Assert.Equal(0m, operatingCheck.Difference);
+        Assert.Contains("IFRS 18 operating profit or loss", operatingCheck.Evidence);
+    }
 }
