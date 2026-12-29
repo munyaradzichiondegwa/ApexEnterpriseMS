@@ -34,6 +34,17 @@ public static class FinancialStatementReconciliationService
             Sum(trialBalance.Sum(x => x.Debit) - trialBalance.Sum(x => x.Credit)),
             "Posted and reversed journal-line balances at the reporting date.");
 
+        var statementPeriodsMatch = equity.PeriodStart.Date == cashFlow.PeriodStart.Date &&
+            equity.PeriodEnd.Date == cashFlow.PeriodEnd.Date &&
+            equity.PeriodStart.Date <= equity.PeriodEnd.Date &&
+            cashFlow.PeriodStart.Date <= cashFlow.PeriodEnd.Date;
+        checks.Add(new ReportingReconciliationCheck(
+            "PER-001", "Cash-flow and changes-in-equity reporting periods agree",
+            statementPeriodsMatch ? 0m : 1m, statementPeriodsMatch,
+            statementPeriodsMatch
+                ? "Both movement statements cover the same valid reporting period."
+                : "The cash-flow and changes-in-equity statements have different or invalid reporting-period boundaries."));
+
         Add("BS-001", "Statement of financial position assets cross-cast",
             Sum(balanceSheet.TotalAssets - balanceSheet.Assets.Sum(x => x.Debit - x.Credit)),
             "Presented asset lines equal the statement total.");
