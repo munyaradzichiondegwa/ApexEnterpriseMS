@@ -315,7 +315,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         var expenseId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
         var asOf = DateTime.UtcNow.Date;
-        var start = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-2);
+        var start = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-3);
 
         await using (var seed = db.NewContext(null))
         {
