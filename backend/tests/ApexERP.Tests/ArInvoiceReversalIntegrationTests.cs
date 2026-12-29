@@ -154,4 +154,97 @@ public sealed class ArInvoiceReversalIntegrationTests
         Assert.Equal(InvoiceStatus.Partial, (await ctx.ArInvoices.SingleAsync(x => x.Id == invoiceId)).Status);
         Assert.Equal(JournalStatus.Posted, (await ctx.JournalEntries.SingleAsync(x => x.Id == journalId)).Status);
     }
+
+    [PostgresFact]
+    public async Task AR_invoice_reversal_blocks_fiscalised_and_inventory_linked_invoices()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var fiscalisedInvoiceId = Guid.NewGuid();
+        var inventoryInvoiceId = Guid.NewGuid();
+        var fiscalisedJournalId = Guid.NewGuid();
+        var inventoryJournalId = Guid.NewGuid();
+        var submissionId = Guid.NewGuid();
+        var inventoryItemId = Guid.NewGuid();
+        var arAccountId = Guid.NewGuid();
+        var incomeAccountId = Guid.NewGuid();
+        var inventoryAccountId = Guid.NewGuid();
+        var cogsAccountId = Guid.NewGuid();
+        var invoiceDate = new DateTime(2026, 3, 1);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "AR protected reversal company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
+                Year = 2026, PeriodNo = 3, StartDate = invoiceDate,
+                EndDate = new DateTime(2026, 3, 31), Status = PeriodStatus.Open });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId,
+                Code = "AR-PROTECTED", Name = "Protected reversal customer", Currency = "USD", IsActive = true });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = arAccountId, CompanyId = companyId, Code = "1200",
+                    Name = "Receivables", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = incomeAccountId, CompanyId = companyId, Code = "4000",
+                    Name = "Revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = inventoryAccountId, CompanyId = companyId, Code = "1300",
+                    Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5000",
+                    Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.InventoryItems.Add(new InventoryItem { Id = inventoryItemId, CompanyId = companyId,
+                Sku = "AR-INV-001", Name = "Inventory-linked sale", AssetAccountId = inventoryAccountId,
+                CogsAccountId = cogsAccountId, IsActive = true });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = fiscalisedJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "AR-FISCALISED-ORIGINAL", EntryDate = invoiceDate, Source = JournalSource.AR,
+                    Status = JournalStatus.Posted, Reference = "AR-FISCALISED-01",
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = arAccountId, Debit = 50m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 50m },
+                        new() { GlAccountId = incomeAccountId, Credit = 50m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 50m }
+                    }},
+                new JournalEntry { Id = inventoryJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "AR-INVENTORY-ORIGINAL", EntryDate = invoiceDate, Source = JournalSource.AR,
+                    Status = JournalStatus.Posted, Reference = "AR-INVENTORY-01",
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = arAccountId, Debit = 25m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 25m },
+                        new() { GlAccountId = incomeAccountId, Credit = 25m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 25m }
+                    }});
+            seed.ArInvoices.AddRange(
+                new ArInvoice { Id = fiscalisedInvoiceId, CompanyId = companyId, InvoiceNo = "AR-FISCALISED-01",
+                    CustomerId = customerId, InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 50m, Total = 50m, Outstanding = 50m,
+                    Status = InvoiceStatus.Posted, JournalEntryId = fiscalisedJournalId, FdmsSubmissionId = submissionId },
+                new ArInvoice { Id = inventoryInvoiceId, CompanyId = companyId, InvoiceNo = "AR-INVENTORY-01",
+                    CustomerId = customerId, InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 25m, Total = 25m, Outstanding = 25m,
+                    Status = InvoiceStatus.Posted, JournalEntryId = inventoryJournalId,
+                    Lines = new List<ArInvoiceLine>
+                    {
+                        new() { Description = "Inventory-linked sale", Quantity = 1m, UnitPrice = 25m,
+                            LineSubtotal = 25m, LineTotal = 25m, GlAccountId = incomeAccountId,
+                            InventoryItemId = inventoryItemId }
+                    }});
+            seed.FdmsSubmissions.Add(new FdmsSubmission { Id = submissionId, CompanyId = companyId,
+                ArInvoiceId = fiscalisedInvoiceId, InvoiceHash = "fiscal-hash", Signature = "signature",
+                QrCode = "0123456789abcdef", Status = FdmsSubmissionStatus.Acknowledged });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var service = new ArService(ctx,
+            new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+        var fiscalisedError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReverseInvoiceAsync(companyId, fiscalisedInvoiceId, invoiceDate.AddDays(1),
+                "Attempt local reversal of fiscalised invoice", Guid.NewGuid()));
+        Assert.Contains("fiscal", fiscalisedError.Message, StringComparison.OrdinalIgnoreCase);
+        var inventoryError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReverseInvoiceAsync(companyId, inventoryInvoiceId, invoiceDate.AddDays(1),
+                "Attempt local reversal of inventory sale", Guid.NewGuid()));
+        Assert.Contains("inventory", inventoryError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(JournalStatus.Posted, (await ctx.JournalEntries.SingleAsync(x => x.Id == fiscalisedJournalId)).Status);
+        Assert.Equal(JournalStatus.Posted, (await ctx.JournalEntries.SingleAsync(x => x.Id == inventoryJournalId)).Status);
+    }
 }

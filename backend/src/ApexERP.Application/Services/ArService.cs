@@ -258,11 +258,6 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("This AR invoice has already been reversed.");
                 if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) || !invoice.JournalEntryId.HasValue)
                     throw new InvalidOperationException("Only a posted, unpaid AR invoice with its original GL journal can be reversed.");
-                if (invoice.FdmsSubmissionId.HasValue)
-                    throw new InvalidOperationException("A fiscalised AR invoice must be corrected through the ZIMRA fiscal credit-note or cancellation workflow; a local-only GL reversal is blocked.");
-                if (await _db.ArInvoiceLines.AnyAsync(line =>
-                    line.ArInvoiceId == invoiceId && line.InventoryItemId.HasValue, token))
-                    throw new InvalidOperationException("An inventory-linked AR invoice must be reversed through a coordinated customer-return, inventory and cost-of-sales workflow; a local-only GL reversal is blocked.");
                 if (reversalDate.Date < invoice.InvoiceDate.Date)
                     throw new InvalidOperationException("An AR invoice cannot be reversed before its original invoice date.");
                 var hasReceipts = await _db.ArReceiptAllocations.AnyAsync(x => x.ArInvoiceId == invoiceId, token);
