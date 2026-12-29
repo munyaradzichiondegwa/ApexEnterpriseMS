@@ -492,7 +492,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException($"The tender closing date does not satisfy the selected procurement method's {requiredWorkingDays}-working-day minimum. The earliest permitted date is {methodDeadline.MinimumClosingDate:yyyy-MM-dd}.");
         }
 
-        private static void EnsureVendorEligible(Vendor vendor)
+        private void EnsureVendorEligible(Vendor vendor)
         {
             if (!vendor.IsApproved)
                 throw new InvalidOperationException("Only an approved vendor may participate in a public-sector tender.");
