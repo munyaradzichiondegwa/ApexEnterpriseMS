@@ -66,17 +66,39 @@ public static class FxSettlementPosting
         return RealisedFxSettlement.Calculate(outstanding, remaining, applied, 1m, receivable).CarryingReleased;
     }
 
-    /// <summary>For an isolated open invoice, reconcile the entire control balance to
-    /// the invoice before releasing its share of the revalued carrying amount.
-    /// Shared pools require explicit per-invoice revaluation allocations.</summary>
+    private sealed record RevaluationAllocationRow(string? Narrative, decimal Amount);
+
+    private static decimal RemainingRevaluation(
+        IReadOnlyCollection<RevaluationAllocationRow> rows, decimal outstanding, Guid invoiceId)
+    {
+        decimal remaining = 0m;
+        foreach (var row in rows)
+        {
+            const string marker = "ApexERP-FX-FOREIGN:";
+            var index = row.Narrative?.IndexOf(marker, StringComparison.Ordinal) ?? -1;
+            decimal foreignAtRevaluation;
+            if (index < 0 || !decimal.TryParse(row.Narrative!.Substring(index + marker.Length),
+                System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture,
+                out foreignAtRevaluation) || foreignAtRevaluation <= 0m)
+                throw new InvalidOperationException("FX revaluation allocation for invoice " + invoiceId.ToString("N") + " has no valid foreign-balance provenance.");
+            if (outstanding > foreignAtRevaluation)
+                throw new InvalidOperationException("Open balance for invoice " + invoiceId.ToString("N") + " exceeds the foreign balance captured by its FX revaluation allocation.");
+            remaining += JournalValidator.Round(row.Amount * outstanding / foreignAtRevaluation);
+        }
+        return JournalValidator.Round(remaining);
+    }
+
+    /// <summary>Release the invoice's remaining carrying value, including its allocated share of shared-account revaluations.</summary>
     public static async Task<decimal?> RevaluedCarryingAsync(ApexErpDbContext db, Guid companyId,
         Guid control, Guid invoiceId, bool receivable, string currency, string functional,
         DateTime date, decimal outstanding, decimal applied, CancellationToken ct)
     {
-        var hasRevaluation = await db.JournalLines.AnyAsync(l => l.GlAccountId == control &&
-            l.JournalEntry!.CompanyId == companyId && l.JournalEntry.Source == JournalSource.FxRevaluation, ct);
-        if (!hasRevaluation) return null;
         var end = date.Date.AddDays(1);
+        var hasRevaluation = await db.JournalLines.AnyAsync(l => l.GlAccountId == control &&
+            l.JournalEntry!.CompanyId == companyId && l.JournalEntry.Source == JournalSource.FxRevaluation &&
+            (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+            l.JournalEntry.EntryDate < end, ct);
+        if (!hasRevaluation) return null;
         // Refuse to consume legacy aggregate revaluations: there is no defensible
         // way to infer their invoice ownership after the fact. New revaluations carry
         // explicit invoice tokens in the posted journal-line narrative.
@@ -104,14 +126,15 @@ public static class FxSettlementPosting
                 x.CompanyId == companyId && x.Id == invoiceId, ct)
                 ?? throw new InvalidOperationException("The AR invoice for FX settlement allocation was not found.");
             originalRate = invoice.ExchangeRate;
-            revaluationAdjustment = await (from line in db.JournalLines.AsNoTracking()
+            var allocationRows = await (from line in db.JournalLines.AsNoTracking()
                 join journal in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                 where line.GlAccountId == control && journal.CompanyId == companyId &&
                     journal.Source == JournalSource.FxRevaluation &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                     journal.EntryDate < end && line.Narrative != null &&
                     line.Narrative.Contains($"ApexERP-FX-INV:{invoiceId:N}")
-                select line.BaseDebit - line.BaseCredit).SumAsync(ct);
+                select new RevaluationAllocationRow(line.Narrative, line.BaseDebit - line.BaseCredit)).ToListAsync(ct);
+            revaluationAdjustment = RemainingRevaluation(allocationRows, outstanding, invoiceId);
         }
         else
         {
@@ -119,14 +142,87 @@ public static class FxSettlementPosting
                 x.CompanyId == companyId && x.Id == invoiceId, ct)
                 ?? throw new InvalidOperationException("The AP invoice for FX settlement allocation was not found.");
             originalRate = invoice.ExchangeRate;
-            revaluationAdjustment = await (from line in db.JournalLines.AsNoTracking()
+            var allocationRows = await (from line in db.JournalLines.AsNoTracking()
                 join journal in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                 where line.GlAccountId == control && journal.CompanyId == companyId &&
                     journal.Source == JournalSource.FxRevaluation &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                     journal.EntryDate < end && line.Narrative != null &&
                     line.Narrative.Contains($"ApexERP-FX-INV:{invoiceId:N}")
-                select line.BaseCredit - line.BaseDebit).SumAsync(ct);
+                select new RevaluationAllocationRow(line.Narrative, line.BaseCredit - line.BaseDebit)).ToListAsync(ct);
+            revaluationAdjustment = RemainingRevaluation(allocationRows, outstanding, invoiceId);
+        }
+        var carryingBalance = JournalValidator.Round(outstanding * originalRate) + revaluationAdjustment;
+        if (carryingBalance < 0m)
+            throw new InvalidOperationException("Invoice-level FX revaluation evidence produces a negative carrying balance.");
+        return RealisedFxSettlement.Calculate(outstanding, carryingBalance, applied, 1m, receivable).CarryingReleased;
+    }
+}
+, reconcile the entire control balance to
+    /// the invoice before releasing its share of the revalued carrying amount.
+    /// Shared pools require explicit per-invoice revaluation allocations.</summary>
+    public static async Task<decimal?> RevaluedCarryingAsync(ApexErpDbContext db, Guid companyId,
+        Guid control, Guid invoiceId, bool receivable, string currency, string functional,
+        DateTime date, decimal outstanding, decimal applied, CancellationToken ct)
+    {
+        var end = date.Date.AddDays(1);
+        var hasRevaluation = await db.JournalLines.AnyAsync(l => l.GlAccountId == control &&
+            l.JournalEntry!.CompanyId == companyId && l.JournalEntry.Source == JournalSource.FxRevaluation &&
+            (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+            l.JournalEntry.EntryDate < end, ct);
+        if (!hasRevaluation) return null;
+        // Refuse to consume legacy aggregate revaluations: there is no defensible
+        // way to infer their invoice ownership after the fact. New revaluations carry
+        // explicit invoice tokens in the posted journal-line narrative.
+        var hasAnyInvoiceAllocation = await db.JournalLines.AsNoTracking().AnyAsync(line =>
+            line.GlAccountId == control && line.JournalEntry!.CompanyId == companyId &&
+            line.JournalEntry.Source == JournalSource.FxRevaluation &&
+            line.JournalEntry.EntryDate < end && line.Narrative != null &&
+            line.Narrative.Contains("ApexERP-FX-INV:"), ct);
+        var hasLegacyRevaluation = await db.JournalLines.AsNoTracking().AnyAsync(line =>
+            line.GlAccountId == control && line.JournalEntry!.CompanyId == companyId &&
+            line.JournalEntry.Source == JournalSource.FxRevaluation &&
+            line.JournalEntry.EntryDate < end && line.Narrative != null &&
+            !line.Narrative.Contains("ApexERP-FX-INV:"), ct);
+        if (hasLegacyRevaluation && !hasAnyInvoiceAllocation)
+            throw new InvalidOperationException("The control account has historical aggregate FX revaluation without invoice allocation evidence; reverse and repost the revaluation using invoice-level allocation before settlement.");
+
+        // Invoice-level allocations are immutable posted GL evidence emitted by
+        // FxRevaluationService. They allow shared control accounts to settle without
+        // guessing how an account-level adjustment belongs to an individual document.
+        decimal originalRate;
+        decimal revaluationAdjustment;
+        if (receivable)
+        {
+            var invoice = await db.ArInvoices.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == invoiceId, ct)
+                ?? throw new InvalidOperationException("The AR invoice for FX settlement allocation was not found.");
+            originalRate = invoice.ExchangeRate;
+            var allocationRows = await (from line in db.JournalLines.AsNoTracking()
+                join journal in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where line.GlAccountId == control && journal.CompanyId == companyId &&
+                    journal.Source == JournalSource.FxRevaluation &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate < end && line.Narrative != null &&
+                    line.Narrative.Contains($"ApexERP-FX-INV:{invoiceId:N}")
+                select new RevaluationAllocationRow(line.Narrative, line.BaseDebit - line.BaseCredit)).ToListAsync(ct);
+            revaluationAdjustment = RemainingRevaluation(allocationRows, outstanding, invoiceId);
+        }
+        else
+        {
+            var invoice = await db.ApInvoices.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == invoiceId, ct)
+                ?? throw new InvalidOperationException("The AP invoice for FX settlement allocation was not found.");
+            originalRate = invoice.ExchangeRate;
+            var allocationRows = await (from line in db.JournalLines.AsNoTracking()
+                join journal in db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where line.GlAccountId == control && journal.CompanyId == companyId &&
+                    journal.Source == JournalSource.FxRevaluation &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate < end && line.Narrative != null &&
+                    line.Narrative.Contains($"ApexERP-FX-INV:{invoiceId:N}")
+                select new RevaluationAllocationRow(line.Narrative, line.BaseCredit - line.BaseDebit)).ToListAsync(ct);
+            revaluationAdjustment = RemainingRevaluation(allocationRows, outstanding, invoiceId);
         }
         var carryingBalance = JournalValidator.Round(outstanding * originalRate) + revaluationAdjustment;
         if (carryingBalance < 0m)
