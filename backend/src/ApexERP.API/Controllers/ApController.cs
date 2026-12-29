@@ -297,7 +297,31 @@ namespace ApexERP.API.Controllers
         {
             var query = _db.ApPayments.Where(x => x.CompanyId == CompanyId);
             if (year.HasValue) query = query.Where(x => x.PaymentDate.Year == year.Value);
-            return Ok(await query.OrderByDescending(x => x.PaymentDate).Take(500).ToListAsync(ct));
+            return Ok(await query.OrderByDescending(x => x.PaymentDate).Take(500)
+                .Select(payment => new
+                {
+                    payment.Id,
+                    payment.CompanyId,
+                    payment.PaymentNo,
+                    payment.SupplierId,
+                    payment.PaymentDate,
+                    payment.Currency,
+                    payment.Amount,
+                    payment.PaymentMethod,
+                    payment.JournalEntryId,
+                    payment.BankAccountId,
+                    payment.BankReference,
+                    payment.PreparedBy,
+                    payment.AuthorisedBy,
+                    payment.AuthorisedAt,
+                    payment.PaymentRunId,
+                    payment.WithholdingCertificateNo,
+                    CanReverse = payment.JournalEntryId.HasValue &&
+                        _db.JournalEntries.Any(j => j.CompanyId == CompanyId &&
+                            j.Id == payment.JournalEntryId.Value && j.Status == JournalStatus.Posted) &&
+                        !_db.JournalEntries.Any(j => j.CompanyId == CompanyId &&
+                            j.ReversalOfId == payment.JournalEntryId.Value)
+                }).ToListAsync(ct));
         }
 
         [HttpPost("payments/{id:guid}/reverse")]
