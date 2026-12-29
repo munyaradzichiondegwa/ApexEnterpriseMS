@@ -27,8 +27,9 @@ namespace ApexERP.Application.Services
     }
 
     /// <summary>
-    /// IAS 7 indirect-method statement. Operating cash flow starts with profit and adjusts for
-    /// non-cash charges and classified working-capital balances. Investing and financing cash
+    /// IAS 7 indirect-method statement. The starting subtotal is framework- and effective-date
+    /// aware (profit or loss, or IFRS 18 operating profit or loss plus the income-tax add-back).
+    /// It adjusts for non-cash charges and classified working-capital balances. Investing and financing cash
     /// movements are derived only from posted journals that contain both a cash-equivalent GL
     /// line and a counterpart account explicitly classified to the relevant activity. Fixed-asset
     /// register acquisition cost and disposal proceeds are not treated as cash by themselves.
