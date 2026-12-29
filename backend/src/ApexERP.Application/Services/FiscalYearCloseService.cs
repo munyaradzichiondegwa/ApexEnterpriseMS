@@ -94,6 +94,7 @@ public sealed class FiscalYearCloseService
     {
         return _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
             var company = await GetCompanyAsync(companyId, token);
             var (start, end) = GetFiscalYear(asOfDate, company.FiscalYearStartMonth);
             await _db.AcquireTransactionLockAsync($"fiscal-periods:{companyId:N}:{start:yyyyMMdd}", token);
@@ -132,6 +133,7 @@ public sealed class FiscalYearCloseService
     {
         return _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
             var company = await GetCompanyAsync(companyId, token);
             var (start, end) = GetFiscalYear(fiscalYearEnd, company.FiscalYearStartMonth);
             if (fiscalYearEnd.Date != end.Date)
