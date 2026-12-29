@@ -229,6 +229,7 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var invoice = await _db.ApInvoices.Include(i => i.Lines)
                     .FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Invoice not found.");
