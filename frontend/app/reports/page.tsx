@@ -46,7 +46,7 @@ export default function ReportsPage() {
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
   const [scenarioAnalysis, setScenarioAnalysis] = useState<any>(null);
-  const [scenarioInputs, setScenarioInputs] = useState({ horizonMonths: 12, revenueGrowth: 2, expenseGrowth: 1 });
+  const [scenarioInputs, setScenarioInputs] = useState({ horizonMonths: 12, actualsMonths: 3, revenueGrowth: 2, expenseGrowth: 1 });
   const [scenarioScopeType, setScenarioScopeType] = useState("company");
   const [scenarioScopeId, setScenarioScopeId] = useState("");
   const [scenarioCostCentreId, setScenarioCostCentreId] = useState("");
@@ -624,6 +624,7 @@ export default function ReportsPage() {
       const response = await api.post(`/reports/management-dashboard?${query.toString()}`, {
         asOfDate: range.to,
         horizonMonths: scenarioInputs.horizonMonths,
+        actualsMonths: scenarioInputs.actualsMonths,
         fundCentreId: scenarioScopeType === "fund-centre" ? scenarioScopeId || null : null,
         costCentreId: scenarioCostCentreId || null,
         branchId: scenarioScopeType === "branch" ? scenarioScopeId || null : null,
@@ -910,6 +911,13 @@ export default function ReportsPage() {
                 onChange={e => setScenarioInputs({ ...scenarioInputs, horizonMonths: Math.max(1, Math.min(24, Number(e.target.value) || 1)) })} />
             </div>
             <div>
+              <label className="label">Actuals baseline (months)</label>
+              <select className="input w-28" value={scenarioInputs.actualsMonths}
+                onChange={e => setScenarioInputs({ ...scenarioInputs, actualsMonths: Number(e.target.value) })}>
+                {[3, 6, 12, 24, 36].map(months => <option key={months} value={months}>{months}</option>)}
+              </select>
+            </div>
+            <div>
               <label className="label">Monthly revenue growth (%)</label>
               <input className="input w-36" type="number" min="-100" max="100" step="0.1" value={scenarioInputs.revenueGrowth}
                 onChange={e => setScenarioInputs({ ...scenarioInputs, revenueGrowth: Math.max(-100, Math.min(100, Number(e.target.value) || 0)) })} />
@@ -964,7 +972,7 @@ export default function ReportsPage() {
             </div>
             <button className="btn-primary" onClick={() => void runScenarioAnalysis()} disabled={loading || !range.to || (scenarioScopeType !== "company" && !scenarioScopeId) || (scenarioScopeType === "fund-centre" && !scenarioPublicSectorFinancialYear.trim())}>Run scenario analysis</button>
           </div>
-          <p className="text-xs text-slate-500">The baseline uses the trailing three calendar months of posted GL income and expense within the selected scope. Approved grant and aligned public-sector budgets are compared by GL account without being substituted for scenario assumptions. Project lifetime budgets remain separate from periodised forecasts. This is a management what-if analysis, not an approved forecast or complete cash forecast.</p>
+          <p className="text-xs text-slate-500">The baseline uses the selected trailing {scenarioInputs.actualsMonths} calendar months of posted GL income and expense within the selected scope. Approved grant and aligned public-sector budgets are compared by GL account without being substituted for scenario assumptions. Project lifetime budgets remain separate from periodised forecasts. This is a management what-if analysis, not an approved forecast or complete cash forecast.</p>
           {scenarioAnalysis && (
             <>
               <div className="grid md:grid-cols-2 gap-3">

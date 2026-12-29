@@ -196,6 +196,20 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         }
         Assert.Contains("not an approved forecast", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("payroll commitments", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
+
+        var sixMonthResult = await service.RunAsync(companyId, new ManagementScenarioAnalysisRequest(
+            asOf, 2,
+            new[] { new ManagementScenarioAssumption("Baseline", 0m, 0m) },
+            ActualsMonths: 6));
+        Assert.Equal(6, sixMonthResult.ActualsMonths);
+        Assert.Equal(6, sixMonthResult.MonthlyActuals.Count);
+        Assert.Equal(actualsStart.AddMonths(-3), sixMonthResult.ActualsPeriodStart);
+        Assert.Equal(result.ActualRevenue, sixMonthResult.ActualRevenue);
+        Assert.Equal(result.ActualOperatingExpense, sixMonthResult.ActualOperatingExpense);
+        Assert.Equal(Math.Round(result.ActualRevenue / 6m, 2),
+            Math.Round(sixMonthResult.AverageMonthlyRevenue, 2));
+        Assert.Equal(Math.Round(result.ActualOperatingExpense / 6m, 2),
+            Math.Round(sixMonthResult.AverageMonthlyOperatingExpense, 2));
     }
 
     [PostgresFact]
@@ -223,6 +237,8 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
             valid with { HorizonMonths = 25 }));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
+            valid with { ActualsMonths = 37 }));
         await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
             valid with { AsOfDate = asOf.AddDays(1) }));
         await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,

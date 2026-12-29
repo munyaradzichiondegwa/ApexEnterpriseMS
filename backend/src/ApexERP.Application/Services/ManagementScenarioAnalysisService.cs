@@ -10,7 +10,7 @@ public sealed record ManagementScenarioAssumption(
 public sealed record ManagementScenarioAnalysisRequest(
     DateTime AsOfDate, int HorizonMonths, IReadOnlyList<ManagementScenarioAssumption> Scenarios,
     Guid? GrantId = null, Guid? ProjectId = null, Guid? FundCentreId = null, Guid? CostCentreId = null,
-    Guid? BranchId = null, Guid? SegmentId = null);
+    Guid? BranchId = null, Guid? SegmentId = null, int ActualsMonths = 3);
 
 public sealed record ManagementScenarioMonth(
     int MonthNumber, DateTime PeriodStart, decimal ProjectedRevenue,
@@ -82,6 +82,7 @@ public sealed class ManagementScenarioAnalysisService
         if (companyId == Guid.Empty || request.AsOfDate == default ||
             request.AsOfDate.Date > DateTime.UtcNow.Date ||
             request.HorizonMonths is < 1 or > 24 ||
+            request.ActualsMonths is < 1 or > 36 ||
             request.Scenarios == null || request.Scenarios.Count is < 1 or > 5)
             throw new ArgumentException("A company, completed as-of date, 1–24 month horizon and 1–5 scenarios are required.");
         if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
@@ -110,7 +111,7 @@ public sealed class ManagementScenarioAnalysisService
             throw new ArgumentException("Scenario names must be unique and monthly growth assumptions must be between -100% and 100%.");
 
         var asOf = request.AsOfDate.Date;
-        var actualsStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-2);
+        var actualsStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-request.ActualsMonths + 1);
         var endExclusive = ReportingDates.EndExclusive(asOf);
         var actuals = await (from line in _db.JournalLines.AsNoTracking()
             join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
@@ -157,9 +158,9 @@ public sealed class ManagementScenarioAnalysisService
                     ? g.Sum(x => x.BaseCredit - x.BaseDebit)
                     : g.Sum(x => x.BaseDebit - x.BaseCredit)
             }).ToListAsync(ct);
-        // Return a continuous three-month series. Months with no postings are zero-activity
-        // periods, not missing observations that should disappear from management trend charts.
-        var monthlyActuals = Enumerable.Range(0, 3).Select(offset =>
+        // Return a continuous series across the selected baseline. Months with no postings are
+        // zero-activity periods, not missing observations that should disappear from trend charts.
+        var monthlyActuals = Enumerable.Range(0, request.ActualsMonths).Select(offset =>
         {
             var period = actualsStart.AddMonths(offset);
             var rows = monthlyActualRows.Where(x => x.Year == period.Year && x.Month == period.Month).ToList();
@@ -313,12 +314,13 @@ public sealed class ManagementScenarioAnalysisService
             throw new InvalidOperationException("No posted income or expense activity exists in the trailing three-month baseline; a scenario cannot be produced.");
 
         var company = await _db.Companies.AsNoTracking().FirstAsync(x => x.Id == companyId, ct);
-        var averageRevenue = Math.Max(0m, actualRevenue) / 3m;
-        var averageExpense = Math.Max(0m, actualExpense) / 3m;
+        var averageRevenue = Math.Max(0m, actualRevenue) / request.ActualsMonths;
+        var averageExpense = Math.Max(0m, actualExpense) / request.ActualsMonths;
         var forecastStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(1);
         var scenarios = request.Scenarios.Select(assumption =>
         {
-            var accountBalances = actualAccountBreakdown.ToDictionary(x => x.AccountId, x => x.Amount / 3m);
+            var accountBalances = actualAccountBreakdown.ToDictionary(x => x.AccountId,
+                x => x.Amount / request.ActualsMonths);
             var months = new List<ManagementScenarioMonth>(request.HorizonMonths);
             var accountProjections = new List<ManagementScenarioAccountProjection>(
                 request.HorizonMonths * actualAccountBreakdown.Count);
@@ -353,9 +355,9 @@ public sealed class ManagementScenarioAnalysisService
         }).ToList();
 
         return new ManagementScenarioAnalysis(companyId, company.FunctionalCurrency,
-            actualsStart, asOf, 3, actualRevenue, actualExpense, averageRevenue, averageExpense,
+            actualsStart, asOf, request.ActualsMonths, actualRevenue, actualExpense, averageRevenue, averageExpense,
             forecastStart, request.HorizonMonths,
-            "Baseline uses posted GL income and expense account balances for the trailing three calendar months, averaged evenly, within the selected company or grant/project/fund-centre/cost-centre scope. Scenarios compound user-entered monthly growth assumptions by GL account and return monthly account-level projections that reconcile to the scenario totals. Approved grant and public-sector budgets can be compared separately over an aligned forecast horizon in the management dashboard; they do not constrain or alter the scenario assumptions. The model excludes seasonality, backlog, sales pipeline, payroll commitments, tax, working capital, FX remeasurement, capacity constraints, grant restrictions and cash timing. This is a management what-if analysis, not an approved forecast or cash-flow statement.",
+            $"Baseline uses posted GL income and expense account balances for the trailing {request.ActualsMonths} calendar months, averaged evenly, within the selected company or grant/project/fund-centre/cost-centre scope. Scenarios compound user-entered monthly growth assumptions by GL account and return monthly account-level projections that reconcile to the scenario totals. Approved grant and public-sector budgets can be compared separately over an aligned forecast horizon in the management dashboard; they do not constrain or alter the scenario assumptions. The model excludes seasonality, backlog, sales pipeline, payroll commitments, tax, working capital, FX remeasurement, capacity constraints, grant restrictions and cash timing. This is a management what-if analysis, not an approved forecast or cash-flow statement.",
             scenarios)
         {
             MonthlyActuals = monthlyActuals,

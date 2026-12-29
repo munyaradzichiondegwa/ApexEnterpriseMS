@@ -17,6 +17,7 @@ public sealed class ApArReconciliationSourceEvidenceIntegrationTests
         var supplierId = Guid.NewGuid();
         var payableId = Guid.NewGuid();
         var expenseId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 20);
 
         await using (var seed = db.NewContext(companyId))
@@ -31,6 +32,12 @@ public sealed class ApArReconciliationSourceEvidenceIntegrationTests
                 Id = supplierId, CompanyId = companyId, Code = "AP-EVIDENCE-01",
                 Name = "Source evidence supplier", Currency = "USD", IsActive = true
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = payableId, CompanyId = companyId, Code = "2100",
                     Name = "Trade payables", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
@@ -38,7 +45,7 @@ public sealed class ApArReconciliationSourceEvidenceIntegrationTests
                     Name = "Operating expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.JournalEntries.Add(new JournalEntry
             {
-                CompanyId = companyId, EntryNo = "AP-UNRELATED-POSTED", EntryDate = date,
+                CompanyId = companyId, EntryNo = "AP-UNRELATED-POSTED", EntryDate = date, PeriodId = periodId,
                 Source = JournalSource.AP, Reference = "AP-UNRELATED-POSTED",
                 Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
@@ -79,6 +86,7 @@ public sealed class ApArReconciliationSourceEvidenceIntegrationTests
         var customerId = Guid.NewGuid();
         var receivableId = Guid.NewGuid();
         var revenueId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 20);
 
         await using (var seed = db.NewContext(companyId))
@@ -93,6 +101,12 @@ public sealed class ApArReconciliationSourceEvidenceIntegrationTests
                 Id = customerId, CompanyId = companyId, Code = "AR-EVIDENCE-01",
                 Name = "Source evidence customer", Currency = "USD", IsActive = true
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = receivableId, CompanyId = companyId, Code = "1100",
                     Name = "Trade receivables", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
@@ -100,7 +114,7 @@ public sealed class ApArReconciliationSourceEvidenceIntegrationTests
                     Name = "Service revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true });
             seed.JournalEntries.Add(new JournalEntry
             {
-                CompanyId = companyId, EntryNo = "AR-UNRELATED-POSTED", EntryDate = date,
+                CompanyId = companyId, EntryNo = "AR-UNRELATED-POSTED", EntryDate = date, PeriodId = periodId,
                 Source = JournalSource.AR, Reference = "AR-UNRELATED-POSTED",
                 Status = JournalStatus.Posted,
                 Lines = new List<JournalLine>
