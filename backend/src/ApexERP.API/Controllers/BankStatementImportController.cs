@@ -643,11 +643,12 @@ public sealed class BankStatementImportController : ApiControllerBase
                     .Select(x => new { x.JournalEntryId, x.ReceiptNo, x.ReceiptDate, x.Currency,
                         x.Amount, x.BankAccountId, x.Reference }).ToListAsync(token);
                 var sourceArReceiptsByJournal = sourceArReceipts.ToDictionary(x => x.JournalEntryId!.Value);
-                var reversedJournalIds = await _db.JournalEntries.Where(x => x.CompanyId == CompanyId &&
+                var reversalEvidence = await _db.JournalEntries.Where(x => x.CompanyId == CompanyId &&
                     x.Status == JournalStatus.Posted && x.ReversalOfId.HasValue &&
                     sourceJournalIds.Contains(x.ReversalOfId.Value))
-                    .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(token);
-                var reversed = reversedJournalIds.ToHashSet();
+                    .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Source,
+                        x.Reference, x.EntryDate, x.Status }).ToListAsync(token);
+                var reversalsByOriginalId = reversalEvidence.ToDictionary(x => x.OriginalId);
                 var matchedLinesByBankTransaction = lines.ToDictionary(
                     x => x.MatchedBankTransactionId!.Value);
 
@@ -657,10 +658,19 @@ public sealed class BankStatementImportController : ApiControllerBase
                 foreach (var bankTransaction in bankTransactions)
                 {
                     if (!sourceJournalsById.TryGetValue(bankTransaction.JournalEntryId!.Value, out var journal) ||
-                        journal.Status != JournalStatus.Posted || journal.Source == JournalSource.YearEnd ||
-                        journal.ReversalOfId.HasValue || reversed.Contains(journal.Id) ||
+                        journal.Source == JournalSource.YearEnd || journal.ReversalOfId.HasValue ||
                         journal.EntryDate.Date != bankTransaction.TransactionDate.Date)
-                        throw new InvalidOperationException("A cashbook movement no longer has an active posted source journal on its transaction date.");
+                        throw new InvalidOperationException("A cashbook movement no longer has its exact source journal on the transaction date.");
+                    if (reversalsByOriginalId.TryGetValue(journal.Id, out var reversal))
+                    {
+                        if (journal.Status != JournalStatus.Reversed || reversal.Status != JournalStatus.Posted ||
+                            reversal.Source != journal.Source || reversal.Reference != journal.Reference ||
+                            reversal.EntryDate.Date < journal.EntryDate.Date ||
+                            reversal.EntryDate < item.PeriodEnd)
+                            throw new InvalidOperationException("A cashbook source journal was reversed within the statement period or has an invalid reversal chain.");
+                    }
+                    else if (journal.Status != JournalStatus.Posted)
+                        throw new InvalidOperationException("A cashbook source journal is not posted and has no valid later-period reversal evidence.");
 
                     if (journal.Source == JournalSource.AP)
                     {
