@@ -142,7 +142,7 @@ public sealed class PayrollStatutoryPaymentEvidenceValidatorTests
             {
                 Id = bankTransactionId, CompanyId = companyId, BankAccountId = bankAccountId,
                 TransactionDate = date, Description = "ZIMRA statutory payment",
-                Debit = 0m, Credit = 103m, Reference = "ZIMRA-PAY-001", IsReconciled = true,
+                Debit = 103m, Credit = 0m, Reference = "ZIMRA-PAY-001", IsReconciled = true,
                 JournalEntryId = paymentJournalId, MatchedStatementLineHash = statementLineId
             });
             await seed.SaveChangesAsync();
