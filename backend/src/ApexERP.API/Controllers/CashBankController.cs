@@ -27,6 +27,13 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.CashBankWrite)]
         public async Task<IActionResult> CreateAccount([FromBody] BankAccount b)
         {
+            if (string.IsNullOrWhiteSpace(b.Name) || string.IsNullOrWhiteSpace(b.AccountNo) ||
+                string.IsNullOrWhiteSpace(b.BankName))
+                return BadRequest(new { error = "Bank account name, account number and bank name are required." });
+            var currency = (b.Currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z'))
+                return BadRequest(new { error = "Bank account currency must be a valid three-letter ISO currency code." });
+
             await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId);
             var glAccount = await _db.GlAccounts.FirstOrDefaultAsync(x =>
                 x.CompanyId == CompanyId && x.Id == b.GlAccountId);
@@ -40,6 +47,10 @@ namespace ApexERP.API.Controllers
                 return Conflict(new { error = "This GL bank account is already mapped to a registered bank/cash account. Use one bank register record per GL account." });
 
             b.CompanyId = CompanyId;
+            b.Name = b.Name.Trim();
+            b.AccountNo = b.AccountNo.Trim();
+            b.BankName = b.BankName.Trim();
+            b.Currency = currency;
             _db.BankAccounts.Add(b);
             await _db.SaveChangesAsync();
             return Ok(b);
