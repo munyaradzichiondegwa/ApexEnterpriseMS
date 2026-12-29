@@ -552,6 +552,35 @@ namespace ApexERP.Application.Services
             Guid companyId, ApSupplierCreditApplication application, ApSupplierCreditNote note,
             ApInvoice invoice, string functionalCurrency, CancellationToken ct)
         {
+            if (!invoice.JournalEntryId.HasValue) return false;
+            var targetJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, ct);
+            if (targetJournal == null || targetJournal.Source != JournalSource.AP ||
+                targetJournal.Reference != invoice.InvoiceNo ||
+                targetJournal.EntryDate.Date != invoice.InvoiceDate.Date ||
+                targetJournal.ReversalOfId.HasValue)
+                return false;
+            var targetControlLines = targetJournal.Lines.Where(x =>
+                x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit == invoice.Total - invoice.WhtAmount &&
+                x.Debit == 0m).ToList();
+            if (targetControlLines.Count != 1 ||
+                targetControlLines[0].GlAccountId != note.ApControlAccountId ||
+                !string.Equals(targetControlLines[0].Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                Math.Abs(targetControlLines[0].ExchangeRate - invoice.ExchangeRate) > 0.0000001m ||
+                Math.Abs(targetControlLines[0].BaseCredit -
+                    Math.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate, 6,
+                        MidpointRounding.AwayFromZero)) > Tolerance)
+                return false;
+            var targetReversals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && x.ReversalOfId == targetJournal.Id &&
+                x.Status == JournalStatus.Posted).ToListAsync(ct);
+            if (targetJournal.Status == JournalStatus.Posted && targetReversals.Count != 0 ||
+                targetJournal.Status == JournalStatus.Reversed &&
+                    (!application.ReversedAtUtc.HasValue || targetReversals.Count != 1 ||
+                     !JournalReversesExactly(targetJournal, targetReversals[0])) ||
+                targetJournal.Status is not (JournalStatus.Posted or JournalStatus.Reversed))
+                return false;
+
             var difference = JournalValidator.Round(
                 JournalValidator.Round(application.AppliedAmount * note.ExchangeRate) -
                 JournalValidator.Round(application.AppliedAmount * invoice.ExchangeRate));
