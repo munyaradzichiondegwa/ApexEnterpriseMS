@@ -130,17 +130,6 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         client.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", AccessToken());
 
-        var currencyChange = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
-        {
-            CountryCode = "ZW", FunctionalCurrency = "ZWG", BaseCurrency = "USD",
-            FiscalYearStartMonth = 1, ReportingFramework = "IPSAS", IsPrimary = true,
-            CompanyId = companyId
-        });
-        Assert.Equal(HttpStatusCode.BadRequest, currencyChange.StatusCode);
-        var currencyError = await currencyChange.Content.ReadAsStringAsync();
-        Assert.Contains("cannot be changed once journal entries exist", currencyError,
-            StringComparison.OrdinalIgnoreCase);
-
         var fiscalYearChange = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
         {
             CountryCode = "ZW", FunctionalCurrency = "USD", BaseCurrency = "USD",
@@ -162,6 +151,17 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
             });
             await journalSeed.SaveChangesAsync();
         }
+
+        var currencyChange = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
+        {
+            CountryCode = "ZW", FunctionalCurrency = "ZWG", BaseCurrency = "USD",
+            FiscalYearStartMonth = 1, ReportingFramework = "IPSAS", IsPrimary = true,
+            CompanyId = companyId
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, currencyChange.StatusCode);
+        var currencyError = await currencyChange.Content.ReadAsStringAsync();
+        Assert.Contains("cannot be changed once journal entries exist", currencyError,
+            StringComparison.OrdinalIgnoreCase);
 
         var baseCurrencyChange = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
         {
