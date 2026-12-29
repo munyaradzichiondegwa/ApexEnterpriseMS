@@ -3846,6 +3846,8 @@ namespace ApexERP.Application.Services
                     .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured for petty-cash replenishment.");
+                if (fund.GlAccountId == bankGlAccountId)
+                    throw new InvalidOperationException("The petty-cash control account and replenishment bank account must be different GL accounts.");
                 var bankGlAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
                     a.Id == bankGlAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable &&
                     a.Type == GlAccountType.Asset && a.IsBankAccount, token)
