@@ -591,7 +591,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 {
                     Line(f.ApControlAccountId, 121m, 0m, $"AP settlement invoice {f.ApInvoiceId:N}"),
                     Line(f.ApControlAccountId, 10m, 0m, $"AP settlement invoice {f.TargetInvoiceId:N}"),
-                    Line(bankGlAccountId, 0m, 131m, "Bank payment")
+                    Line(bankGlAccountId, 0m, 131m, "Cash/bank paid out")
                 }
             });
             paymentSeed.ApPayments.Add(new ApPayment
