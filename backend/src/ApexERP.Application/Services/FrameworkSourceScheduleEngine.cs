@@ -171,9 +171,11 @@ public static class FrameworkSourceScheduleEngine
         ValidateBasis(basis);
         if (scenarios == null || scenarios.Count == 0)
             throw new InvalidOperationException("ECL requires an approved forward-looking scenario matrix; a reconciled zero-exposure population is valid.");
-        if (receivables.Any(x => string.IsNullOrWhiteSpace(x.SourceId) || string.IsNullOrWhiteSpace(x.CustomerReference) ||
-            x.DaysPastDue < 0 || x.Exposure < 0m) || receivables.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != receivables.Count)
-            throw new InvalidOperationException("ECL source exposures must have unique source IDs, customer references, non-negative days past due and non-negative exposure.");
+        if (receivables == null || receivables.Any(x => x == null ||
+            string.IsNullOrWhiteSpace(x.SourceId) || string.IsNullOrWhiteSpace(x.CustomerReference) ||
+            x.DaysPastDue < 0 || x.Exposure < 0m) ||
+            receivables.Select(x => x.SourceId).Distinct(StringComparer.Ordinal).Count() != receivables.Count)
+            throw new InvalidOperationException("ECL source exposures must be supplied and have unique source IDs, customer references, non-negative days past due and non-negative exposure.");
         if (scenarios.Any(x => x == null) || scenarios.Any(x => string.IsNullOrWhiteSpace(x.Name) || x.WeightPercent <= 0m ||
             x.Bands == null || x.Bands.Count == 0 || x.Bands.Any(b => b == null)) ||
             scenarios.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != scenarios.Count ||
@@ -183,11 +185,12 @@ public static class FrameworkSourceScheduleEngine
         foreach (var scenario in scenarios)
         {
             var bands = scenario.Bands.OrderBy(x => x.FromDays).ToArray();
-            if (bands.Any(x => x.FromDays < 0 || x.ToDays < x.FromDays ||
-                x.LossRatePercent < 0m || x.LossRatePercent > 100m) ||
+            if (bands[0].FromDays != 0 || bands[^1].ToDays != int.MaxValue ||
+                bands.Any(x => x.FromDays < 0 || x.ToDays < x.FromDays ||
+                    x.LossRatePercent < 0m || x.LossRatePercent > 100m) ||
                 bands.Zip(bands.Skip(1), (a, b) => b.FromDays <= a.ToDays ||
                     (a.ToDays != int.MaxValue && b.FromDays != a.ToDays + 1)).Any(x => x))
-                throw new InvalidOperationException($"ECL scenario '{scenario.Name}' contains invalid, overlapping or discontinuous ageing bands.");
+                throw new InvalidOperationException($"ECL scenario '{scenario.Name}' must cover all non-negative ageing days with valid, non-overlapping, continuous bands.");
             decimal loss = 0m;
             foreach (var receivable in receivables)
             {
