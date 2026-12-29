@@ -274,6 +274,7 @@ public static class FxSettlementPosting
                     line.Narrative.Contains($"ApexERP-FX-INV:{invoiceId:N}")
                 select new { journal.Id, line.Narrative, Amount = line.BaseDebit - line.BaseCredit }).ToListAsync(ct);
             var originalIds = originalRows.Select(x => x.Id).ToArray();
+            await ValidateRevaluationJournalsAsync(db, companyId, originalIds, end, ct);
             var reversals = originalIds.Length == 0 ? new List<RevaluationReversalRow>() :
                 (await (from reversal in db.JournalEntries.AsNoTracking()
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
@@ -305,6 +306,7 @@ public static class FxSettlementPosting
                     line.Narrative.Contains($"ApexERP-FX-INV:{invoiceId:N}")
                 select new { journal.Id, line.Narrative, Amount = line.BaseCredit - line.BaseDebit }).ToListAsync(ct);
             var originalIds = originalRows.Select(x => x.Id).ToArray();
+            await ValidateRevaluationJournalsAsync(db, companyId, originalIds, end, ct);
             var reversals = originalIds.Length == 0 ? new List<RevaluationReversalRow>() :
                 (await (from reversal in db.JournalEntries.AsNoTracking()
                     join line in db.JournalLines.AsNoTracking() on reversal.Id equals line.JournalEntryId
@@ -324,4 +326,30 @@ public static class FxSettlementPosting
             throw new InvalidOperationException("Invoice-level FX revaluation evidence produces a negative carrying balance.");
         return RealisedFxSettlement.Calculate(outstanding, carryingBalance, applied, 1m, receivable).CarryingReleased;
     }
+    private static async Task ValidateRevaluationJournalsAsync(ApexErpDbContext db, Guid companyId,
+        Guid[] originalIds, DateTime endExclusive, CancellationToken ct)
+    {
+        if (originalIds.Length == 0) return;
+        if (originalIds.Distinct().Count() != originalIds.Length)
+            throw new InvalidOperationException("Duplicate invoice allocation lines in an FX revaluation journal.");
+        var originals = await db.JournalEntries.AsNoTracking().Include(j => j.Lines)
+            .Where(j => j.CompanyId == companyId && originalIds.Contains(j.Id)).ToListAsync(ct);
+        var reversals = await db.JournalEntries.AsNoTracking().Include(j => j.Lines)
+            .Where(j => j.CompanyId == companyId && j.ReversalOfId.HasValue &&
+                originalIds.Contains(j.ReversalOfId.Value)).ToListAsync(ct);
+        foreach (var original in originals)
+        {
+            var linked = reversals.Where(j => j.ReversalOfId == original.Id).ToList();
+            if (original.Source != JournalSource.FxRevaluation || original.ReversalOfId.HasValue ||
+                original.Lines.Count < 2 || original.Lines.Sum(l => l.BaseDebit) != original.Lines.Sum(l => l.BaseCredit) ||
+                (original.Status == JournalStatus.Posted && linked.Count != 0) ||
+                (original.Status == JournalStatus.Reversed &&
+                    (linked.Count != 1 || !JournalReversesExactly(original, linked[0]))) ||
+                original.Status is not (JournalStatus.Posted or JournalStatus.Reversed))
+                throw new InvalidOperationException("FX revaluation journal or its reversal lacks exact balanced evidence.");
+            // A later reversal is validated but is not included in the as-of carrying value.
+            if (linked.Count == 1 && linked[0].EntryDate >= endExclusive) continue;
+        }
+    }
+
 }
