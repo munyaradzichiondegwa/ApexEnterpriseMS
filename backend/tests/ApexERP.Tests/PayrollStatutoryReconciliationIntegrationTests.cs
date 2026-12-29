@@ -96,6 +96,86 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Concurrent_payroll_approval_posts_exactly_one_gl_journal_and_one_payroll_transition()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var payrollRunId = Guid.NewGuid();
+        var salaryId = Guid.NewGuid();
+        var employerNssaId = Guid.NewGuid();
+        var payeId = Guid.NewGuid();
+        var nssaId = Guid.NewGuid();
+        var aidsId = Guid.NewGuid();
+        var netPayId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Concurrent payroll posting company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 3,
+                StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = salaryId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = employerNssaId, CompanyId = companyId, Code = "5010", Name = "Employer NSSA", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = payeId, CompanyId = companyId, Code = "2100", Name = "PAYE", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = nssaId, CompanyId = companyId, Code = "2110", Name = "NSSA", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = aidsId, CompanyId = companyId, Code = "2120", Name = "AIDS levy", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = netPayId, CompanyId = companyId, Code = "2130", Name = "Net pay", Type = GlAccountType.Liability, Currency = "USD", IsActive = true });
+            seed.PayrollRuns.Add(new PayrollRun
+            {
+                Id = payrollRunId, CompanyId = companyId, PeriodMonth = 3, PeriodYear = 2026,
+                Currency = "USD", Status = PayrollRunStatus.Draft,
+                Lines = new List<PayrollLine>
+                {
+                    new()
+                    {
+                        EmployeeId = Guid.NewGuid(), BasicPay = 1000m, GrossPay = 1000m,
+                        Paye = 100m, NssaEmployee = 45m, NssaEmployer = 45m,
+                        AidsLevy = 3m, NetPay = 852m
+                    }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        async Task<bool> ApproveAsync()
+        {
+            await using var context = db.NewContext(companyId);
+            var payroll = new PayrollService(context,
+                new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+            try
+            {
+                await payroll.ApproveAndPostAsync(companyId, payrollRunId, Guid.NewGuid(),
+                    salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        var results = await Task.WhenAll(ApproveAsync(), ApproveAsync());
+        Assert.Single(results.Where(x => x));
+
+        await using var verify = db.NewContext(companyId);
+        var postedRun = await verify.PayrollRuns.SingleAsync(x => x.Id == payrollRunId);
+        Assert.Equal(PayrollRunStatus.Posted, postedRun.Status);
+        Assert.NotNull(postedRun.JournalEntryId);
+        Assert.Single(await verify.JournalEntries.Where(x =>
+            x.CompanyId == companyId && x.Source == JournalSource.Payroll &&
+            x.Reference == "PAYROLL-202603-USD").ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Payroll_statutory_bridge_reconciles_paye_nssa_and_aids_levy_to_exact_posted_liability_lines()
     {
         await using var db = await TestDb.CreateAsync();
