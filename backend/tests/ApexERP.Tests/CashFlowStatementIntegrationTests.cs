@@ -107,4 +107,56 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(250m, nonCash.Amount);
         Assert.Contains("ASSET-PURCHASE-CREDIT", nonCash.Label);
     }
+
+    [Fact]
+    public void Depreciation_addback_uses_only_exact_posted_source_journals_and_excludes_reversals()
+    {
+        var postedId = Guid.NewGuid();
+        var reversedId = Guid.NewGuid();
+        var wrongSourceId = Guid.NewGuid();
+        var missingId = Guid.NewGuid();
+        var date = new DateTime(2026, 3, 31);
+        var entries = new List<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)>
+        {
+            (120m, date, postedId),
+            (80m, date, reversedId),
+            (40m, date, wrongSourceId),
+            (25m, date, missingId),
+            (15m, date, null)
+        };
+        var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
+        {
+            [postedId] = new(date, JournalSource.Assets, JournalStatus.Posted),
+            [reversedId] = new(date, JournalSource.Assets, JournalStatus.Reversed),
+            [wrongSourceId] = new(date, JournalSource.Manual, JournalStatus.Posted)
+        };
+
+        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals);
+
+        Assert.Equal(120m, result.Amount);
+        Assert.Equal(3, result.UnsupportedCount);
+    }
+
+    [Fact]
+    public void Depreciation_addback_rejects_journal_date_mismatch_and_unposted_sources()
+    {
+        var wrongDateId = Guid.NewGuid();
+        var draftId = Guid.NewGuid();
+        var date = new DateTime(2026, 3, 31);
+        var entries = new List<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)>
+        {
+            (90m, date, wrongDateId),
+            (60m, date, draftId)
+        };
+        var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
+        {
+            [wrongDateId] = new(date.AddDays(-1), JournalSource.Assets, JournalStatus.Posted),
+            [draftId] = new(date, JournalSource.Assets, JournalStatus.Draft)
+        };
+
+        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals);
+
+        Assert.Equal(0m, result.Amount);
+        Assert.Equal(2, result.UnsupportedCount);
+    }
 }
