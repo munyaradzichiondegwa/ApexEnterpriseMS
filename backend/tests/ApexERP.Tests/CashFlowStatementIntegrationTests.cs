@@ -19,6 +19,8 @@ public sealed class CashFlowStatementIntegrationTests
         var ppePayableId = Guid.NewGuid();
         var equityId = Guid.NewGuid();
         var fxIncomeId = Guid.NewGuid();
+        var impairmentExpenseId = Guid.NewGuid();
+        var accumulatedDepreciationId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -43,7 +45,9 @@ public sealed class CashFlowStatementIntegrationTests
                 new GlAccount { Id = ppeId, CompanyId = companyId, Code = "1600", Name = "Property, plant and equipment", Type = GlAccountType.Asset, CashFlowCategory = CashFlowCategory.Investing },
                 new GlAccount { Id = ppePayableId, CompanyId = companyId, Code = "2105", Name = "Capital asset payable", Type = GlAccountType.Liability, CashFlowCategory = CashFlowCategory.Investing },
                 new GlAccount { Id = equityId, CompanyId = companyId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.Financing },
-                new GlAccount { Id = fxIncomeId, CompanyId = companyId, Code = "4900", Name = "Unrealised FX gain", Type = GlAccountType.Income });
+                new GlAccount { Id = fxIncomeId, CompanyId = companyId, Code = "4900", Name = "Unrealised FX gain", Type = GlAccountType.Income },
+                new GlAccount { Id = impairmentExpenseId, CompanyId = companyId, Code = "6100", Name = "Impairment loss", Type = GlAccountType.Expense },
+                new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1690", Name = "Accumulated depreciation", Type = GlAccountType.Asset });
             seed.BankAccounts.Add(new BankAccount
             {
                 CompanyId = companyId,
@@ -78,7 +82,13 @@ public sealed class CashFlowStatementIntegrationTests
                 EntryDate = new DateTime(2026, 3, 25), Source = JournalSource.FxRevaluation, Status = JournalStatus.Posted,
                 Reference = "CASH-FX-REVALUATION"
             };
-            seed.JournalEntries.AddRange(opening, paidAcquisition, creditAcquisition, fxRevaluation);
+            var impairment = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "IMP-001",
+                EntryDate = new DateTime(2026, 3, 27), Source = JournalSource.Impairment, Status = JournalStatus.Posted,
+                Reference = "NON-CASH-ASSET-IMPAIRMENT"
+            };
+            seed.JournalEntries.AddRange(opening, paidAcquisition, creditAcquisition, fxRevaluation, impairment);
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = opening.Id, GlAccountId = cashId, Debit = 1000m, BaseDebit = 1000m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = opening.Id, GlAccountId = equityId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
@@ -87,7 +97,9 @@ public sealed class CashFlowStatementIntegrationTests
                 new JournalLine { JournalEntryId = creditAcquisition.Id, GlAccountId = ppeId, Debit = 250m, BaseDebit = 250m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = creditAcquisition.Id, GlAccountId = ppePayableId, Credit = 250m, BaseCredit = 250m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = fxRevaluation.Id, GlAccountId = cashId, Debit = 50m, BaseDebit = 50m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { JournalEntryId = fxRevaluation.Id, GlAccountId = fxIncomeId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m });
+                new JournalLine { JournalEntryId = fxRevaluation.Id, GlAccountId = fxIncomeId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = impairment.Id, GlAccountId = impairmentExpenseId, Debit = 35m, BaseDebit = 35m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = impairment.Id, GlAccountId = accumulatedDepreciationId, Credit = 35m, BaseCredit = 35m, Currency = "USD", ExchangeRate = 1m });
             await seed.SaveChangesAsync();
         }
 
@@ -100,6 +112,8 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(650m, result.CashAtEnd);
         Assert.Equal(50m, result.FxEffectOnCash);
         Assert.Equal(0m, result.NetCashFromOperating);
+        Assert.Contains(result.OperatingAdjustments,
+            line => line.Label.Contains("Impairment losses", StringComparison.Ordinal) && line.Amount == 35m);
         Assert.Equal(-350m, result.NetIncreaseInCash);
         Assert.Equal(0m, result.ReconciliationDifference);
         Assert.Empty(result.ClassificationExceptions);
