@@ -337,8 +337,7 @@ namespace ApexERP.Application.Services
                         continue;
                     }
 
-                    var nonCashCategory = nonCashCategories[0];
-                    nonCash.Add(new CashFlowLine($"{nonCashCategory} non-cash transaction — {reference}",
+                    nonCash.Add(new CashFlowLine($"Non-cash investing/financing transaction — {reference}",
                         Math.Max(journalGroup.Sum(line => line.BaseDebit), journalGroup.Sum(line => line.BaseCredit))));
                     continue;
                 }
