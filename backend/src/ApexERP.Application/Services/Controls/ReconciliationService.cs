@@ -1219,7 +1219,7 @@ namespace ApexERP.Application.Services
                                 !invoices.Any(invoice => invoice.Id == note.ApInvoiceId)) ||
                             sourceInvoice.SupplierId != note.SupplierId ||
                             !string.Equals(sourceInvoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
-                            Math.Abs(sourceInvoice.ExchangeRate - note.ExchangeRate) > 0.0000001m ||
+                            note.ExchangeRate <= 0m ||
                             note.SupplierCreditAmount <= 0m ||
                             note.SupplierCreditAmount > sourceInvoice.Total - sourceInvoice.WhtAmount ||
                             creditJournal.Source != JournalSource.AP ||
