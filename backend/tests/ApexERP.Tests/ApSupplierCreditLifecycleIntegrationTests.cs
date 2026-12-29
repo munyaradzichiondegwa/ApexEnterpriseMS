@@ -450,6 +450,14 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             }
         };
         ctx.ApPayments.Add(priorPayment);
+        ctx.ExchangeRates.Add(new ExchangeRate
+        {
+            CompanyId = f.CompanyId, FromCurrency = "USD", ToCurrency = "ZWL",
+            RateDate = new DateTime(2026, 12, 20), Rate = 1.1m,
+            IsManualOverride = true, RateSource = "IntegrationTest",
+            SourceReference = "AP-credit-note-transaction-date",
+            ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 12, 20)
+        });
         await ctx.SaveChangesAsync();
 
         var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
@@ -466,13 +474,13 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         Assert.Equal(new DateTime(2026, 12, 21), fxJournal.EntryDate.Date);
         Assert.Equal(2, fxJournal.Lines.Count);
         var apAdjustment = Assert.Single(fxJournal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId));
-        Assert.Equal(2.4m, apAdjustment.Debit);
+        Assert.Equal(1.2m, apAdjustment.Debit);
         Assert.Equal(0m, apAdjustment.Credit);
         Assert.Equal("ZWL", apAdjustment.Currency);
         Assert.Equal(1m, apAdjustment.ExchangeRate);
         var gain = Assert.Single(fxJournal.Lines.Where(x => x.GlAccountId != f.ApControlAccountId));
         Assert.Equal(0m, gain.Debit);
-        Assert.Equal(2.4m, gain.Credit);
+        Assert.Equal(1.2m, gain.Credit);
         Assert.Equal("ZWL", gain.Currency);
         Assert.Equal(1m, gain.ExchangeRate);
 
@@ -485,8 +493,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             .SingleAsync(x => x.ReversalOfId == fxJournal.Id && x.Status == JournalStatus.Posted);
         Assert.Equal(fxJournal.Reference, fxReversal.Reference);
         Assert.Equal(2, fxReversal.Lines.Count);
-        Assert.Equal(2.4m, fxReversal.Lines.Single(x => x.GlAccountId == f.ApControlAccountId).Credit);
-        Assert.Equal(2.4m, fxReversal.Lines.Single(x => x.GlAccountId != f.ApControlAccountId).Debit);
+        Assert.Equal(1.2m, fxReversal.Lines.Single(x => x.GlAccountId == f.ApControlAccountId).Credit);
+        Assert.Equal(1.2m, fxReversal.Lines.Single(x => x.GlAccountId != f.ApControlAccountId).Debit);
 
         var reversedNote = await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
             new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
