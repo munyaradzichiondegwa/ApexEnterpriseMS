@@ -445,7 +445,7 @@ public sealed class BankStatementImportController : ApiControllerBase
                     x.Id == req.BankTransactionId && x.CompanyId == CompanyId &&
                     x.BankAccountId == batch.BankAccountId, token)
                     ?? throw new InvalidOperationException("Bank transaction not found for the statement bank account.");
-                if (bankTransaction.MatchedStatementLineHash.HasValue ||
+                if (bankTransaction.IsReconciled || bankTransaction.MatchedStatementLineHash.HasValue ||
                     await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
                         x.CompanyId == CompanyId &&
                         x.MatchedBankTransactionId == bankTransaction.Id &&
