@@ -2236,12 +2236,58 @@ namespace ApexERP.Application.Services
                             .Where(x => x.CompanyId == companyId &&
                                 projectCostEvidenceJournalIds.Contains(x.Id))
                             .ToDictionaryAsync(x => x.Id, ct);
+
+                    bool ValidateProjectCostHistory(Timesheet timesheet, out int activeCount)
+                    {
+                        activeCount = 0;
+                        var records = timesheetCostRecords.Where(x => x.SourceId == timesheet.Id).ToList();
+                        foreach (var record in records)
+                        {
+                            if (!record.JournalEntryId.HasValue ||
+                                !projectCostEvidenceJournals.TryGetValue(record.JournalEntryId.Value, out var sourceJournal) ||
+                                !IsExactProjectCostJournalSource(record, sourceJournal,
+                                    record.Status == "Reversed" ? JournalStatus.Reversed : JournalStatus.Posted))
+                                return false;
+
+                            if (record.Status == "Posted")
+                            {
+                                if (record.ReversalJournalEntryId.HasValue) return false;
+                                activeCount++;
+                            }
+                            else if (record.Status == "Reversed")
+                            {
+                                if (!record.ReversalJournalEntryId.HasValue ||
+                                    !projectCostEvidenceJournals.TryGetValue(
+                                        record.ReversalJournalEntryId.Value, out var reversalJournal) ||
+                                    reversalJournal.CompanyId != companyId ||
+                                    reversalJournal.Status != JournalStatus.Posted ||
+                                    reversalJournal.ReversalOfId != sourceJournal.Id ||
+                                    !JournalReversesExactly(sourceJournal, reversalJournal))
+                                    return false;
+                            }
+                            else
+                            {
+                                return false;
+                            }
+                        }
+
+                        return activeCount <= 1;
+                    }
                     foreach (var timesheet in approvedTimesheets)
                     {
                         var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
+                        var costHistoryValid = ValidateProjectCostHistory(timesheet, out var activeCostRecordCount);
+                        if (!costHistoryValid)
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{timesheet.Id:D}: alternative project-cost journal history is incomplete, duplicated or does not match its exact source journal.");
+                            continue;
+                        }
+
                         if (allocationJournalsByReference.TryGetValue(reference, out var existingPayrollCandidates) &&
                             existingPayrollCandidates.Any(x => x.Status == JournalStatus.Posted) &&
-                            timesheetCostRecords.Any(x => x.SourceId == timesheet.Id && x.Status == "Posted"))
+                            activeCostRecordCount > 0)
                         {
                             invalidAllocationJournals++;
                             projectAllocationSourceExceptions.Add(
@@ -2252,51 +2298,7 @@ namespace ApexERP.Application.Services
                         if (!allocationJournalsByReference.TryGetValue(reference, out var candidates) ||
                             candidates.Count == 0)
                         {
-                            var costRecords = timesheetCostRecords.Where(x => x.SourceId == timesheet.Id).ToList();
-                            var activeCostRecords = new List<ProjectCostJournal>();
-                            var invalidCostHistory = false;
-                            foreach (var costRecord in costRecords)
-                            {
-                                if (!costRecord.JournalEntryId.HasValue ||
-                                    !projectCostEvidenceJournals.TryGetValue(costRecord.JournalEntryId.Value, out var sourceJournal) ||
-                                    !IsExactProjectCostJournalSource(costRecord, sourceJournal,
-                                        costRecord.Status == "Reversed" ? JournalStatus.Reversed : JournalStatus.Posted))
-                                {
-                                    invalidCostHistory = true;
-                                    continue;
-                                }
-
-                                if (costRecord.Status == "Posted")
-                                {
-                                    if (costRecord.ReversalJournalEntryId.HasValue)
-                                        invalidCostHistory = true;
-                                    else
-                                        activeCostRecords.Add(costRecord);
-                                }
-                                else if (costRecord.Status == "Reversed")
-                                {
-                                    if (!costRecord.ReversalJournalEntryId.HasValue ||
-                                        !projectCostEvidenceJournals.TryGetValue(
-                                            costRecord.ReversalJournalEntryId.Value, out var reversalJournal) ||
-                                        reversalJournal.CompanyId != companyId ||
-                                        reversalJournal.Status != JournalStatus.Posted ||
-                                        reversalJournal.ReversalOfId != sourceJournal.Id ||
-                                        !JournalReversesExactly(sourceJournal, reversalJournal))
-                                        invalidCostHistory = true;
-                                }
-                                else
-                                {
-                                    invalidCostHistory = true;
-                                }
-                            }
-
-                            if (invalidCostHistory || activeCostRecords.Count > 1)
-                            {
-                                invalidAllocationJournals++;
-                                projectAllocationSourceExceptions.Add(
-                                    $"{timesheet.Id:D}: alternative project-cost journal history is incomplete, duplicated or does not match its exact source journal.");
-                            }
-                            else if (activeCostRecords.Count == 1)
+                            if (activeCostRecordCount == 1)
                             {
                                 // ProjectCostJournal is the supported non-payroll source path for
                                 // an approved timesheet. Its original GL journal must be exact;
@@ -2342,9 +2344,11 @@ namespace ApexERP.Application.Services
                         }
                         if (activeCandidates.Count == 0)
                         {
-                            // A fully reversed historical allocation has zero net WIP and
-                            // remains valid ledger evidence. Do not classify it as unallocated;
-                            // the employee payroll ceiling below also excludes reversed events.
+                            // A fully reversed payroll allocation may be replaced by one exact
+                            // project-cost journal; both source paths share the same timesheet identity.
+                            if (activeCostRecordCount > 0)
+                                continue;
+                            // Fully reversed payroll evidence remains valid historical evidence.
                             continue;
                         }
 
