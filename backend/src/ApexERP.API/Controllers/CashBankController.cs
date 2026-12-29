@@ -20,8 +20,34 @@ namespace ApexERP.API.Controllers
 
         [HttpGet("accounts")]
         [HasPermission(Permissions.CashBankRead)]
-        public async Task<IActionResult> GetAccounts() =>
-            Ok(await _db.BankAccounts.Where(b => b.CompanyId == CompanyId).ToListAsync());
+        public async Task<IActionResult> GetAccounts(CancellationToken ct)
+        {
+            var accounts = await _db.BankAccounts.Where(b => b.CompanyId == CompanyId)
+                .OrderBy(b => b.Name).ToListAsync(ct);
+            var balances = await (
+                from bank in _db.BankAccounts.AsNoTracking()
+                join account in _db.GlAccounts.AsNoTracking() on bank.GlAccountId equals account.Id
+                join line in _db.JournalLines.AsNoTracking() on account.Id equals line.GlAccountId
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                where bank.CompanyId == CompanyId && account.CompanyId == CompanyId &&
+                    journal.CompanyId == CompanyId &&
+                    line.Currency.ToUpper() == bank.Currency.ToUpper() &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                group line by bank.Id into movementGroup
+                select new
+                {
+                    BankAccountId = movementGroup.Key,
+                    Balance = movementGroup.Sum(line => line.Debit - line.Credit)
+                }).ToDictionaryAsync(x => x.BankAccountId, x => x.Balance, ct);
+
+            // CurrentBalance is a ledger-derived read model, not a separately maintained
+            // mutable balance that can drift when AP, AR, dividend, petty-cash or asset
+            // disposal workflows post or reverse their source journals.
+            foreach (var account in accounts)
+                account.CurrentBalance = balances.TryGetValue(account.Id, out var balance) ? balance : 0m;
+
+            return Ok(accounts);
+        }
 
         [HttpGet("eligible-gl-accounts")]
         [HasPermission(Permissions.CashBankWrite)]
