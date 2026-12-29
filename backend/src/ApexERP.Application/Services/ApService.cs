@@ -732,8 +732,7 @@ namespace ApexERP.Application.Services
                     {
                         if (invoice.ProjectId.HasValue || invoice.FundCentreId.HasValue || invoice.GrantId.HasValue)
                             throw new InvalidOperationException($"Historical AP payment FX for invoice {invoice.InvoiceNo} lacks project/fund attribution.");
-                        expectedLegacyDifference = Math.Round(expectedLegacyDifference + realisedDifference,
-                            6, MidpointRounding.AwayFromZero);
+                        expectedLegacyDifference += carryingReleased - allocation.AmountApplied * bankLines[0].ExchangeRate;
                     }
 
                     hasProjectDimensions = hasProjectDimensions || invoice.ProjectId.HasValue ||
@@ -742,6 +741,7 @@ namespace ApexERP.Application.Services
                     if (invoice.Outstanding < 0m || invoice.Outstanding + allocation.AmountApplied > payable + 0.01m)
                         throw new InvalidOperationException($"Reversing payment {payment.PaymentNo} would overstate AP invoice {invoice.InvoiceNo} beyond its original payable amount.");
                 }
+                expectedLegacyDifference = JournalValidator.Round(expectedLegacyDifference);
                 if (legacyFxLines.Count > 0)
                 {
                     if (hasPerInvoiceFx || hasProjectDimensions || legacyFxLines.Count != 1 ||
