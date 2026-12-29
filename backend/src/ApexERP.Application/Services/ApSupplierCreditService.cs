@@ -612,13 +612,27 @@ namespace ApexERP.Application.Services
                     join credit in _db.ApSupplierCreditNotes on application.ApSupplierCreditNoteId equals credit.Id
                     where application.CompanyId == companyId && application.ApInvoiceId == invoice.Id &&
                         !application.ReversedAtUtc.HasValue
-                    select new { application.AppliedAmount, credit.SupplierId, credit.Currency,
-                        credit.Status, credit.CreditNoteDate }).ToListAsync(token);
+                    select new { application.AppliedAmount, application.ApplicationDate,
+                        credit.SupplierId, credit.Currency, credit.Status, credit.CreditNoteDate,
+                        credit.JournalEntryId, credit.CreditNoteNo }).ToListAsync(token);
+                var activeCreditJournalIds = activeInvoiceCredits.Where(x => x.JournalEntryId.HasValue)
+                    .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+                var activeCreditJournals = activeCreditJournalIds.Length == 0
+                    ? new List<JournalEntry>()
+                    : await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
+                        activeCreditJournalIds.Contains(x.Id)).ToListAsync(token);
+                var activeCreditJournalsById = activeCreditJournals.ToDictionary(x => x.Id);
                 if (activeInvoiceCredits.Any(x => x.AppliedAmount <= 0m ||
                     x.Status != ApSupplierCreditNoteStatus.Posted ||
                     x.SupplierId != invoice.SupplierId ||
                     !string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
-                    x.CreditNoteDate.Date > DateTime.UtcNow.Date))
+                    x.ApplicationDate.Date < x.CreditNoteDate.Date ||
+                    !x.JournalEntryId.HasValue ||
+                    !activeCreditJournalsById.TryGetValue(x.JournalEntryId.Value, out var sourceCreditJournal) ||
+                    sourceCreditJournal.Source != JournalSource.AP ||
+                    sourceCreditJournal.Status != JournalStatus.Posted ||
+                    sourceCreditJournal.ReversalOfId.HasValue ||
+                    sourceCreditJournal.Reference != x.CreditNoteNo))
                     throw new InvalidOperationException("The target invoice has a supplier-credit application without a valid posted source credit note.");
                 var activeCreditApplied = activeInvoiceCredits.Sum(x => x.AppliedAmount);
                 var evidenceOutstanding = supplierPayable - paymentApplied - activeCreditApplied;
