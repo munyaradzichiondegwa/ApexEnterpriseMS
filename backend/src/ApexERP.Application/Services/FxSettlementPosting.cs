@@ -77,6 +77,22 @@ public static class FxSettlementPosting
             l.JournalEntry!.CompanyId == companyId && l.JournalEntry.Source == JournalSource.FxRevaluation, ct);
         if (!hasRevaluation) return null;
         var end = date.Date.AddDays(1);
+        // Refuse to consume legacy aggregate revaluations: there is no defensible
+        // way to infer their invoice ownership after the fact. New revaluations carry
+        // explicit invoice tokens in the posted journal-line narrative.
+        var hasAnyInvoiceAllocation = await db.JournalLines.AsNoTracking().AnyAsync(line =>
+            line.GlAccountId == control && line.JournalEntry!.CompanyId == companyId &&
+            line.JournalEntry.Source == JournalSource.FxRevaluation &&
+            line.JournalEntry.EntryDate < end && line.Narrative != null &&
+            line.Narrative.Contains("ApexERP-FX-INV:"), ct);
+        var hasLegacyRevaluation = await db.JournalLines.AsNoTracking().AnyAsync(line =>
+            line.GlAccountId == control && line.JournalEntry!.CompanyId == companyId &&
+            line.JournalEntry.Source == JournalSource.FxRevaluation &&
+            line.JournalEntry.EntryDate < end && line.Narrative != null &&
+            !line.Narrative.Contains("ApexERP-FX-INV:"), ct);
+        if (hasLegacyRevaluation && !hasAnyInvoiceAllocation)
+            throw new InvalidOperationException("The control account has historical aggregate FX revaluation without invoice allocation evidence; reverse and repost the revaluation using invoice-level allocation before settlement.");
+
         // Invoice-level allocations are immutable posted GL evidence emitted by
         // FxRevaluationService. They allow shared control accounts to settle without
         // guessing how an account-level adjustment belongs to an individual document.
