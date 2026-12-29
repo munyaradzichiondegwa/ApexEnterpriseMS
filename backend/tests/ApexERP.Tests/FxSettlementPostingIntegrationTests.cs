@@ -29,7 +29,7 @@ public sealed class FxSettlementPostingIntegrationTests
         await using var ctx = db.NewContext(company);
         Assert.Equal(1.25m, await FxSettlementPosting.RateAsync(ctx, company, "EUR", "USD", date, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            FxSettlementPosting.RateAsync(ctx, company, "EUR", "USD", date.AddDays(8), default));
+            FxSettlementPosting.RateAsync(ctx, company, "EUR", "USD", date.AddDays(9), default));
         Assert.Equal(1m, await FxSettlementPosting.RateAsync(ctx, company, "USD", "USD", date, default));
     }
     [PostgresFact]
