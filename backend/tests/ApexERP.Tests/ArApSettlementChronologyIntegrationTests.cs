@@ -105,7 +105,7 @@ public sealed class ArApSettlementChronologyIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Foreign_currency_AR_and_AP_settlements_fail_closed_instead_of_posting_at_rate_one()
+    public async Task Foreign_currency_AR_and_AP_settlements_require_a_settlement_rate()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
@@ -125,12 +125,12 @@ public sealed class ArApSettlementChronologyIntegrationTests
             ar.ReceiveAndAllocateAsync(companyId, Guid.NewGuid(), new DateTime(2026, 4, 20),
                 "EUR", 10m, PaymentMethod.BankTransfer, "FX-AR-001", Guid.NewGuid(),
                 Guid.NewGuid(), allocation));
-        Assert.Contains("Foreign-currency AR settlement is blocked", arError.Message);
+        Assert.Contains("settlement-date exchange rate", arError.Message);
 
         var apError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             ap.PayAndAllocateAsync(companyId, Guid.NewGuid(), new DateTime(2026, 4, 20),
                 "EUR", 10m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(), allocation));
-        Assert.Contains("Foreign-currency AP settlement is blocked", apError.Message);
+        Assert.Contains("settlement-date exchange rate", apError.Message);
         Assert.Empty(await ctx.JournalEntries.ToListAsync());
         Assert.Empty(await ctx.ArReceipts.ToListAsync());
         Assert.Empty(await ctx.ApPayments.ToListAsync());
