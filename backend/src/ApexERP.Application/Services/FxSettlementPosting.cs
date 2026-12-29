@@ -70,18 +70,18 @@ public static class FxSettlementPosting
         CancellationToken ct)
     {
         var endExclusive = settlementDate.Date.AddDays(1);
-        Dictionary<Guid, (string Reference, DateTime Date)> expectedDocuments;
+        Dictionary<Guid, (string Reference, DateTime Date, decimal Amount)> expectedDocuments;
         if (receivable)
         {
             var rows = await (from allocation in db.ArReceiptAllocations
                 join receipt in db.ArReceipts on allocation.ArReceiptId equals receipt.Id
                 where allocation.ArInvoiceId == invoiceId && receipt.CompanyId == companyId &&
                     receipt.ReceiptDate < endExclusive
-                select new { receipt.JournalEntryId, receipt.ReceiptNo, receipt.ReceiptDate }).ToListAsync(ct);
+                select new { receipt.JournalEntryId, receipt.ReceiptNo, receipt.ReceiptDate, allocation.AmountApplied }).ToListAsync(ct);
             if (rows.Any(x => !x.JournalEntryId.HasValue))
                 throw new InvalidOperationException("Prior AR settlements lack journal evidence.");
             expectedDocuments = rows.GroupBy(x => x.JournalEntryId!.Value).ToDictionary(
-                group => group.Key, group => (group.First().ReceiptNo, group.First().ReceiptDate));
+                group => group.Key, group => (group.First().ReceiptNo, group.First().ReceiptDate, group.Sum(x => x.AmountApplied)));
         }
         else
         {
@@ -89,11 +89,11 @@ public static class FxSettlementPosting
                 join payment in db.ApPayments on allocation.ApPaymentId equals payment.Id
                 where allocation.ApInvoiceId == invoiceId && payment.CompanyId == companyId &&
                     payment.PaymentDate < endExclusive
-                select new { payment.JournalEntryId, payment.PaymentNo, payment.PaymentDate }).ToListAsync(ct);
+                select new { payment.JournalEntryId, payment.PaymentNo, payment.PaymentDate, allocation.AmountApplied }).ToListAsync(ct);
             if (rows.Any(x => !x.JournalEntryId.HasValue))
                 throw new InvalidOperationException("Prior AP settlements lack journal evidence.");
             expectedDocuments = rows.GroupBy(x => x.JournalEntryId!.Value).ToDictionary(
-                group => group.Key, group => (group.First().PaymentNo, group.First().PaymentDate));
+                group => group.Key, group => (group.First().PaymentNo, group.First().PaymentDate, group.Sum(x => x.AmountApplied)));
         }
         var ids = expectedDocuments.Keys.ToArray();
         if (ids.Length == 0) return;
@@ -126,8 +126,8 @@ public static class FxSettlementPosting
             var settlementLine = settlementLines.Count == 1 ? settlementLines[0] : null;
             var directionIsValid = settlementLine != null &&
                 (receivable
-                    ? settlementLine.Debit == 0m && settlementLine.Credit > 0m
-                    : settlementLine.Credit == 0m && settlementLine.Debit > 0m);
+                    ? settlementLine.Debit == 0m && settlementLine.Credit == expectedDocument.Amount
+                    : settlementLine.Credit == 0m && settlementLine.Debit == expectedDocument.Amount);
             if (journal.Status != JournalStatus.Posted || journal.Source != expectedSource ||
                 journal.ReversalOfId.HasValue || reversed.Contains(journal.Id) ||
                 journal.Reference != expectedDocument.Reference ||
