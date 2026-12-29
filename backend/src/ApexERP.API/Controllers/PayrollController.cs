@@ -491,6 +491,7 @@ namespace ApexERP.API.Controllers
             try { snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson); }
             catch (JsonException) { return Conflict(new { error = "The immutable statutory snapshot is unreadable." }); }
             if (snapshot == null || snapshot.FilingId != id || snapshot.CompanyId != CompanyId ||
+                snapshot.PayrollRunIds == null || snapshot.PayrollRunIds.Count == 0 ||
                 !VerifyPayrollStatutorySnapshot(snapshot))
                 return Conflict(new { error = "The statutory-return snapshot is invalid or outside the active company." });
 
@@ -499,7 +500,7 @@ namespace ApexERP.API.Controllers
                 .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
                 .Any(x => x != null && x.Agency == agencyCode && x.Accepted);
             if (!accepted)
-                return Conflict(new { error = $"An accepted {agencyCode} acknowledgement is required before selecting a payment." });
+                return Ok(Array.Empty<object>());
 
             var usedIds = await _db.AuditLogs.AsNoTracking().Where(x =>
                 x.CompanyId == CompanyId && x.EntityType == "PayrollStatutoryReturn" &&
@@ -755,6 +756,7 @@ namespace ApexERP.API.Controllers
                     if (prepared == null) throw new KeyNotFoundException("Prepared statutory return not found.");
                     var snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson ?? string.Empty);
                     if (snapshot == null || snapshot.FilingId != id || snapshot.CompanyId != CompanyId ||
+                        snapshot.PayrollRunIds == null || snapshot.PayrollRunIds.Count == 0 ||
                         !VerifyPayrollStatutorySnapshot(snapshot))
                         throw new InvalidOperationException("The immutable statutory-return snapshot is unreadable, altered or outside the active company.");
                     var prior = await GetPayrollStatutoryEventsAsync(id, token);
@@ -772,6 +774,8 @@ namespace ApexERP.API.Controllers
                     if (priorPayments.Any(x => x!.BankTransactionId == Guid.Empty ||
                         x.JournalEntryId == Guid.Empty || x.StatementLineId == Guid.Empty))
                         throw new InvalidOperationException("A previous statutory payment event lacks bank-statement and posted-journal linkage; resolve that evidence before recording another payment.");
+                    if (priorPayments.Any(x => request.PaidAt < x!.PaidAt))
+                        throw new InvalidOperationException("A statutory payment cannot be backdated before an earlier recorded payment.");
                     var paymentReferences = priorPayments.Select(x => x!.PaymentReference).ToHashSet(StringComparer.Ordinal);
                     if (!paymentReferences.Add(request.PaymentReference.Trim()))
                         throw new InvalidOperationException("This statutory payment reference has already been recorded for the agency.");
