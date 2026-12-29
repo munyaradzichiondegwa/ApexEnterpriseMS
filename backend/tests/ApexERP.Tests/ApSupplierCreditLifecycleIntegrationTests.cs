@@ -18,7 +18,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         Guid GoodsReceiptId, Guid GoodsReceiptLineId, Guid SupplierReturnId,
         Guid OverCreditReturnId, Guid ApInvoiceId, Guid ApInvoiceLineId,
         Guid SourceJournalId, Guid TargetInvoiceId, Guid TargetJournalId,
-        Guid? ProjectId, Guid? ProjectCostCentreId);
+        Guid? ProjectId, Guid? ProjectCostCentreId,
+        Guid? TargetProjectId, Guid? TargetProjectCostCentreId);
 
     private static GlPostingService Gl(ApexErpDbContext db) =>
         new(db, new AuditService(db), new JournalControlOptions());
@@ -75,6 +76,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var periodId = Guid.NewGuid();
         Guid? projectId = includeProject ? Guid.NewGuid() : null;
         Guid? projectCostCentreId = includeProject ? Guid.NewGuid() : null;
+        Guid? targetProjectId = includeProject ? Guid.NewGuid() : null;
+        Guid? targetProjectCostCentreId = includeProject ? Guid.NewGuid() : null;
         var vatCodeId = Guid.NewGuid();
         var vatMappingId = Guid.NewGuid();
         var whtMappingId = Guid.NewGuid();
@@ -104,19 +107,34 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 Email = $"project-manager-{companyId:N}@example.test",
                 PasswordHash = "integration-test-hash", FirstName = "Project", LastName = "Manager"
             });
-            seed.CostCentres.Add(new CostCentre
-            {
-                Id = projectCostCentreId!.Value, CompanyId = companyId,
-                Code = "PROJECT-CC", Name = "Project cost centre"
-            });
-            seed.Projects.Add(new Project
-            {
-                Id = projectId!.Value, CompanyId = companyId, ProjectNo = "PROJECT-CREDIT-001",
-                Name = "Supplier credit project", ManagerId = managerId,
-                StartDate = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
-                Budget = 10000m, Status = ProjectStatus.Active,
-                CostCentreId = projectCostCentreId
-            });
+            seed.CostCentres.AddRange(
+                new CostCentre
+                {
+                    Id = projectCostCentreId!.Value, CompanyId = companyId,
+                    Code = "PROJECT-CC", Name = "Source project cost centre"
+                },
+                new CostCentre
+                {
+                    Id = targetProjectCostCentreId!.Value, CompanyId = companyId,
+                    Code = "TARGET-PROJECT-CC", Name = "Target project cost centre"
+                });
+            seed.Projects.AddRange(
+                new Project
+                {
+                    Id = projectId!.Value, CompanyId = companyId, ProjectNo = "PROJECT-CREDIT-001",
+                    Name = "Supplier credit source project", ManagerId = managerId,
+                    StartDate = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
+                    Budget = 10000m, Status = ProjectStatus.Active,
+                    CostCentreId = projectCostCentreId
+                },
+                new Project
+                {
+                    Id = targetProjectId!.Value, CompanyId = companyId, ProjectNo = "PROJECT-CREDIT-TARGET-001",
+                    Name = "Supplier credit target project", ManagerId = managerId,
+                    StartDate = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
+                    Budget = 10000m, Status = ProjectStatus.Active,
+                    CostCentreId = targetProjectCostCentreId
+                });
         }
         seed.AccountingPeriods.Add(new AccountingPeriod
         {
@@ -331,8 +349,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Status = JournalStatus.Posted,
             Lines = new List<JournalLine>
             {
-                new() { Id = targetExpenseLineId, GlAccountId = expenseAccountId, Debit = 60m, BaseDebit = Math.Round(60m * targetExchangeRate, 2, MidpointRounding.AwayFromZero), Currency = "USD", ExchangeRate = targetExchangeRate, Narrative = "Purchase expense" },
-                new() { Id = targetApLineId, GlAccountId = apControlAccountId, Credit = 60m, BaseCredit = Math.Round(60m * targetExchangeRate, 2, MidpointRounding.AwayFromZero), Currency = "USD", ExchangeRate = targetExchangeRate, Narrative = "AP: AP-TARGET-001" }
+                new() { Id = targetExpenseLineId, GlAccountId = expenseAccountId, Debit = 60m, BaseDebit = Math.Round(60m * targetExchangeRate, 2, MidpointRounding.AwayFromZero), Currency = "USD", ExchangeRate = targetExchangeRate, Narrative = "Purchase expense", CostCentreId = targetProjectCostCentreId, ProjectId = targetProjectId },
+                new() { Id = targetApLineId, GlAccountId = apControlAccountId, Credit = 60m, BaseCredit = Math.Round(60m * targetExchangeRate, 2, MidpointRounding.AwayFromZero), Currency = "USD", ExchangeRate = targetExchangeRate, Narrative = "AP: AP-TARGET-001", CostCentreId = targetProjectCostCentreId, ProjectId = targetProjectId }
             }
         };
         seed.JournalEntries.Add(targetJournal);
@@ -344,12 +362,14 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Subtotal = 60m, Total = 60m, Outstanding = 50m,
             Status = InvoiceStatus.Partial, JournalEntryId = targetJournalId,
             MatchStatus = "NotRequired",
+            ProjectId = targetProjectId,
             Lines = new List<ApInvoiceLine>
             {
                 new()
                 {
                     Description = "Target invoice cost", Quantity = 1m, UnitCost = 60m,
-                    LineSubtotal = 60m, LineTotal = 60m, GlAccountId = expenseAccountId
+                    LineSubtotal = 60m, LineTotal = 60m, GlAccountId = expenseAccountId,
+                    CostCentreId = targetProjectCostCentreId
                 }
             }
         });
@@ -366,7 +386,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             vatAccountId, whtAccountId, apControlAccountId, purchaseOrderId,
             purchaseOrderLineId, goodsReceiptId, goodsReceiptLineId,
             supplierReturnId, overCreditReturnId, apInvoiceId, apInvoiceLineId,
-            sourceJournalId, targetInvoiceId, targetJournalId, projectId, projectCostCentreId);
+            sourceJournalId, targetInvoiceId, targetJournalId, projectId, projectCostCentreId,
+            targetProjectId, targetProjectCostCentreId);
     }
 
     [PostgresFact]
@@ -476,7 +497,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
     public async Task Cross_rate_supplier_credit_application_posts_and_reverses_exact_realised_fx_journal()
     {
         await using var db = await TestDb.CreateAsync();
-        var f = await SeedAsync(db, InvoiceStatus.Posted, 1.2m, "ZWL");
+        var f = await SeedAsync(db, InvoiceStatus.Posted, 1.2m, "ZWL", includeProject: true);
         await using var ctx = db.NewContext(f.CompanyId);
         var ap = Ap(ctx);
         // Seed a fully evidenced prior partial payment at a settlement rate of 1.0.
@@ -504,7 +525,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 {
                     GlAccountId = f.ApControlAccountId, Debit = 10m, BaseDebit = 12m,
                     Currency = "USD", ExchangeRate = 1.2m,
-                    Narrative = $"AP settlement invoice {f.TargetInvoiceId:N}"
+                    Narrative = $"AP settlement invoice {f.TargetInvoiceId:N}",
+                    CostCentreId = f.TargetProjectCostCentreId, ProjectId = f.TargetProjectId
                 },
                 new()
                 {
@@ -515,7 +537,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 {
                     GlAccountId = Guid.Parse("10000000-0000-0000-0000-000000000001"),
                     Credit = 2m, BaseCredit = 2m, Currency = "ZWL", ExchangeRate = 1m,
-                    Narrative = $"Realised FX gain/loss AP settlement invoice {f.TargetInvoiceId:N}"
+                    Narrative = $"Realised FX gain/loss AP settlement invoice {f.TargetInvoiceId:N}",
+                    CostCentreId = f.TargetProjectCostCentreId, ProjectId = f.TargetProjectId
                 }
             }
         });
@@ -552,15 +575,24 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         Assert.Equal(JournalSource.AP, fxJournal.Source);
         Assert.Equal(JournalStatus.Posted, fxJournal.Status);
         Assert.Equal(new DateTime(2026, 12, 21), fxJournal.EntryDate.Date);
-        Assert.Equal(2, fxJournal.Lines.Count);
-        var apAdjustment = Assert.Single(fxJournal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId));
-        Assert.Equal(1.2m, apAdjustment.Debit);
-        Assert.Equal(0m, apAdjustment.Credit);
-        Assert.Equal("ZWL", apAdjustment.Currency);
-        Assert.Equal(1m, apAdjustment.ExchangeRate);
+        Assert.Equal(3, fxJournal.Lines.Count);
+        var targetApClearing = Assert.Single(fxJournal.Lines.Where(x =>
+            x.GlAccountId == f.ApControlAccountId && x.Debit > 0m));
+        Assert.Equal(14.4m, targetApClearing.Debit);
+        Assert.Equal(0m, targetApClearing.Credit);
+        Assert.Equal(f.TargetProjectId, targetApClearing.ProjectId);
+        Assert.Equal(f.TargetProjectCostCentreId, targetApClearing.CostCentreId);
+        var sourceApClearing = Assert.Single(fxJournal.Lines.Where(x =>
+            x.GlAccountId == f.ApControlAccountId && x.Credit > 0m));
+        Assert.Equal(13.2m, sourceApClearing.Credit);
+        Assert.Equal(0m, sourceApClearing.Debit);
+        Assert.Equal(f.ProjectId, sourceApClearing.ProjectId);
+        Assert.Equal(f.ProjectCostCentreId, sourceApClearing.CostCentreId);
         var gain = Assert.Single(fxJournal.Lines.Where(x => x.GlAccountId != f.ApControlAccountId));
         Assert.Equal(0m, gain.Debit);
         Assert.Equal(1.2m, gain.Credit);
+        Assert.Equal(f.TargetProjectId, gain.ProjectId);
+        Assert.Equal(f.TargetProjectCostCentreId, gain.CostCentreId);
         Assert.Equal("ZWL", gain.Currency);
         Assert.Equal(1m, gain.ExchangeRate);
 
@@ -572,9 +604,21 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var fxReversal = await ctx.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.ReversalOfId == fxJournal.Id && x.Status == JournalStatus.Posted);
         Assert.Equal(fxJournal.Reference, fxReversal.Reference);
-        Assert.Equal(2, fxReversal.Lines.Count);
-        Assert.Equal(1.2m, fxReversal.Lines.Single(x => x.GlAccountId == f.ApControlAccountId).Credit);
-        Assert.Equal(1.2m, fxReversal.Lines.Single(x => x.GlAccountId != f.ApControlAccountId).Debit);
+        Assert.Equal(3, fxReversal.Lines.Count);
+        var targetApReversal = Assert.Single(fxReversal.Lines.Where(x =>
+            x.GlAccountId == f.ApControlAccountId && x.Credit > 0m));
+        Assert.Equal(14.4m, targetApReversal.Credit);
+        Assert.Equal(f.TargetProjectId, targetApReversal.ProjectId);
+        Assert.Equal(f.TargetProjectCostCentreId, targetApReversal.CostCentreId);
+        var sourceApReversal = Assert.Single(fxReversal.Lines.Where(x =>
+            x.GlAccountId == f.ApControlAccountId && x.Debit > 0m));
+        Assert.Equal(13.2m, sourceApReversal.Debit);
+        Assert.Equal(f.ProjectId, sourceApReversal.ProjectId);
+        Assert.Equal(f.ProjectCostCentreId, sourceApReversal.CostCentreId);
+        var fxReversalLine = Assert.Single(fxReversal.Lines.Where(x => x.GlAccountId != f.ApControlAccountId));
+        Assert.Equal(1.2m, fxReversalLine.Debit);
+        Assert.Equal(f.TargetProjectId, fxReversalLine.ProjectId);
+        Assert.Equal(f.TargetProjectCostCentreId, fxReversalLine.CostCentreId);
 
         var reversedNote = await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
             new DateTime(2026, 12, 23, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
@@ -587,6 +631,12 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         await ap.ReversePaymentAsync(f.CompanyId, priorPayment.Id,
             new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc),
             "Prior supplier payment reversed", Guid.NewGuid());
+        var priorPaymentReversal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.ReversalOfId == paymentJournalId && x.Status == JournalStatus.Posted);
+        var priorPaymentApReversal = Assert.Single(priorPaymentReversal.Lines.Where(x =>
+            x.GlAccountId == f.ApControlAccountId && x.Credit == 10m));
+        Assert.Equal(f.TargetProjectId, priorPaymentApReversal.ProjectId);
+        Assert.Equal(f.TargetProjectCostCentreId, priorPaymentApReversal.CostCentreId);
         Assert.Equal(60m, (await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId)).Outstanding);
         ctx.ExchangeRates.Add(new ExchangeRate
         {
@@ -610,12 +660,58 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             bankReference: "BANK-AP-CROSS-RATE-NEW");
         var laterJournal = await ctx.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Id == laterPayment.JournalEntryId);
+        var laterApSettlement = Assert.Single(laterJournal.Lines.Where(x =>
+            x.Narrative == $"AP settlement invoice {f.TargetInvoiceId:N}"));
+        Assert.Equal(f.TargetProjectId, laterApSettlement.ProjectId);
+        Assert.Equal(f.TargetProjectCostCentreId, laterApSettlement.CostCentreId);
         var laterFxLoss = Assert.Single(laterJournal.Lines.Where(x =>
             x.Narrative == $"Realised FX gain/loss AP settlement invoice {f.TargetInvoiceId:N}"));
+        Assert.Equal(f.TargetProjectId, laterFxLoss.ProjectId);
+        Assert.Equal(f.TargetProjectCostCentreId, laterFxLoss.CostCentreId);
         Assert.Equal(0.5m, laterFxLoss.Debit);
         Assert.Equal(0m, laterFxLoss.Credit);
         Assert.Equal("ZWL", laterFxLoss.Currency);
         Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId)).Outstanding);
+    }
+
+    [PostgresFact]
+    public async Task Same_rate_supplier_credit_application_posts_dimension_transfer_and_reverses_it()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Posted, includeProject: true);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var ap = Ap(ctx);
+        var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
+        note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
+
+        var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
+            f.TargetInvoiceId, 10m, new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
+        var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
+        var journal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.CompanyId == f.CompanyId && x.Reference == reference);
+        Assert.Equal(2, journal.Lines.Count);
+        var targetLine = Assert.Single(journal.Lines.Where(x =>
+            x.GlAccountId == f.ApControlAccountId && x.Debit == 10m));
+        Assert.Equal(f.TargetProjectId, targetLine.ProjectId);
+        Assert.Equal(f.TargetProjectCostCentreId, targetLine.CostCentreId);
+        var sourceLine = Assert.Single(journal.Lines.Where(x =>
+            x.GlAccountId == f.ApControlAccountId && x.Credit == 10m));
+        Assert.Equal(f.ProjectId, sourceLine.ProjectId);
+        Assert.Equal(f.ProjectCostCentreId, sourceLine.CostCentreId);
+
+        await ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
+            new DateTime(2026, 12, 22, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
+            "Reverse same-rate project transfer");
+        var reversal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted);
+        Assert.Equal(2, reversal.Lines.Count);
+        Assert.Contains(reversal.Lines, x => x.GlAccountId == f.ApControlAccountId &&
+            x.Credit == 10m && x.ProjectId == f.TargetProjectId &&
+            x.CostCentreId == f.TargetProjectCostCentreId);
+        Assert.Contains(reversal.Lines, x => x.GlAccountId == f.ApControlAccountId &&
+            x.Debit == 10m && x.ProjectId == f.ProjectId &&
+            x.CostCentreId == f.ProjectCostCentreId);
     }
 
     [PostgresFact]

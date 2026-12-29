@@ -102,9 +102,9 @@ public static class FxSettlementPosting
             " settlement invoice " + invoiceId.ToString("N");
         var invoiceEvidence = receivable
             ? await db.ArInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && x.Id == invoiceId)
-                .Select(x => new { x.Currency, x.ExchangeRate }).SingleOrDefaultAsync(ct)
+                .Select(x => new { x.Currency, x.ExchangeRate, ProjectId = (Guid?)null, FundCentreId = (Guid?)null, GrantId = (Guid?)null }).SingleOrDefaultAsync(ct)
             : await db.ApInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && x.Id == invoiceId)
-                .Select(x => new { x.Currency, x.ExchangeRate }).SingleOrDefaultAsync(ct);
+                .Select(x => new { x.Currency, x.ExchangeRate, x.ProjectId, x.FundCentreId, x.GrantId }).SingleOrDefaultAsync(ct);
         if (invoiceEvidence == null || invoiceEvidence.ExchangeRate <= 0m)
             throw new InvalidOperationException("The invoice currency and original exchange rate are unavailable for prior-settlement evidence.");
         var functionalCurrency = await db.Companies.IgnoreQueryFilters()
@@ -113,6 +113,14 @@ public static class FxSettlementPosting
         if (string.IsNullOrWhiteSpace(functionalCurrency))
             throw new InvalidOperationException("The company's functional currency is unavailable for prior-settlement evidence.");
 
+        Guid? projectCostCentreId = null;
+        if (invoiceEvidence.ProjectId.HasValue)
+        {
+            var project = await db.Projects.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == invoiceEvidence.ProjectId.Value, ct)
+                ?? throw new InvalidOperationException("The AP settlement project's configured cost centre is unavailable.");
+            projectCostCentreId = project.CostCentreId;
+        }
         var journals = await db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
             ids.Contains(x.Id) && x.CompanyId == companyId).ToListAsync(ct);
         var reversals = ids.Length == 0
@@ -148,15 +156,32 @@ public static class FxSettlementPosting
                 settlementLine == null || !directionIsValid ||
                 !string.Equals(settlementLine.Currency, invoiceEvidence.Currency, StringComparison.OrdinalIgnoreCase) ||
                 Math.Abs(settlementLine.ExchangeRate - invoiceEvidence.ExchangeRate) > 0.0000001m ||
+                settlementLine.ProjectId != invoiceEvidence.ProjectId ||
+                settlementLine.FundCentreId != invoiceEvidence.FundCentreId ||
+                settlementLine.GrantId != invoiceEvidence.GrantId ||
+                settlementLine.CostCentreId != projectCostCentreId ||
                 Math.Abs(settlementLine.BaseDebit -
                     JournalValidator.Round(settlementLine.Debit * settlementLine.ExchangeRate)) > 0.01m ||
                 Math.Abs(settlementLine.BaseCredit -
                     JournalValidator.Round(settlementLine.Credit * settlementLine.ExchangeRate)) > 0.01m ||
                 adjustmentLines.Count > 1 ||
+                (!receivable && journal.Lines.Where(line => line.Narrative ==
+                    "Realised FX gain/loss AP settlement invoice " + invoiceId.ToString("N"))
+                    .Any(line => line.ProjectId != invoiceEvidence.ProjectId ||
+                        line.FundCentreId != invoiceEvidence.FundCentreId ||
+                        line.GrantId != invoiceEvidence.GrantId || line.CostCentreId != projectCostCentreId ||
+                        !string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                        Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
+                        Math.Abs(line.BaseDebit - line.Debit) > 0.01m ||
+                        Math.Abs(line.BaseCredit - line.Credit) > 0.01m)) ||
                 adjustmentLines.Any(line => line.Debit < 0m || line.Credit < 0m ||
                     (line.Debit > 0m && line.Credit > 0m) ||
                     !string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                     Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
+                    line.ProjectId != invoiceEvidence.ProjectId ||
+                    line.FundCentreId != invoiceEvidence.FundCentreId ||
+                    line.GrantId != invoiceEvidence.GrantId ||
+                    line.CostCentreId != projectCostCentreId ||
                     Math.Abs(line.BaseDebit - JournalValidator.Round(line.Debit)) > 0.01m ||
                     Math.Abs(line.BaseCredit - JournalValidator.Round(line.Credit)) > 0.01m))
                 throw new InvalidOperationException("Prior settlement carrying releases cannot be verified against an exact posted journal and any required reversal evidence. Backdated settlement before a later reversal is not supported.");

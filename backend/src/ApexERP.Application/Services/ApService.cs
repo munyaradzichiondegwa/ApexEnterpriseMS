@@ -852,7 +852,7 @@ namespace ApexERP.Application.Services
             await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), ct);
             decimal settlementRate = 0m;
             var settlementLines = new List<GlLineRequest>();
-            var invoiceSettlementEvidence = new List<(Guid InvoiceId, Guid? ProjectId, Guid? FundCentreId, Guid? GrantId, decimal Amount, decimal Carrying)>();
+            var invoiceSettlementEvidence = new List<(Guid InvoiceId, Guid? ProjectId, Guid? FundCentreId, Guid? GrantId, Guid? CostCentreId, decimal Amount, decimal Carrying)>();
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AP payment amount must equal the total invoice allocations; unapplied supplier cash is not supported.");
 
@@ -940,6 +940,7 @@ namespace ApexERP.Application.Services
                 if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
                     throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo} or is not positive.");
 
+                var projectCostCentreId = await GetProjectCostCentreIdAsync(companyId, invoice.ProjectId, ct);
                 var controlLines = await _db.JournalLines.Where(l => l.JournalEntryId == sourceJournal.Id &&
                     l.GlAccountId == apControlAccountId && l.Narrative == "AP: " + invoice.InvoiceNo &&
                     l.Credit == invoice.Total - invoice.WhtAmount && l.Debit == 0m).ToListAsync(ct);
@@ -949,6 +950,7 @@ namespace ApexERP.Application.Services
                     controlLines[0].ProjectId != invoice.ProjectId ||
                     controlLines[0].FundCentreId != invoice.FundCentreId ||
                     controlLines[0].GrantId != invoice.GrantId ||
+                    controlLines[0].CostCentreId != projectCostCentreId ||
                     Math.Abs(controlLines[0].BaseCredit -
                         Math.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate, 6,
                             MidpointRounding.AwayFromZero)) > 0.01m ||
@@ -978,16 +980,16 @@ namespace ApexERP.Application.Services
                             appliedAmount, controlLines[0].BaseCredit, paymentDate, ct);
                 }
                 invoiceSettlementEvidence.Add((invoice.Id, invoice.ProjectId, invoice.FundCentreId, invoice.GrantId,
-                    appliedAmount, carrying));
+                    projectCostCentreId, appliedAmount, carrying));
                 settlementLines.Add(new GlLineRequest(apControlAccountId, appliedAmount, 0m, currency, invoice.ExchangeRate,
-                    Narrative: $"AP settlement invoice {invoice.Id:N}",
+                    projectCostCentreId, Narrative: $"AP settlement invoice {invoice.Id:N}",
                     FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
                 var adjustment = carrying - originalCarrying;
                 if (adjustment != 0m)
                 {
                     var debit = adjustment > 0m;
                     settlementLines.Add(new GlLineRequest(apControlAccountId, debit ? Math.Abs(adjustment) : 0m,
-                        debit ? 0m : Math.Abs(adjustment), functionalCurrency, 1m,
+                        debit ? 0m : Math.Abs(adjustment), functionalCurrency, 1m, projectCostCentreId,
                         Narrative: $"Revalued AP settlement invoice {invoice.Id:N}",
                         FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
                 }
@@ -1013,7 +1015,7 @@ namespace ApexERP.Application.Services
                 if (gain == 0m) continue;
                 var fxAccount = await FxSettlementPosting.AccountAsync(_db, companyId, gain > 0m, ct);
                 settlementLines.Add(new GlLineRequest(fxAccount, gain < 0m ? -gain : 0m,
-                    gain > 0m ? gain : 0m, functionalCurrency, 1m,
+                    gain > 0m ? gain : 0m, functionalCurrency, 1m, allocation.CostCentreId,
                     Narrative: $"Realised FX gain/loss AP settlement invoice {allocation.InvoiceId:N}",
                     FundCentreId: allocation.FundCentreId, GrantId: allocation.GrantId,
                     ProjectId: allocation.ProjectId));

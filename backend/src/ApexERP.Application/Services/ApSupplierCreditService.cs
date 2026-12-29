@@ -650,6 +650,23 @@ namespace ApexERP.Application.Services
                 if (targetControlLines.Count != 1 ||
                     targetControlLines[0].GlAccountId != note.ApControlAccountId)
                     throw new InvalidOperationException("The supplier credit and target invoice must use the same AP control account; a journal-backed control-account transfer is required.");
+                var sourceControlLines = noteJournal!.Lines.Where(x =>
+                    x.GlAccountId == note.ApControlAccountId && x.Debit > 0m && x.Credit == 0m).ToList();
+                if (sourceControlLines.Count != 1)
+                    throw new InvalidOperationException("The supplier credit must have one exact AP-control source line.");
+                var sourceControl = sourceControlLines[0];
+                var targetControl = targetControlLines[0];
+                var sourceCostCentreId = await GetProjectCostCentreIdAsync(companyId, note.ProjectId, token);
+                var targetCostCentreId = await GetProjectCostCentreIdAsync(companyId, invoice.ProjectId, token);
+                if (sourceControl.ProjectId != note.ProjectId ||
+                    sourceControl.FundCentreId != note.FundCentreId ||
+                    sourceControl.GrantId != note.GrantId ||
+                    sourceControl.CostCentreId != sourceCostCentreId ||
+                    targetControl.ProjectId != invoice.ProjectId ||
+                    targetControl.FundCentreId != invoice.FundCentreId ||
+                    targetControl.GrantId != invoice.GrantId ||
+                    targetControl.CostCentreId != targetCostCentreId)
+                    throw new InvalidOperationException("Supplier-credit and target-invoice AP control lines must retain their exact project, cost-centre, fund-centre and grant dimensions.");
                 if (applicationDate.Date < note.CreditNoteDate.Date || applicationDate.Date < invoice.InvoiceDate.Date)
                     throw new InvalidOperationException("A credit application cannot precede its source credit note or target invoice.");
 
@@ -669,7 +686,11 @@ namespace ApexERP.Application.Services
                 var creditCarrying = JournalValidator.Round(amount * note.ExchangeRate);
                 var invoiceCarrying = JournalValidator.Round(amount * invoice.ExchangeRate);
                 var realisedDifference = JournalValidator.Round(creditCarrying - invoiceCarrying);
-                if (realisedDifference != 0m)
+                var dimensionsMatch = sourceControl.ProjectId == targetControl.ProjectId &&
+                    sourceControl.CostCentreId == targetControl.CostCentreId &&
+                    sourceControl.FundCentreId == targetControl.FundCentreId &&
+                    sourceControl.GrantId == targetControl.GrantId;
+                if (realisedDifference != 0m || !dimensionsMatch)
                 {
                     var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
                         .Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
@@ -678,24 +699,45 @@ namespace ApexERP.Application.Services
                     if (string.IsNullOrWhiteSpace(functionalCurrency))
                         throw new InvalidOperationException("The company's functional currency is required for supplier-credit FX settlement.");
                     functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
-                    var fxAccount = await FxSettlementPosting.AccountAsync(
-                        _db, companyId, realisedDifference < 0m, token);
-                    var apDebit = realisedDifference < 0m ? -realisedDifference : 0m;
-                    var apCredit = realisedDifference > 0m ? realisedDifference : 0m;
-                    var fxDebit = realisedDifference > 0m ? realisedDifference : 0m;
-                    var fxCredit = realisedDifference < 0m ? -realisedDifference : 0m;
+                    var journalLines = new List<GlLineRequest>();
+                    if (dimensionsMatch)
+                    {
+                        if (realisedDifference != 0m)
+                        {
+                            var apDebit = realisedDifference < 0m ? -realisedDifference : 0m;
+                            var apCredit = realisedDifference > 0m ? realisedDifference : 0m;
+                            journalLines.Add(new GlLineRequest(note.ApControlAccountId, apDebit, apCredit,
+                                functionalCurrency, 1m, targetControl.CostCentreId,
+                                Narrative: "Supplier credit application FX control adjustment",
+                                FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
+                        }
+                    }
+                    else
+                    {
+                        journalLines.Add(new GlLineRequest(note.ApControlAccountId, invoiceCarrying, 0m,
+                            functionalCurrency, 1m, targetControl.CostCentreId,
+                            Narrative: "Supplier credit application target AP control clearance",
+                            FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
+                        journalLines.Add(new GlLineRequest(note.ApControlAccountId, 0m, creditCarrying,
+                            functionalCurrency, 1m, sourceControl.CostCentreId,
+                            Narrative: "Supplier credit application source AP control clearance",
+                            FundCentreId: note.FundCentreId, GrantId: note.GrantId, ProjectId: note.ProjectId));
+                    }
+                    if (realisedDifference != 0m)
+                    {
+                        var fxAccount = await FxSettlementPosting.AccountAsync(
+                            _db, companyId, realisedDifference < 0m, token);
+                        var fxDebit = realisedDifference > 0m ? realisedDifference : 0m;
+                        var fxCredit = realisedDifference < 0m ? -realisedDifference : 0m;
+                        journalLines.Add(new GlLineRequest(fxAccount, fxDebit, fxCredit,
+                            functionalCurrency, 1m, targetControl.CostCentreId,
+                            Narrative: "Realised FX gain/loss on supplier credit application",
+                            FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
+                    }
                     var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
                     await _gl.PostAsync(companyId, applicationDate, JournalSource.AP,
-                        "Supplier credit FX settlement " + application.Id.ToString("N"), reference,
-                        new[]
-                        {
-                            new GlLineRequest(note.ApControlAccountId, apDebit, apCredit,
-                                functionalCurrency, 1m, Narrative: "Supplier credit application FX control adjustment",
-                                FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId),
-                            new GlLineRequest(fxAccount, fxDebit, fxCredit,
-                                functionalCurrency, 1m, Narrative: "Realised FX gain/loss on supplier credit application",
-                                FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId)
-                        }, token, appliedBy);
+                        "Supplier credit application settlement " + application.Id.ToString("N"), reference,
+                        journalLines, token, appliedBy);
                 }
                 return application;
             }, ct);
@@ -809,77 +851,129 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        private async Task<Guid?> GetProjectCostCentreIdAsync(Guid companyId, Guid? projectId, CancellationToken ct)
+        {
+            if (!projectId.HasValue) return null;
+            var project = await _db.Projects.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == projectId.Value, ct)
+                ?? throw new InvalidOperationException("The project dimension no longer belongs to this company.");
+            return project.CostCentreId;
+        }
+
         private async Task<JournalEntry?> ValidateSupplierCreditApplicationFxJournalAsync(
             Guid companyId, ApSupplierCreditApplication application, ApSupplierCreditNote note,
             ApInvoice invoice, CancellationToken ct)
         {
-            var difference = JournalValidator.Round(
-                JournalValidator.Round(application.AppliedAmount * note.ExchangeRate) -
-                JournalValidator.Round(application.AppliedAmount * invoice.ExchangeRate));
+            var creditCarrying = JournalValidator.Round(application.AppliedAmount * note.ExchangeRate);
+            var invoiceCarrying = JournalValidator.Round(application.AppliedAmount * invoice.ExchangeRate);
+            var difference = JournalValidator.Round(creditCarrying - invoiceCarrying);
             var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
+            var noteJournal = note.JournalEntryId.HasValue
+                ? await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, ct)
+                : null;
+            var invoiceJournal = invoice.JournalEntryId.HasValue
+                ? await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, ct)
+                : null;
+            if (noteJournal == null || invoiceJournal == null)
+                throw new InvalidOperationException("Supplier-credit application source invoice journals are unavailable.");
+            var sourceControls = noteJournal.Lines.Where(x =>
+                x.GlAccountId == note.ApControlAccountId && x.Debit > 0m && x.Credit == 0m).ToList();
+            var targetControls = invoiceJournal.Lines.Where(x =>
+                x.GlAccountId == note.ApControlAccountId && x.Narrative == "AP: " + invoice.InvoiceNo &&
+                x.Credit > 0m && x.Debit == 0m).ToList();
+            if (sourceControls.Count != 1 || targetControls.Count != 1)
+                throw new InvalidOperationException("Supplier-credit application source and target AP control evidence is ambiguous.");
+            var sourceControl = sourceControls[0];
+            var targetControl = targetControls[0];
+            var sourceCostCentreId = await GetProjectCostCentreIdAsync(companyId, note.ProjectId, ct);
+            var targetCostCentreId = await GetProjectCostCentreIdAsync(companyId, invoice.ProjectId, ct);
+            if (sourceControl.ProjectId != note.ProjectId || sourceControl.FundCentreId != note.FundCentreId ||
+                sourceControl.GrantId != note.GrantId || sourceControl.CostCentreId != sourceCostCentreId ||
+                targetControl.ProjectId != invoice.ProjectId || targetControl.FundCentreId != invoice.FundCentreId ||
+                targetControl.GrantId != invoice.GrantId || targetControl.CostCentreId != targetCostCentreId)
+                throw new InvalidOperationException("Supplier-credit application source and target AP control dimensions do not match their originating documents.");
+            var dimensionsMatch = sourceControl.ProjectId == targetControl.ProjectId &&
+                sourceControl.CostCentreId == targetControl.CostCentreId &&
+                sourceControl.FundCentreId == targetControl.FundCentreId &&
+                sourceControl.GrantId == targetControl.GrantId;
+            var requiresJournal = difference != 0m || !dimensionsMatch;
             var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && x.Source == JournalSource.AP &&
                 x.Reference == reference && !x.ReversalOfId.HasValue)
                 .ToListAsync(ct);
-            if (difference == 0m)
+            if (!requiresJournal)
             {
                 if (journals.Count != 0)
-                    throw new InvalidOperationException("A same-rate supplier-credit application must not carry an FX adjustment journal.");
+                    throw new InvalidOperationException("A same-rate, same-dimension supplier-credit application must not carry a settlement adjustment journal.");
                 return null;
             }
             if (journals.Count != 1)
-                throw new InvalidOperationException("A cross-rate supplier-credit application requires exactly one source-linked FX adjustment journal.");
+                throw new InvalidOperationException("A supplier-credit application with an FX difference or dimension transfer requires exactly one source-linked settlement journal.");
             var journal = journals[0];
             var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
                 .Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
                 .Select(x => x.FunctionalCurrency ?? x.BaseCurrency)
                 .SingleOrDefaultAsync(ct);
             if (string.IsNullOrWhiteSpace(functionalCurrency))
-                throw new InvalidOperationException("The company's functional currency is unavailable for supplier-credit FX evidence.");
+                throw new InvalidOperationException("The company's functional currency is unavailable for supplier-credit settlement evidence.");
             var apLines = journal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).ToList();
             var fxLines = journal.Lines.Where(x => x.GlAccountId != note.ApControlAccountId).ToList();
-            var expectedApDebit = difference < 0m ? -difference : 0m;
-            var expectedApCredit = difference > 0m ? difference : 0m;
+            var expectedApCount = dimensionsMatch ? 1 : 2;
+            var expectedFxCount = difference == 0m ? 0 : 1;
             var expectedFxDebit = difference > 0m ? difference : 0m;
             var expectedFxCredit = difference < 0m ? -difference : 0m;
             var expectedFxType = difference > 0m ? GlAccountType.Expense : GlAccountType.Income;
-            var fxAccount = fxLines.Count == 1
+            var fxAccount = expectedFxCount == 1 && fxLines.Count == 1
                 ? await _db.GlAccounts.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == fxLines[0].GlAccountId, ct)
                 : null;
+            bool HasDimensions(JournalLine line, JournalLine source) =>
+                line.ProjectId == source.ProjectId && line.CostCentreId == source.CostCentreId &&
+                line.FundCentreId == source.FundCentreId && line.GrantId == source.GrantId;
+            var apLinesValid = dimensionsMatch
+                ? apLines.Count == 1 &&
+                    apLines[0].Debit == (difference < 0m ? -difference : 0m) &&
+                    apLines[0].Credit == (difference > 0m ? difference : 0m) &&
+                    HasDimensions(apLines[0], targetControl)
+                : apLines.Count == 2 &&
+                    apLines.Count(x => x.Debit == invoiceCarrying && x.Credit == 0m && HasDimensions(x, targetControl)) == 1 &&
+                    apLines.Count(x => x.Debit == 0m && x.Credit == creditCarrying && HasDimensions(x, sourceControl)) == 1;
+            var fxLinesValid = expectedFxCount == 0
+                ? fxLines.Count == 0
+                : fxLines.Count == 1 && fxAccount != null && fxAccount.Type == expectedFxType &&
+                    fxLines[0].Debit == expectedFxDebit && fxLines[0].Credit == expectedFxCredit &&
+                    HasDimensions(fxLines[0], targetControl);
+            var expectedJournalTotal = dimensionsMatch ? Math.Abs(difference) : Math.Max(creditCarrying, invoiceCarrying);
             if (journal.EntryDate.Date != application.ApplicationDate.Date ||
-                journal.ReversalOfId.HasValue || journal.Lines.Count != 2 ||
-                apLines.Count != 1 || fxLines.Count != 1 || fxAccount == null ||
-                fxAccount.Type != expectedFxType ||
-                apLines[0].Debit != expectedApDebit || apLines[0].Credit != expectedApCredit ||
-                fxLines[0].Debit != expectedFxDebit || fxLines[0].Credit != expectedFxCredit ||
+                journal.ReversalOfId.HasValue || journal.Lines.Count != expectedApCount + expectedFxCount ||
+                !apLinesValid || !fxLinesValid ||
                 journal.Lines.Any(x => !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                     Math.Abs(x.ExchangeRate - 1m) > 0.0000001m ||
                     Math.Abs(x.BaseDebit - x.Debit) > 0.01m ||
-                    Math.Abs(x.BaseCredit - x.Credit) > 0.01m ||
-                    x.ProjectId != invoice.ProjectId || x.GrantId != invoice.GrantId ||
-                    x.FundCentreId != invoice.FundCentreId) ||
-                Math.Abs(journal.Lines.Sum(x => x.Debit) - Math.Abs(difference)) > 0.01m ||
-                Math.Abs(journal.Lines.Sum(x => x.Credit) - Math.Abs(difference)) > 0.01m)
-                throw new InvalidOperationException("The supplier-credit FX journal does not reconcile to the exact application amount, target AP control account, functional currency and project/fund/ grant dimensions.");
+                    Math.Abs(x.BaseCredit - x.Credit) > 0.01m) ||
+                Math.Abs(journal.Lines.Sum(x => x.Debit) - expectedJournalTotal) > 0.01m ||
+                Math.Abs(journal.Lines.Sum(x => x.Credit) - expectedJournalTotal) > 0.01m)
+                throw new InvalidOperationException("The supplier-credit application settlement journal does not reconcile the exact source and target AP carrying values, FX difference and both project/cost-centre/fund/grant dimensions.");
 
             var reversals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && x.ReversalOfId == journal.Id).ToListAsync(ct);
             if (journal.Status == JournalStatus.Posted)
             {
                 if (reversals.Count != 0)
-                    throw new InvalidOperationException("A posted supplier-credit FX journal has an unexpected reversal pointer.");
+                    throw new InvalidOperationException("A posted supplier-credit application journal has an unexpected reversal pointer.");
             }
             else if (journal.Status == JournalStatus.Reversed)
             {
                 if (reversals.Count != 1 || !ApJournalReversesExactly(journal, reversals[0]))
-                    throw new InvalidOperationException("The supplier-credit FX journal has an invalid or incomplete reversal chain.");
+                    throw new InvalidOperationException("The supplier-credit application journal has an invalid or incomplete reversal chain.");
                 if (!application.ReversedAtUtc.HasValue ||
                     reversals[0].EntryDate.Date != application.ReversedAtUtc.Value.Date)
-                    throw new InvalidOperationException("The supplier-credit FX reversal date does not match the application reversal date.");
+                    throw new InvalidOperationException("The supplier-credit application reversal date does not match its recorded reversal date.");
             }
             else
-                throw new InvalidOperationException("The supplier-credit FX journal is not posted or reversed.");
+                throw new InvalidOperationException("The supplier-credit application journal is not posted or reversed.");
             return journal;
         }
 
@@ -985,10 +1079,15 @@ namespace ApexERP.Application.Services
                 : null;
             var invoiceControlLine = sourceInvoiceJournal?.Lines.SingleOrDefault(x =>
                 x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit > 0m);
+            var invoiceProjectCostCentreId = await GetProjectCostCentreIdAsync(companyId, invoice.ProjectId, ct);
             if (invoiceControlLine == null || sourceInvoiceJournal!.Source != JournalSource.AP ||
                 sourceInvoiceJournal.Status != JournalStatus.Posted ||
                 sourceInvoiceJournal.ReversalOfId.HasValue ||
-                sourceInvoiceJournal.Reference != invoice.InvoiceNo)
+                sourceInvoiceJournal.Reference != invoice.InvoiceNo ||
+                invoiceControlLine.ProjectId != invoice.ProjectId ||
+                invoiceControlLine.FundCentreId != invoice.FundCentreId ||
+                invoiceControlLine.GrantId != invoice.GrantId ||
+                invoiceControlLine.CostCentreId != invoiceProjectCostCentreId)
                 throw new InvalidOperationException("The target invoice's exact posted AP control journal is unavailable for settlement-evidence reconciliation.");
 
             var targetPayments = await _db.ApPayments.Include(x => x.Allocations)
@@ -1039,9 +1138,17 @@ namespace ApexERP.Application.Services
                                 (settlementLine.GlAccountId != invoiceControlLine.GlAccountId ||
                                  settlementLine.ProjectId != invoice.ProjectId ||
                                  settlementLine.FundCentreId != invoice.FundCentreId ||
-                                 settlementLine.GrantId != invoice.GrantId);
+                                 settlementLine.GrantId != invoice.GrantId ||
+                                 settlementLine.CostCentreId != invoiceProjectCostCentreId);
                     }))
                     throw new InvalidOperationException("The target invoice has a payment allocation without an exact AP payment journal and project attribution.");
+                var invoiceAdjustmentLines = paymentJournal.Lines.Where(line =>
+                    line.Narrative == "Revalued AP settlement invoice " + invoice.Id.ToString("N") ||
+                    line.Narrative == "Realised FX gain/loss AP settlement invoice " + invoice.Id.ToString("N"));
+                if (invoiceAdjustmentLines.Any(line => line.ProjectId != invoice.ProjectId ||
+                    line.FundCentreId != invoice.FundCentreId || line.GrantId != invoice.GrantId ||
+                    line.CostCentreId != invoiceProjectCostCentreId))
+                    throw new InvalidOperationException("The target invoice's AP revaluation and realised-FX lines must preserve its project and configured cost-centre dimensions.");
 
                 var reversals = paymentReversalsByOriginal.GetValueOrDefault(paymentJournal.Id) ??
                     new List<JournalEntry>();
