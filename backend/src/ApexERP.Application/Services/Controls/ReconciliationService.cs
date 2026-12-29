@@ -2282,7 +2282,9 @@ namespace ApexERP.Application.Services
                         }
                         if (activeCandidates.Count == 0)
                         {
-                            unallocatedTimesheets++;
+                            // A fully reversed historical allocation has zero net WIP and
+                            // remains valid ledger evidence. Do not classify it as unallocated;
+                            // the employee payroll ceiling below also excludes reversed events.
                             continue;
                         }
 
