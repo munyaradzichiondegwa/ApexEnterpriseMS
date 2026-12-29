@@ -13,6 +13,99 @@ namespace ApexERP.Tests;
 public sealed class CashBankAccountBalanceIntegrationTests
 {
     [PostgresFact]
+    public async Task Manual_bank_journal_can_be_registered_once_with_bank_statement_signs()
+    {
+        await using var database = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var bankGlId = Guid.NewGuid();
+        var offsetGlId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+
+        await using (var seed = database.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Manual bank registration company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2027, 1, 1),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = bankGlId, CompanyId = companyId, Code = "1000", Name = "Main bank",
+                    Type = GlAccountType.Asset, Currency = "USD", IsActive = true,
+                    IsPostable = true, IsBankAccount = true
+                },
+                new GlAccount
+                {
+                    Id = offsetGlId, CompanyId = companyId, Code = "2100", Name = "Tax control",
+                    Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true
+                });
+            seed.BankAccounts.Add(new BankAccount
+            {
+                Id = bankAccountId, CompanyId = companyId, Name = "Main USD Bank",
+                AccountNo = "REGISTER-001", BankName = "Test Bank", Currency = "USD",
+                GlAccountId = bankGlId
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = journalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "TAX-MANUAL-001", Reference = "PAYROLL-STATUTORY:1234567890ABCDEF1234567890ABCDEF:ZIMRA",
+                EntryDate = date, Source = JournalSource.Manual, Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = offsetGlId, Debit = 25m, BaseDebit = 25m, Currency = "USD", ExchangeRate = 1m, Narrative = "Clear statutory tax liability" },
+                    new() { GlAccountId = bankGlId, Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m, Narrative = "Bank payment" }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = database.NewContext(companyId);
+        var controller = new CashBankController(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString())
+                }, "integration-test"))
+            }
+        };
+
+        var eligible = await controller.GetEligibleBankJournals(bankAccountId, CancellationToken.None);
+        var eligibleOk = Assert.IsType<OkObjectResult>(eligible);
+        var candidates = ((System.Collections.IEnumerable)eligibleOk.Value!).Cast<object>().ToList();
+        Assert.Single(candidates);
+
+        var registered = await controller.RegisterTransactionFromJournal(
+            bankAccountId, new RegisterBankTransactionFromJournalRequest(journalId, "ZIMRA-BANK-REF-001"),
+            CancellationToken.None);
+        var registeredOk = Assert.IsType<OkObjectResult>(registered);
+        var bankTransaction = Assert.IsType<BankTransaction>(registeredOk.Value);
+        Assert.Equal(journalId, bankTransaction.JournalEntryId);
+        Assert.Equal(25m, bankTransaction.Debit);
+        Assert.Equal(0m, bankTransaction.Credit);
+        Assert.False(bankTransaction.IsReconciled);
+        Assert.Equal("ZIMRA-BANK-REF-001", bankTransaction.Reference);
+
+        var duplicate = await controller.RegisterTransactionFromJournal(
+            bankAccountId, new RegisterBankTransactionFromJournalRequest(journalId, "ZIMRA-BANK-REF-001"),
+            CancellationToken.None);
+        Assert.IsType<ConflictObjectResult>(duplicate);
+    }
+
+    [PostgresFact]
     public async Task Bank_register_balance_is_derived_from_posted_and_reversed_ledger_journals()
     {
         await using var database = await TestDb.CreateAsync();
