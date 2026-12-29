@@ -1058,48 +1058,10 @@ export default function ReportsPage() {
               {scenarioAnalysis.approvedPublicSectorBudget && (
                 <div className="card text-xs text-slate-500">Approved public-sector allocation: {scenarioAnalysis.approvedPublicSectorBudget.comparable ? "comparable" : "not comparable"} · {scenarioAnalysis.approvedPublicSectorBudget.basisNote}</div>
               )}
-              {scenarioAnalysis.scenarioGrantBudgetComparison && (
-                <div className="card overflow-x-auto">
-                  <h3 className="font-semibold mb-1">Approved grant budget vs scenario</h3>
-                  <p className="text-xs text-slate-500 mb-3">{scenarioAnalysis.scenarioGrantBudgetComparison.basis} · Comparable: {scenarioAnalysis.scenarioGrantBudgetComparison.isComparable ? "Yes" : "No"}</p>
-                  {(scenarioAnalysis.scenarioGrantBudgetComparison.scenarios ?? []).map((scenario: any) => (
-                    <div key={scenario.name} className="mb-4">
-                      <h4 className="text-sm font-medium mb-2">{scenario.name}</h4>
-                      <table className="table-base"><thead><tr><th>GL account</th><th className="text-right">Approved budget</th><th className="text-right">Projected forecast</th><th className="text-right">Variance</th></tr></thead>
-                        <tbody>{scenario.accounts.map((line: any) => (
-                          <tr key={line.accountCode}><td>{line.accountCode}</td>
-                            <td className="text-right">{line.approvedBudget == null ? "—" : fmt(line.approvedBudget)}</td>
-                            <td className="text-right">{line.projectedForecast == null ? "—" : fmt(line.projectedForecast)}</td>
-                            <td className="text-right">{line.variance == null ? "—" : fmt(line.variance)}</td></tr>
-                        ))}</tbody>
-                      </table>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {scenarioAnalysis.scenarioPublicSectorBudgetAlignment && (
-                <div className="card overflow-x-auto">
-                  <h3 className="font-semibold mb-1">Approved public-sector budget vs scenario</h3>
-                  <p className="text-xs text-slate-500 mb-3">{scenarioAnalysis.scenarioPublicSectorBudgetAlignment.basis} · Period aligned: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isPeriodAligned ? "Yes" : "No"} · Comparable: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isComparable ? "Yes" : "No"}</p>
-                  {(scenarioAnalysis.scenarioPublicSectorBudgetAlignment.scenarios ?? []).map((scenario: any) => (
-                    <div key={scenario.name} className="mb-4">
-                      <h4 className="text-sm font-medium mb-2">{scenario.name}</h4>
-                      <table className="table-base"><thead><tr><th>GL account</th><th className="text-right">Approved budget</th><th className="text-right">Projected forecast</th><th className="text-right">Variance</th></tr></thead>
-                        <tbody>{scenario.accounts.map((line: any) => (
-                          <tr key={line.accountCode}><td>{line.accountCode}</td>
-                            <td className="text-right">{line.approvedBudget == null ? "—" : fmt(line.approvedBudget)}</td>
-                            <td className="text-right">{line.projectedForecast == null ? "—" : fmt(line.projectedForecast)}</td>
-                            <td className="text-right">{line.variance == null ? "—" : fmt(line.variance)}</td></tr>
-                        ))}</tbody>
-                      </table>
-                    </div>
-                  ))}
-                </div>
-              )}
               {scenarioScopeType === "project" && scenarioAnalysis.actualAccountBreakdown?.length > 0 && (
                 <div className="card overflow-x-auto">
                   <h3 className="font-semibold mb-2">Project posted costs by GL account</h3>
-                  <p className="text-xs text-slate-500 mb-2">Expense actuals are restricted to the selected project and the three-month scenario baseline period. The lifetime project budget bridge above is kept separate from these period actuals.</p>
+                  <p className="text-xs text-slate-500 mb-2">Expense actuals are restricted to the selected project and the selected {scenarioAnalysis.actualsMonths}-month scenario baseline period. The lifetime project budget bridge above is kept separate from these period actuals.</p>
                   <table className="table-base"><thead><tr><th>Account</th><th className="text-right">Posted cost</th><th className="text-right">Journals</th><th className="text-right">Lines</th></tr></thead>
                     <tbody>{scenarioAnalysis.actualAccountBreakdown.filter((line: any) => line.accountType === "Expense").map((line: any) => (
                       <tr key={line.accountId}><td>{line.accountCode} — {line.accountName}</td><td className="text-right">{fmt(line.amount)}</td>
