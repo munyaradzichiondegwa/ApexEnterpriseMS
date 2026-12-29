@@ -12,8 +12,8 @@ namespace ApexERP.Application.Services
 
     /// <summary>
     /// Tax returns use immutable invoice amounts and exact same-company posted journal evidence.
-    /// A controlled AP reversal contributes the original invoice movement on its invoice date and
-    /// an equal negative movement on the reversal journal date; the reversal is never silently lost.
+    /// Controlled AR/AP reversals contribute the original movement on its invoice date and an
+    /// equal negative movement on the compensating journal date; reversals are never silently lost.
     /// </summary>
     public class TaxComplianceService
     {
@@ -80,16 +80,23 @@ namespace ApexERP.Application.Services
         {
             var invoices = await _db.ArInvoices.AsNoTracking()
                 .Where(x => x.CompanyId == companyId &&
-                    x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled &&
-                    x.InvoiceDate >= start && x.InvoiceDate < endExclusive)
+                    ((x.InvoiceDate >= start && x.InvoiceDate < endExclusive) ||
+                     x.Status == InvoiceStatus.Cancelled) && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
-            var journalIds = invoices.Where(x => x.JournalEntryId.HasValue)
-                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var journalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToList();
             var journals = journalIds.Count == 0
                 ? new Dictionary<Guid, JournalEntry>()
                 : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
+            var reversals = journalIds.Count == 0
+                ? new List<JournalEntry>()
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        journalIds.Contains(x.ReversalOfId.Value))
+                    .ToListAsync(ct);
+            var reversalsByOriginal = reversals.GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => x.ToList());
             var accountIds = invoices.Where(x => x.VatOutputAccountId.HasValue)
                 .Select(x => x.VatOutputAccountId!.Value).Distinct().ToList();
             var accounts = accountIds.Count == 0
@@ -102,16 +109,39 @@ namespace ApexERP.Application.Services
             var exceptions = new List<string>();
             foreach (var invoice in invoices)
             {
-                if (!invoice.JournalEntryId.HasValue ||
-                    !journals.TryGetValue(invoice.JournalEntryId.Value, out var journal) ||
-                    journal.Source != JournalSource.AR || journal.Status != JournalStatus.Posted ||
-                    journal.ReversalOfId.HasValue || journal.Reference != invoice.InvoiceNo ||
+                if (!journals.TryGetValue(invoice.JournalEntryId!.Value, out var journal) ||
+                    journal.Source != JournalSource.AR || journal.ReversalOfId.HasValue ||
+                    journal.Reference != invoice.InvoiceNo ||
                     journal.EntryDate.Date != invoice.InvoiceDate.Date ||
                     Math.Abs(journal.Lines.Sum(x => x.Debit) - journal.Lines.Sum(x => x.Credit)) > 0.005m)
                 {
-                    exceptions.Add($"AR invoice {invoice.InvoiceNo} has no matching same-company balanced posted invoice journal and was excluded from output VAT.");
+                    if (invoice.InvoiceDate >= start && invoice.InvoiceDate < endExclusive)
+                        exceptions.Add($"AR invoice {invoice.InvoiceNo} has no matching same-company balanced AR source journal and was excluded from output VAT.");
                     continue;
                 }
+
+                var hasReversalRows = reversalsByOriginal.TryGetValue(journal.Id, out var reversalRows);
+                var validReversal = hasReversalRows && reversalRows!.Count == 1 &&
+                    reversalRows[0].Source == JournalSource.AR &&
+                    reversalRows[0].Status == JournalStatus.Posted &&
+                    reversalRows[0].ReversalOfId == journal.Id &&
+                    reversalRows[0].Reference == journal.Reference &&
+                    reversalRows[0].EntryDate >= journal.EntryDate &&
+                    HasExactOppositeLines(journal, reversalRows[0]);
+                JournalEntry? reversal = null;
+                if (journal.Status == JournalStatus.Reversed && validReversal &&
+                    invoice.Status == InvoiceStatus.Cancelled)
+                    reversal = reversalRows![0];
+                else if (journal.Status != JournalStatus.Posted || hasReversalRows ||
+                    invoice.Status == InvoiceStatus.Cancelled)
+                {
+                    var reversalInPeriod = hasReversalRows && reversalRows!.Any(x =>
+                        x.EntryDate >= start && x.EntryDate < endExclusive);
+                    if ((invoice.InvoiceDate >= start && invoice.InvoiceDate < endExclusive) || reversalInPeriod)
+                        exceptions.Add($"AR invoice {invoice.InvoiceNo} has inconsistent or incomplete invoice-reversal evidence and was excluded from output VAT.");
+                    continue;
+                }
+
                 if (invoice.VatAmount < 0m || invoice.Total <= 0m ||
                     string.IsNullOrWhiteSpace(invoice.Currency) || invoice.ExchangeRate <= 0m)
                 {
@@ -141,7 +171,12 @@ namespace ApexERP.Application.Services
                         continue;
                     }
                 }
-                outputVat += invoice.VatAmount;
+
+                var includeOriginal = invoice.InvoiceDate >= start && invoice.InvoiceDate < endExclusive;
+                var includeReversal = reversal != null &&
+                    reversal.EntryDate >= start && reversal.EntryDate < endExclusive;
+                outputVat += (includeOriginal ? invoice.VatAmount : 0m) -
+                    (includeReversal ? invoice.VatAmount : 0m);
             }
 
             return (outputVat, exceptions);

@@ -241,6 +241,64 @@ namespace ApexERP.Application.Services
 
         /// <summary>Records a customer receipt and allocates it against one or more open invoices,
         /// updating each invoice's outstanding balance and status. Posts Dr Bank/Cash, Cr Trade Debtors.</summary>
+        /// <summary>Atomically reverses an unpaid posted AR invoice and its original ledger posting.</summary>
+        public Task<ArInvoice> ReverseInvoiceAsync(Guid companyId, Guid invoiceId, DateTime reversalDate,
+            string reason, Guid? userId = null, CancellationToken ct = default)
+        {
+            if (reversalDate == default || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A valid reversal date and a reason between 1 and 1000 characters are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"ar-invoice-reversal:{companyId:N}:{invoiceId:N}", token);
+                await _db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
+                var invoice = await _db.ArInvoices.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoiceId, token)
+                    ?? throw new InvalidOperationException("AR invoice not found.");
+                if (invoice.Status == InvoiceStatus.Cancelled)
+                    throw new InvalidOperationException("This AR invoice has already been reversed.");
+                if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) || !invoice.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("Only a posted, unpaid AR invoice with its original GL journal can be reversed.");
+                if (reversalDate.Date < invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException("An AR invoice cannot be reversed before its original invoice date.");
+                var hasReceipts = await _db.ArReceiptAllocations.AnyAsync(x => x.ArInvoiceId == invoiceId, token);
+                var hasComponentSettlements = await _db.SettlementComponentAllocations.AnyAsync(x =>
+                    x.CompanyId == companyId && x.SettlementKind == "AR" && x.InvoiceId == invoiceId, token);
+                if (hasReceipts || hasComponentSettlements || invoice.Outstanding != invoice.Total)
+                    throw new InvalidOperationException("An AR invoice cannot be reversed after any customer receipt or settlement-component allocation. Unwind the settlement through its own controlled workflow first.");
+                var activeCreditNotes = await _db.ArCreditNotes.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
+                    x.Status != "Rejected", token);
+                if (activeCreditNotes)
+                    throw new InvalidOperationException("An AR invoice with a draft, approved or posted credit note cannot be reversed. Reject or reverse the credit-note workflow first.");
+                var customer = await _db.Customers.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoice.CustomerId, token)
+                    ?? throw new InvalidOperationException("The AR invoice customer no longer belongs to this company.");
+                if (customer.LinkedCompanyId.HasValue)
+                    throw new InvalidOperationException("An intercompany AR invoice must be reversed through a coordinated group reversal workflow; a local-only reversal is blocked.");
+                var original = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, token);
+                if (original == null || original.Source != JournalSource.AR ||
+                    original.Status != JournalStatus.Posted || original.ReversalOfId.HasValue ||
+                    original.Reference != invoice.InvoiceNo ||
+                    original.EntryDate.Date != invoice.InvoiceDate.Date ||
+                    original.Lines.Count < 2 ||
+                    original.Lines.Any(x => !string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        x.ExchangeRate != invoice.ExchangeRate) ||
+                    original.Lines.Sum(x => x.Debit) != invoice.Total ||
+                    original.Lines.Sum(x => x.Credit) != invoice.Total ||
+                    Math.Abs(original.Lines.Sum(x => x.Debit) - original.Lines.Sum(x => x.Credit)) > 0.005m)
+                    throw new InvalidOperationException("AR invoice reversal requires its exact same-company balanced posted source journal, invoice amount, currency and exchange rate.");
+                var actorId = userId ?? _db.CurrentUserId
+                    ?? throw new InvalidOperationException("An authenticated actor is required to reverse an AR invoice.");
+                await _gl.ReverseAsync(companyId, original.Id, reversalDate,
+                    $"AR invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
+                invoice.Status = InvoiceStatus.Cancelled;
+                invoice.Outstanding = 0m;
+                await _db.SaveChangesAsync(token);
+                return invoice;
+            }, ct);
+        }
+
         public Task<ArReceipt> ReceiveAndAllocateAsync(Guid companyId, Guid customerId, DateTime receiptDate,
             string currency, decimal amount, PaymentMethod method, string? reference, Guid bankGlAccountId,
             Guid arControlAccountId, Dictionary<Guid, decimal> allocations, CancellationToken ct = default,
@@ -367,7 +425,7 @@ namespace ApexERP.Application.Services
             var invoiceCandidates = await _db.ArInvoices.IgnoreQueryFilters().Include(x => x.Customer)
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
-                     x.Status == InvoiceStatus.Paid) && x.JournalEntryId.HasValue)
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) && x.JournalEntryId.HasValue)
                 .ToListAsync(ct);
             if (invoiceCandidates.Count == 0)
                 return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
@@ -411,7 +469,8 @@ namespace ApexERP.Application.Services
                         continue; // The receivable had already been reversed at the reporting date.
                 }
                 else if (sourceJournal.Status != JournalStatus.Posted ||
-                    invoiceReversalsByOriginal.ContainsKey(sourceJournal.Id))
+                    invoiceReversalsByOriginal.ContainsKey(sourceJournal.Id) ||
+                    invoice.Status == InvoiceStatus.Cancelled)
                     throw new InvalidOperationException("AR ageing requires a posted invoice journal with no inconsistent reversal history.");
                 invoices.Add(invoice);
             }
@@ -531,7 +590,9 @@ namespace ApexERP.Application.Services
                     .Sum(x => x.Amount);
                 if (allocations.Any(x => x.AmountApplied < 0m) || credits.Any(x => x.Amount < 0m) ||
                     invoice.Total < 0m || appliedNow + creditedNow > invoice.Total ||
-                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow - creditedNow)) > 0.01m)
+                    (invoice.Status == InvoiceStatus.Cancelled
+                        ? invoice.Outstanding != 0m
+                        : Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - appliedNow - creditedNow)) > 0.01m))
                     throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation and credit-note history.");
                 var appliedAtDate = allocations.Where(x => x.ReceiptDate < endExclusive && x.EntryDate < endExclusive &&
                     (!x.ReversalEntryDate.HasValue || x.ReversalEntryDate.Value >= endExclusive))

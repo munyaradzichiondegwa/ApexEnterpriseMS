@@ -69,6 +69,22 @@ export default function ArPage() {
     } catch(err){setError(extractErrorMessage(err));}
   }
 
+  async function reverseInvoice(invoice:any) {
+    if (Number(invoice.outstanding) !== Number(invoice.total)) {
+      setError("Only an unpaid AR invoice can be reversed. Resolve or unwind receipts first.");
+      return;
+    }
+    const reason = window.prompt("Reason for reversing this unpaid customer invoice:");
+    if (!reason?.trim()) return;
+    try {
+      await api.post(`/ar/invoices/${invoice.id}/reverse`, {
+        reversalDate: new Date().toISOString(), reason: reason.trim()
+      });
+      setError(null);
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   async function approveCreditNote(id: string) {
     try {
       await api.post(`/ar/credit-notes/${id}/approve`);
@@ -148,7 +164,7 @@ export default function ArPage() {
 
       {tab === "invoices" && (
         <div className="space-y-5">
-          <section className="card overflow-x-auto"><h2 className="font-semibold mb-3">Customer invoice register</h2><table className="table-base"><thead><tr><th>Invoice #</th><th>Customer</th><th>Date</th><th>Due</th><th>Total</th><th>Outstanding</th><th>Status</th><th>Action</th></tr></thead><tbody>{invoices.map(i=><tr key={i.id}><td className="font-mono">{i.invoiceNo}</td><td>{i.customer?.name}</td><td>{new Date(i.invoiceDate).toLocaleDateString()}</td><td>{new Date(i.dueDate).toLocaleDateString()}</td><td className="text-right">{Number(i.total).toFixed(2)} {i.currency}</td><td className="text-right">{Number(i.outstanding).toFixed(2)}</td><td>{i.status}</td><td>{i.status==="Draft"&&<button className="btn-secondary text-xs" onClick={()=>postInvoice(i.id)}>Post to GL</button>}</td></tr>)}</tbody></table>{!invoices.length&&<p className="text-sm text-slate-500 py-3">No customer invoices recorded.</p>}</section>
+          <section className="card overflow-x-auto"><h2 className="font-semibold mb-3">Customer invoice register</h2><table className="table-base"><thead><tr><th>Invoice #</th><th>Customer</th><th>Date</th><th>Due</th><th>Total</th><th>Outstanding</th><th>Status</th><th>Action</th></tr></thead><tbody>{invoices.map(i=><tr key={i.id}><td className="font-mono">{i.invoiceNo}</td><td>{i.customer?.name}</td><td>{new Date(i.invoiceDate).toLocaleDateString()}</td><td>{new Date(i.dueDate).toLocaleDateString()}</td><td className="text-right">{Number(i.total).toFixed(2)} {i.currency}</td><td className="text-right">{Number(i.outstanding).toFixed(2)}</td><td>{i.status}</td><td className="space-x-1">{i.status==="Draft"&&<button className="btn-secondary text-xs" onClick={()=>postInvoice(i.id)}>Post to GL</button>}{i.status==="Posted"&&Number(i.outstanding)===Number(i.total)&&<button className="btn-secondary text-xs" onClick={()=>reverseInvoice(i)}>Reverse unpaid</button>}</td></tr>)}</tbody></table>{!invoices.length&&<p className="text-sm text-slate-500 py-3">No customer invoices recorded.</p>}</section>
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
             <form onSubmit={createInvoice} className="card space-y-3 xl:col-span-2">
               <h2 className="font-semibold">Create draft customer invoice</h2>

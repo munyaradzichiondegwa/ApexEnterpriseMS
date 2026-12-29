@@ -13,6 +13,7 @@ namespace ApexERP.API.Controllers
     public record CreateArInvoiceRequest(Guid CustomerId, DateTime InvoiceDate, string Currency, decimal ExchangeRate,
         List<ArInvoiceLineRequest> Lines, Guid VatControlAccountId, Guid? GrantId, Guid? FundCentreId = null);
     public record PostArInvoiceRequest(Guid ArControlAccountId, Guid VatOutputAccountId, bool FiscaliseWithFdms = false);
+    public record ReverseArInvoiceRequest(DateTime ReversalDate, string Reason);
     public record SettlementComponentRequest(Guid InvoiceId, Guid? InvoiceLineId, Guid? TaxComponentId, decimal AmountApplied);
     public record ArReceiptRequest(Guid CustomerId, DateTime ReceiptDate, string Currency, decimal Amount,
         PaymentMethod Method, string? Reference, Guid BankGlAccountId, Guid ArControlAccountId, Dictionary<Guid, decimal> Allocations,
@@ -143,6 +144,18 @@ namespace ApexERP.API.Controllers
                 return Ok(new { invoice, interCompany });
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("invoices/{id}/reverse")]
+        [HasPermission(Permissions.GlJournalsReverse)]
+        public async Task<IActionResult> ReverseInvoice(Guid id, ReverseArInvoiceRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _ar.ReverseInvoiceAsync(CompanyId, id, req.ReversalDate, req.Reason, UserId, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+            catch (DbUpdateException) { return Conflict(new { error = "AR invoice reversal conflicted with a receipt, credit note or ledger change. Refresh and retry." }); }
         }
 
         [HttpPost("receipts")]
