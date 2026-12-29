@@ -1737,6 +1737,67 @@ namespace ApexERP.Application.Services
                     }
                     break;
                 }
+                case "Procurement":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var purchaseOrderIds = await _db.PurchaseOrders.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.IssueDate < endExclusive &&
+                            x.Status != PurchaseOrderStatus.Draft)
+                        .OrderBy(x => x.IssueDate).ThenBy(x => x.PoNo)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    if (_supplyChain == null)
+                    {
+                        sub = 0m; gl = 0m; hasBlockingExceptions = true;
+                        basis = "Procurement reconciliation is blocked because the purchase-order/GRN/AP/credit-note/commitment lifecycle service is unavailable.";
+                        break;
+                    }
+                    var procurementRuns = new List<ProcurementLifecycleReconciliation>();
+                    foreach (var purchaseOrderId in purchaseOrderIds)
+                        procurementRuns.Add(await _supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, purchaseOrderId, ct));
+                    sub = procurementRuns.Sum(x => x.GoodsReceivedAmount);
+                    gl = procurementRuns.Sum(x => x.InventoryReceiptJournalAmount);
+                    var procurementExceptions = procurementRuns.SelectMany(x => x.Exceptions).ToList();
+                    hasBlockingExceptions = procurementRuns.Any(x => !x.Reconciled) || procurementExceptions.Count > 0;
+                    basis = $"Cross-module PO/GRN/inventory movement/GRNI/AP invoice/supplier credit-note/payment/commitment reconciliation; purchase orders assessed: {procurementRuns.Count}; fully reconciled: {procurementRuns.Count(x => x.Reconciled)}; open accruals: {procurementRuns.Sum(x => x.OpenAccrualAmount):0.00}; commitment outstanding: {procurementRuns.Sum(x => x.CommitmentOutstandingAmount):0.00}; receipt subledger vs posted inventory journals.";
+                    if (procurementExceptions.Count > 0)
+                        basis += " Source exceptions: " + string.Join(" | ", procurementExceptions.Take(16));
+                    if (asOf.Date < DateTime.UtcNow.Date && procurementRuns.Count > 0)
+                    {
+                        hasBlockingExceptions = true;
+                        basis += " Historical procurement lifecycle state is not reconstructed from dated source snapshots; current PO/GRN/AP/commitment states cannot certify a prior as-of date.";
+                    }
+                    break;
+                }
+                case "Manufacturing":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var workOrderIds = await _db.WorkOrders.AsNoTracking()
+                        .Where(x => x.CompanyId == companyId && x.CreatedAt < endExclusive && x.Status != WorkOrderStatus.Draft)
+                        .OrderBy(x => x.CreatedAt).ThenBy(x => x.WoNo)
+                        .Select(x => x.Id).ToListAsync(ct);
+                    if (_manufacturing == null)
+                    {
+                        sub = 0m; gl = 0m; hasBlockingExceptions = true;
+                        basis = "Manufacturing reconciliation is blocked because the work-order WIP source-to-ledger service is unavailable.";
+                        break;
+                    }
+                    var wipRuns = new List<WorkOrderWipReconciliation>();
+                    foreach (var workOrderId in workOrderIds)
+                        wipRuns.Add(await _manufacturing.GetWipReconciliationAsync(companyId, workOrderId, ct));
+                    sub = wipRuns.Sum(x => x.ExpectedWip);
+                    gl = wipRuns.Sum(x => x.LedgerWip);
+                    var wipExceptions = wipRuns.SelectMany(x => x.Exceptions).ToList();
+                    hasBlockingExceptions = wipRuns.Any(x => !x.Reconciled) || wipExceptions.Count > 0;
+                    basis = $"Manufacturing source-to-ledger roll-forward across material issues, finished-goods receipts, labour/overhead absorption, scrap, rework, routing inspections and standard-cost variance; work orders assessed: {wipRuns.Count}; fully reconciled: {wipRuns.Count(x => x.Reconciled)}.";
+                    if (wipExceptions.Count > 0)
+                        basis += " WIP source exceptions: " + string.Join(" | ", wipExceptions.Take(16));
+                    if (asOf.Date < DateTime.UtcNow.Date && wipRuns.Count > 0)
+                    {
+                        hasBlockingExceptions = true;
+                        basis += " Historical WIP is not reconstructed from dated work-order snapshots; current WIP state cannot certify a prior as-of date.";
+                    }
+                    break;
+                }
                 case "Tax":
                 {
                     var endExclusive = ReportingDates.EndExclusive(asOf);
