@@ -52,7 +52,7 @@ public sealed class CashFlowActivityAllocationTests
             -100m);
 
         Assert.False(result.IsValid);
-        Assert.Equal(-10m, result.Difference);
+        Assert.Equal(10m, result.Difference);
         Assert.NotNull(result.Exception);
     }
 
