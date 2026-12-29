@@ -161,6 +161,9 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                // Global order: company accounting configuration before any journal/document lock.
+                // This also protects direct GL reversal calls, not only subledger wrappers.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // Serialise concurrent attempts to reverse the same journal.
                 await _db.AcquireTransactionLockAsync($"journal:{journalEntryId:N}", token);
 
@@ -334,6 +337,8 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
+                // Keep the same lock order as all source-module posting and reversal workflows.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"journal:{journalId:N}", token);
                 var entry = await LoadJournalAsync(companyId, journalId, includeLines: true, token);
 
