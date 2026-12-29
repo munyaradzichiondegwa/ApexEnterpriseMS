@@ -100,4 +100,25 @@ public sealed class ReportingReconciliationTests
         Assert.Equal(0m, operatingCheck.Difference);
         Assert.Contains("IFRS 18 operating profit or loss", operatingCheck.Evidence);
     }
+
+    [Fact]
+    public void Evaluate_Fails_WhenBalanceSheetOmitsAndSubstitutesLedgerAccountsEvenIfTotalsStillMatch()
+    {
+        var pack = BalancedPack();
+        var substitutedAssets = pack.BalanceSheet with
+        {
+            Assets = new()
+            {
+                new TrialBalanceLine("1000", "Cash", GlAccountType.Asset, 99m, 0m),
+                new TrialBalanceLine("9999", "Unmapped asset", GlAccountType.Asset, 1m, 0m)
+            }
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, substitutedAssets, pack.Income, pack.Equity, pack.CashFlow);
+
+        Assert.Equal(100m, substitutedAssets.TotalAssets);
+        Assert.Contains(result.Checks, check => check.Code == "BS-005" && !check.Passed);
+        Assert.False(result.IsReconciled);
+    }
 }
