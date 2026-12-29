@@ -1824,6 +1824,14 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.Id == run.JournalEntryId.Value &&
                     x.Source == JournalSource.Payroll && x.Status == JournalStatus.Posted, token)
                     ?? throw new InvalidOperationException("The payroll run's linked posted payroll journal is missing or invalid.");
+                if (payrollJournal.ReversalOfId.HasValue ||
+                    payrollJournal.EntryDate.Year != run.PeriodYear ||
+                    payrollJournal.EntryDate.Month != run.PeriodMonth ||
+                    payrollJournal.Reference != $"PAYROLL-{run.PeriodYear}{run.PeriodMonth:D2}-{run.Currency}" ||
+                    payrollJournal.Lines.Count < 2 ||
+                    payrollJournal.Lines.Sum(x => x.Debit) != payrollJournal.Lines.Sum(x => x.Credit) ||
+                    payrollJournal.Lines.Sum(x => x.BaseDebit) != payrollJournal.Lines.Sum(x => x.BaseCredit))
+                    throw new InvalidOperationException("The payroll source journal must be the balanced original for this payroll period and currency before project labour can be capitalised.");
                 var salaryExpenseLines = payrollJournal.Lines.Where(x =>
                     x.Narrative == "Gross salaries expense" && x.Debit > 0m).ToList();
                 var salaryAccountIds = salaryExpenseLines.Select(x => x.GlAccountId).Distinct().ToList();
