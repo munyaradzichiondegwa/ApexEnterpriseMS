@@ -585,8 +585,17 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var winningTimesheetId = outcomes[0] ? firstTimesheetId : secondTimesheetId;
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.AllocateApprovedTimesheetLabourAsync(companyId, winningTimesheetId, payrollRunId, 1m, allocatorId));
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        ctx.ProjectCostJournals.Add(new ProjectCostJournal
+        {
+            CompanyId = companyId, ProjectId = projectId, SourceType = "Timesheet",
+            SourceId = thirdTimesheetId, CostDate = new DateTime(2026, 12, 12),
+            Amount = 100m, DebitAccountId = salaryExpenseId, CreditAccountId = payrollControlId,
+            Status = "Draft", PreparedBy = preparerId
+        });
+        await ctx.SaveChangesAsync();
+        var duplicateCost = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.AllocateApprovedTimesheetLabourAsync(companyId, thirdTimesheetId, payrollRunId, 400.01m, allocatorId));
+        Assert.Contains("project-cost journal", duplicateCost.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(600m, await ctx.JournalEntries.Include(x => x.Lines)
             .Where(x => x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-") && x.Status == JournalStatus.Posted && x.ReversalOfId == null)
             .SelectMany(x => x.Lines)
@@ -596,6 +605,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var reversal = await posting.ReverseAsync(companyId, allocatedJournal.Id,
             allocatedJournal.EntryDate.Date, "Correct approved labour allocation", userId: allocatorId);
         Assert.Equal(allocatedJournal.Id, reversal.ReversalOfId);
+        var reversedWipLine = Assert.Single(reversal.Lines.Where(x => x.GlAccountId == wipAccountId));
+        Assert.Equal(projectId, reversedWipLine.ProjectId);
         var correctedAllocation = await service.AllocateApprovedTimesheetLabourAsync(
             companyId, winningTimesheetId, payrollRunId, 600m, allocatorId);
         Assert.NotEqual(allocatedJournal.Id, correctedAllocation.Id);
