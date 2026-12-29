@@ -47,6 +47,41 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Company_accounting_configuration_lock_serializes_same_company_but_not_other_companies()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyA = Guid.NewGuid();
+        var companyB = Guid.NewGuid();
+        await using var holder = db.NewContext(null);
+        await using var sameCompanyWaiter = db.NewContext(null);
+        await using var otherCompany = db.NewContext(null);
+        await using var holderTransaction = await holder.Database.BeginTransactionAsync();
+        await holder.AcquireCompanyAccountingConfigurationLockAsync(companyA);
+
+        await using (var otherTransaction = await otherCompany.Database.BeginTransactionAsync())
+        {
+            await otherCompany.AcquireCompanyAccountingConfigurationLockAsync(companyB);
+            await otherTransaction.CommitAsync();
+        }
+
+        var waiterStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = Task.Run(async () =>
+        {
+            await using var transaction = await sameCompanyWaiter.Database.BeginTransactionAsync();
+            waiterStarted.TrySetResult(true);
+            await sameCompanyWaiter.AcquireCompanyAccountingConfigurationLockAsync(companyA);
+            await transaction.CommitAsync();
+        });
+
+        await waiterStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(150);
+        Assert.False(waiting.IsCompleted);
+
+        await holderTransaction.CommitAsync();
+        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [PostgresFact]
     public async Task Jurisdiction_configuration_cannot_bypass_posted_currency_or_fiscal_year_lock()
     {
         await using var db = await TestDb.CreateAsync();
