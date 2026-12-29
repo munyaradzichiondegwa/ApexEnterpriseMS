@@ -17,6 +17,7 @@ public sealed class RealisedFxSettlementIntegrationTests
         var ar = Guid.NewGuid(); var ap = Guid.NewGuid(); var bank = Guid.NewGuid();
         var income = Guid.NewGuid(); var expense = Guid.NewGuid(); var gain = Guid.NewGuid(); var loss = Guid.NewGuid();
         var ai = Guid.NewGuid(); var pi = Guid.NewGuid(); var aj = Guid.NewGuid(); var pj = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
         var period = Guid.NewGuid(); var date = new DateTime(2026, 12, 10);
         await using (var seed = db.NewContext(company))
         {
@@ -25,6 +26,8 @@ public sealed class RealisedFxSettlementIntegrationTests
                 PeriodNo = 12, StartDate = date.AddDays(-9), EndDate = date.AddDays(21), Status = PeriodStatus.Open });
             seed.Customers.Add(new Customer { Id = customer, CompanyId = company, Code = "C", Name = "Customer", Currency = "EUR", IsActive = true });
             seed.Suppliers.Add(new Supplier { Id = supplier, CompanyId = company, Code = "S", Name = "Supplier", Currency = "EUR", IsActive = true });
+            seed.Projects.Add(new Project { Id = projectId, CompanyId = company, ProjectNo = "PRJ-FX",
+                Name = "FX attribution project", ManagerId = Guid.NewGuid(), StartDate = date, Budget = 1000m });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = ar, CompanyId = company, Code = "1200", Name = "AR", Type = GlAccountType.Asset, Currency = "EUR", IsActive = true, IsPostable = true },
                 new GlAccount { Id = ap, CompanyId = company, Code = "2100", Name = "AP", Type = GlAccountType.Liability, Currency = "EUR", IsActive = true, IsPostable = true },
@@ -46,7 +49,7 @@ public sealed class RealisedFxSettlementIntegrationTests
                 new JournalEntry { Id = pj, CompanyId = company, PeriodId = period, EntryNo = "AP1", Reference = "AP1",
                     EntryDate = date, Source = JournalSource.AP, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
                         new() { GlAccountId = expense, Debit = 100, BaseDebit = 100, Currency = "EUR", ExchangeRate = 1 },
-                        new() { GlAccountId = ap, Credit = 100, BaseCredit = 100, Currency = "EUR", ExchangeRate = 1, Narrative = "AP: AP1" } } });
+                        new() { GlAccountId = ap, Credit = 100, BaseCredit = 100, Currency = "EUR", ExchangeRate = 1, Narrative = "AP: AP1", ProjectId = projectId } } });
             seed.ArInvoices.Add(new ArInvoice { Id = ai, CompanyId = company, CustomerId = customer, InvoiceNo = "AR1",
                 InvoiceDate = date, DueDate = date, Currency = "EUR", ExchangeRate = 1, Subtotal = 100, Total = 100,
                 Outstanding = 100, Status = InvoiceStatus.Posted, JournalEntryId = aj,
@@ -54,6 +57,7 @@ public sealed class RealisedFxSettlementIntegrationTests
             seed.ApInvoices.Add(new ApInvoice { Id = pi, CompanyId = company, SupplierId = supplier, InvoiceNo = "AP1",
                 InvoiceDate = date, DueDate = date, Currency = "EUR", ExchangeRate = 1, Subtotal = 100, Total = 100,
                 Outstanding = 100, Status = InvoiceStatus.Posted, JournalEntryId = pj, MatchStatus = "NotRequired",
+                ProjectId = projectId,
                 Lines = new List<ApInvoiceLine> { new() { Description = "purchase", Quantity = 1, UnitCost = 100, LineSubtotal = 100, LineTotal = 100, GlAccountId = expense } } });
             await seed.SaveChangesAsync();
         }
@@ -66,6 +70,18 @@ public sealed class RealisedFxSettlementIntegrationTests
             ctx, company, ar, ai, true, 100m, 40m, 105m, date, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => FxSettlementPosting.OriginalCarryingAsync(
             ctx, company, ap, pi, false, 100m, 40m, 105m, date, CancellationToken.None));
+        // AP payment must reject source control lines that have lost project attribution,
+        // even where the invoice header and nominal control balance still match.
+        var sourceApJournal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync(x => x.Id == pj);
+        var sourceApControl = sourceApJournal.Lines.Single(x => x.GlAccountId == ap);
+        sourceApControl.ProjectId = null;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => aps.PayAndAllocateAsync(
+            company, supplier, date, "EUR", 40m, PaymentMethod.BankTransfer,
+            bank, ap, new Dictionary<Guid, decimal> { [pi] = 40m }));
+        sourceApControl.ProjectId = projectId;
+        await ctx.SaveChangesAsync();
+
         // First partial settlement uses the invoice-date rate; the final settlement
         // uses a later rate. The remaining carrying value must be released exactly once.
         await ars.ReceiveAndAllocateAsync(company, customer, date, "EUR", 40m, PaymentMethod.BankTransfer,
