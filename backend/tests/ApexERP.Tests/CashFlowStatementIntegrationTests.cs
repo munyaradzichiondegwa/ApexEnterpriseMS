@@ -154,7 +154,7 @@ public sealed class CashFlowStatementIntegrationTests
             [draftId] = new(date, JournalSource.Assets, JournalStatus.Draft, null)
         };
 
-        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, date);
+        var result = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, date, date);
 
         Assert.Equal(0m, result.Amount);
         Assert.Equal(2, result.UnsupportedCount);
