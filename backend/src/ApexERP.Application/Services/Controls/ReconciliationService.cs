@@ -410,7 +410,10 @@ namespace ApexERP.Application.Services
                     Math.Abs(settlementLines[0].Debit - allocation.AmountApplied) > Tolerance ||
                     settlementLines[0].Credit != 0m ||
                     !string.Equals(settlementLines[0].Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
-                    Math.Abs(settlementLines[0].ExchangeRate - invoice.ExchangeRate) > 0.0000001m)
+                    Math.Abs(settlementLines[0].ExchangeRate - invoice.ExchangeRate) > 0.0000001m ||
+                    settlementLines[0].ProjectId != invoice.ProjectId ||
+                    settlementLines[0].FundCentreId != invoice.FundCentreId ||
+                    settlementLines[0].GrantId != invoice.GrantId)
                     return false;
             }
             return true;
