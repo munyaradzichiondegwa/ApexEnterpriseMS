@@ -604,7 +604,7 @@ namespace ApexERP.Application.Services
                             MidpointRounding.AwayFromZero)) <= 0.01m);
                 if (!targetJournalPosted || invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
                     invoice.MatchStatus == "Discrepancy" || invoice.Outstanding <= 0m ||
-                    invoice.Outstanding > supplierPayable || invoice.Outstanding < amount)
+                    invoice.Outstanding > invoice.Total - invoice.WhtAmount || invoice.Outstanding < amount)
                     throw new InvalidOperationException("The target invoice must have a posted journal, no unresolved match discrepancy and a reconciled sufficient supplier balance.");
                 // Applying a credit is a subledger-only offset: it cannot move
                 // balances between control accounts or realise an exchange difference.
