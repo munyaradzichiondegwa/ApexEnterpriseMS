@@ -427,8 +427,11 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             var journal = await ctx.JournalEntries.Include(x => x.Lines)
                 .SingleAsync(x => x.Id == note.JournalEntryId.Value);
             Assert.Equal(JournalStatus.Posted, journal.Status);
+            var reconciliationSettings = new SettingsService(ctx);
+            await reconciliationSettings.SetAsync(f.CompanyId, "recon.ap.accounts",
+                f.ApControlAccountId.ToString(), null);
             var reconciliation = new ReconciliationService(ctx, Gl(ctx), null!,
-                new SettingsService(ctx), new AuditService(ctx));
+                reconciliationSettings, new AuditService(ctx));
             var postedCreditReconciliation = await reconciliation.RunAsync(f.CompanyId, "AP",
                 new DateTime(2026, 12, 10), Guid.NewGuid());
             Assert.Equal("Reconciled", postedCreditReconciliation.Status);
