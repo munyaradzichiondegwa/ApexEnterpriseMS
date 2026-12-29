@@ -662,7 +662,7 @@ namespace ApexERP.Application.Services
             return new { Current = current, Days1to30 = d30, Days31to60 = d60, Days61to90 = d90, Over90 = over, Total = current + d30 + d60 + d90 + over };
         }
 
-        internal static async Task<decimal> GetCashBalanceAsync(
+        public static async Task<decimal> GetCashBalanceAsync(
             ApexErpDbContext db, Guid companyId, DateTime asOf, CancellationToken ct = default)
         {
             var cashAccountIds = await db.GlAccounts
