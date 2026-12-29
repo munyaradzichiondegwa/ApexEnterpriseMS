@@ -851,10 +851,50 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        public async Task ValidateSupplierCreditApplicationEvidenceAsync(
+            Guid companyId, DateTime asOfDate, Guid? supplierFilter = null, CancellationToken ct = default)
+        {
+            var endExclusive = ReportingDates.EndExclusive(asOfDate);
+            var query = _db.ApSupplierCreditApplications.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.ApplicationDate < endExclusive);
+            if (supplierFilter.HasValue)
+                query = query.Where(x => _db.ApSupplierCreditNotes.IgnoreQueryFilters().Any(note =>
+                    note.CompanyId == companyId && note.Id == x.ApSupplierCreditNoteId &&
+                    note.SupplierId == supplierFilter.Value));
+            var applications = await query.OrderBy(x => x.ApplicationDate).ThenBy(x => x.Id).ToListAsync(ct);
+            foreach (var application in applications)
+            {
+                var note = await _db.ApSupplierCreditNotes.IgnoreQueryFilters().SingleOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == application.ApSupplierCreditNoteId, ct);
+                var invoice = await _db.ApInvoices.IgnoreQueryFilters().SingleOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == application.ApInvoiceId, ct);
+                if (note == null || invoice == null)
+                    throw new InvalidOperationException("A supplier-credit application references a missing source credit note or target AP invoice.");
+                if (note.SupplierId != invoice.SupplierId ||
+                    note.ApControlAccountId != invoice.ApControlAccountId ||
+                    !string.Equals(note.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("A supplier-credit application must retain the same supplier, AP control account and transaction currency.");
+                if (application.AppliedAmount <= 0m ||
+                    application.ApplicationDate.Date < note.CreditNoteDate.Date ||
+                    application.ApplicationDate.Date < invoice.InvoiceDate.Date ||
+                    (application.ReversedAtUtc.HasValue &&
+                     application.ReversedAtUtc.Value.Date < application.ApplicationDate.Date))
+                    throw new InvalidOperationException("A supplier-credit application has an invalid amount or source/reversal date.");
+                if (note.Status != ApSupplierCreditNoteStatus.Posted &&
+                    note.Status != ApSupplierCreditNoteStatus.Reversed)
+                    throw new InvalidOperationException("A supplier-credit application must reference a posted or controlled-reversed credit note.");
+                if (note.Status == ApSupplierCreditNoteStatus.Reversed && !application.ReversedAtUtc.HasValue)
+                    throw new InvalidOperationException("A reversed supplier credit note still has an active application.");
+                if (invoice.Status == InvoiceStatus.Cancelled && !application.ReversedAtUtc.HasValue)
+                    throw new InvalidOperationException("A cancelled target AP invoice still has an active supplier-credit application.");
+                await ValidateSupplierCreditApplicationFxJournalAsync(companyId, application, note, invoice, ct);
+            }
+        }
+
         private async Task<Guid?> GetProjectCostCentreIdAsync(Guid companyId, Guid? projectId, CancellationToken ct)
         {
             if (!projectId.HasValue) return null;
-            var project = await _db.Projects.SingleOrDefaultAsync(x =>
+            var project = await _db.Projects.IgnoreQueryFilters().SingleOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == projectId.Value, ct)
                 ?? throw new InvalidOperationException("The project dimension no longer belongs to this company.");
             return project.CostCentreId;
@@ -876,8 +916,17 @@ namespace ApexERP.Application.Services
                 ? await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, ct)
                 : null;
-            if (noteJournal == null || invoiceJournal == null)
-                throw new InvalidOperationException("Supplier-credit application source invoice journals are unavailable.");
+            if (noteJournal == null || invoiceJournal == null ||
+                noteJournal.Source != JournalSource.AP || noteJournal.Reference != note.CreditNoteNo ||
+                noteJournal.ReversalOfId.HasValue ||
+                (noteJournal.Status != JournalStatus.Posted && noteJournal.Status != JournalStatus.Reversed) ||
+                invoiceJournal.Source != JournalSource.AP || invoiceJournal.Reference != invoice.InvoiceNo ||
+                invoiceJournal.ReversalOfId.HasValue ||
+                (invoiceJournal.Status != JournalStatus.Posted && invoiceJournal.Status != JournalStatus.Reversed))
+                throw new InvalidOperationException("Supplier-credit application source invoice journals are unavailable or have invalid source, reference or status evidence.");
+            if ((noteJournal.Status == JournalStatus.Reversed || invoiceJournal.Status == JournalStatus.Reversed) &&
+                !application.ReversedAtUtc.HasValue)
+                throw new InvalidOperationException("A supplier-credit application cannot remain active after its source credit note or target invoice is reversed.");
             var sourceControls = noteJournal.Lines.Where(x =>
                 x.GlAccountId == note.ApControlAccountId && x.Debit > 0m && x.Credit == 0m).ToList();
             var targetControls = invoiceJournal.Lines.Where(x =>
@@ -961,8 +1010,8 @@ namespace ApexERP.Application.Services
                 x.CompanyId == companyId && x.ReversalOfId == journal.Id).ToListAsync(ct);
             if (journal.Status == JournalStatus.Posted)
             {
-                if (reversals.Count != 0)
-                    throw new InvalidOperationException("A posted supplier-credit application journal has an unexpected reversal pointer.");
+                if (application.ReversedAtUtc.HasValue || reversals.Count != 0)
+                    throw new InvalidOperationException("A posted supplier-credit application journal has an unexpected reversal state.");
             }
             else if (journal.Status == JournalStatus.Reversed)
             {

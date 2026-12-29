@@ -20,10 +20,15 @@ namespace ApexERP.Application.Services
         private readonly AuditService _audit;
         private readonly ManufacturingService? _manufacturing;
         private readonly SupplyChainService? _supplyChain;
+        private readonly ApService _ap;
         private const decimal Tolerance = 0.005m;
 
-        public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit, ManufacturingService? manufacturing = null, SupplyChainService? supplyChain = null)
-        { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; _manufacturing = manufacturing; _supplyChain = supplyChain; }
+        public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit, ManufacturingService? manufacturing = null, SupplyChainService? supplyChain = null, ApService? ap = null)
+        {
+            _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit;
+            _manufacturing = manufacturing; _supplyChain = supplyChain;
+            _ap = ap ?? new ApService(db, gl ?? new GlPostingService(db, audit ?? new AuditService(db), new JournalControlOptions()));
+        }
 
         public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Procurement", "Manufacturing", "Bank", "Tax" };
 
@@ -492,8 +497,16 @@ namespace ApexERP.Application.Services
                         invoice.InvoiceDate, invoice.Currency, invoice.ExchangeRate, invoice.Total))
                     return false;
 
+                Project? invoiceProject = null;
+                if (invoice.ProjectId.HasValue)
+                {
+                    invoiceProject = await _db.Projects.IgnoreQueryFilters().SingleOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == invoice.ProjectId.Value, ct);
+                    if (invoiceProject == null) return false;
+                }
+                var projectCostCentreId = invoiceProject?.CostCentreId;
                 hasProjectDimensions = hasProjectDimensions || invoice.ProjectId.HasValue ||
-                    invoice.FundCentreId.HasValue || invoice.GrantId.HasValue;
+                    invoice.FundCentreId.HasValue || invoice.GrantId.HasValue || projectCostCentreId.HasValue;
                 var payable = invoice.Total - invoice.WhtAmount;
                 var sourceControlLines = sourceJournal.Lines.Where(line =>
                     line.Narrative == "AP: " + invoice.InvoiceNo && line.Credit > 0m &&
@@ -501,7 +514,11 @@ namespace ApexERP.Application.Services
                 if (sourceControlLines.Count != 1 ||
                     Math.Abs(sourceControlLines[0].Credit - payable) > Tolerance ||
                     Math.Abs(sourceControlLines[0].BaseCredit -
-                        JournalValidator.Round(payable * invoice.ExchangeRate)) > Tolerance)
+                        JournalValidator.Round(payable * invoice.ExchangeRate)) > Tolerance ||
+                    sourceControlLines[0].ProjectId != invoice.ProjectId ||
+                    sourceControlLines[0].FundCentreId != invoice.FundCentreId ||
+                    sourceControlLines[0].GrantId != invoice.GrantId ||
+                    sourceControlLines[0].CostCentreId != projectCostCentreId)
                     return false;
 
                 var settlementLines = settlementJournal.Lines.Where(line =>
@@ -517,7 +534,8 @@ namespace ApexERP.Application.Services
                     Math.Abs(settlementLines[0].ExchangeRate - invoice.ExchangeRate) > 0.0000001m ||
                     settlementLines[0].ProjectId != invoice.ProjectId ||
                     settlementLines[0].FundCentreId != invoice.FundCentreId ||
-                    settlementLines[0].GrantId != invoice.GrantId)
+                    settlementLines[0].GrantId != invoice.GrantId ||
+                    settlementLines[0].CostCentreId != projectCostCentreId)
                     return false;
                 expectedLineIds.Add(settlementLines[0].Id);
 
@@ -528,7 +546,7 @@ namespace ApexERP.Application.Services
                     !string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                     Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
                     line.ProjectId != invoice.ProjectId || line.FundCentreId != invoice.FundCentreId ||
-                    line.GrantId != invoice.GrantId))
+                    line.GrantId != invoice.GrantId || line.CostCentreId != projectCostCentreId))
                     return false;
                 foreach (var line in revalued) expectedLineIds.Add(line.Id);
 
@@ -544,7 +562,7 @@ namespace ApexERP.Application.Services
                         !string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                         Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
                         line.ProjectId != invoice.ProjectId || line.FundCentreId != invoice.FundCentreId ||
-                        line.GrantId != invoice.GrantId ||
+                        line.GrantId != invoice.GrantId || line.CostCentreId != projectCostCentreId ||
                         line.Debit != (realisedDifference < 0m ? -realisedDifference : 0m) ||
                         line.Credit != (realisedDifference > 0m ? realisedDifference : 0m)))
                     return false;
@@ -574,7 +592,7 @@ namespace ApexERP.Application.Services
                 var legacyFxType = expectedLegacyDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
                 if (!string.Equals(legacy.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                     Math.Abs(legacy.ExchangeRate - 1m) > 0.0000001m ||
-                    legacy.ProjectId.HasValue || legacy.FundCentreId.HasValue || legacy.GrantId.HasValue ||
+                    legacy.ProjectId.HasValue || legacy.FundCentreId.HasValue || legacy.GrantId.HasValue || legacy.CostCentreId.HasValue ||
                     legacy.Debit != (expectedLegacyDifference < 0m ? -expectedLegacyDifference : 0m) ||
                     legacy.Credit != (expectedLegacyDifference > 0m ? expectedLegacyDifference : 0m) ||
                     !await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
@@ -680,85 +698,6 @@ namespace ApexERP.Application.Services
                     Math.Abs(line.ExchangeRate - exchangeRate) <= 0.0000001m &&
                     Math.Abs(line.BaseDebit - Math.Round(line.Debit * exchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance &&
                     Math.Abs(line.BaseCredit - Math.Round(line.Credit * exchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
-        }
-
-        private async Task<bool> SupplierCreditApplicationFxEvidenceValidAsync(
-            Guid companyId, ApSupplierCreditApplication application, ApSupplierCreditNote note,
-            ApInvoice invoice, string functionalCurrency, CancellationToken ct)
-        {
-            if (!invoice.JournalEntryId.HasValue) return false;
-            var targetJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
-                x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, ct);
-            if (targetJournal == null || targetJournal.Source != JournalSource.AP ||
-                targetJournal.Reference != invoice.InvoiceNo ||
-                targetJournal.EntryDate.Date != invoice.InvoiceDate.Date ||
-                targetJournal.ReversalOfId.HasValue)
-                return false;
-            var targetControlLines = targetJournal.Lines.Where(x =>
-                x.Narrative == "AP: " + invoice.InvoiceNo && x.Credit == invoice.Total - invoice.WhtAmount &&
-                x.Debit == 0m).ToList();
-            if (targetControlLines.Count != 1 ||
-                targetControlLines[0].GlAccountId != note.ApControlAccountId ||
-                !string.Equals(targetControlLines[0].Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
-                Math.Abs(targetControlLines[0].ExchangeRate - invoice.ExchangeRate) > 0.0000001m ||
-                Math.Abs(targetControlLines[0].BaseCredit -
-                    Math.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate, 6,
-                        MidpointRounding.AwayFromZero)) > Tolerance)
-                return false;
-            var targetReversals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
-                x.CompanyId == companyId && x.ReversalOfId == targetJournal.Id &&
-                x.Status == JournalStatus.Posted).ToListAsync(ct);
-            if (targetJournal.Status == JournalStatus.Posted && targetReversals.Count != 0 ||
-                targetJournal.Status == JournalStatus.Reversed &&
-                    (!application.ReversedAtUtc.HasValue || targetReversals.Count != 1 ||
-                     !JournalReversesExactly(targetJournal, targetReversals[0])) ||
-                targetJournal.Status is not (JournalStatus.Posted or JournalStatus.Reversed))
-                return false;
-
-            var difference = JournalValidator.Round(
-                JournalValidator.Round(application.AppliedAmount * note.ExchangeRate) -
-                JournalValidator.Round(application.AppliedAmount * invoice.ExchangeRate));
-            var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
-            var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
-                x.CompanyId == companyId && x.Source == JournalSource.AP && x.Reference == reference)
-                .ToListAsync(ct);
-            if (difference == 0m) return journals.Count == 0;
-            if (journals.Count != 1) return false;
-            var journal = journals[0];
-            var apLines = journal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).ToList();
-            var fxLines = journal.Lines.Where(x => x.GlAccountId != note.ApControlAccountId).ToList();
-            var expectedApDebit = difference < 0m ? -difference : 0m;
-            var expectedApCredit = difference > 0m ? difference : 0m;
-            var expectedFxDebit = difference > 0m ? difference : 0m;
-            var expectedFxCredit = difference < 0m ? -difference : 0m;
-            var expectedFxType = difference > 0m ? GlAccountType.Expense : GlAccountType.Income;
-            var fxAccount = fxLines.Count == 1
-                ? await _db.GlAccounts.AsNoTracking().FirstOrDefaultAsync(x =>
-                    x.CompanyId == companyId && x.Id == fxLines[0].GlAccountId, ct)
-                : null;
-            if (journal.EntryDate.Date != application.ApplicationDate.Date ||
-                journal.ReversalOfId.HasValue || journal.Lines.Count != 2 ||
-                apLines.Count != 1 || fxLines.Count != 1 || fxAccount == null ||
-                fxAccount.Type != expectedFxType ||
-                apLines[0].Debit != expectedApDebit || apLines[0].Credit != expectedApCredit ||
-                fxLines[0].Debit != expectedFxDebit || fxLines[0].Credit != expectedFxCredit ||
-                journal.Lines.Any(x => !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
-                    Math.Abs(x.ExchangeRate - 1m) > 0.0000001m ||
-                    Math.Abs(x.BaseDebit - x.Debit) > Tolerance ||
-                    Math.Abs(x.BaseCredit - x.Credit) > Tolerance ||
-                    x.ProjectId != invoice.ProjectId || x.GrantId != invoice.GrantId ||
-                    x.FundCentreId != invoice.FundCentreId) ||
-                Math.Abs(journal.Lines.Sum(x => x.Debit) - Math.Abs(difference)) > Tolerance ||
-                Math.Abs(journal.Lines.Sum(x => x.Credit) - Math.Abs(difference)) > Tolerance)
-                return false;
-
-            var reversals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
-                x.CompanyId == companyId && x.ReversalOfId == journal.Id).ToListAsync(ct);
-            if (!application.ReversedAtUtc.HasValue)
-                return journal.Status == JournalStatus.Posted && reversals.Count == 0;
-            return journal.Status == JournalStatus.Reversed && reversals.Count == 1 &&
-                reversals[0].EntryDate.Date == application.ReversedAtUtc.Value.Date &&
-                JournalReversesExactly(journal, reversals[0]);
         }
 
         private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
@@ -1297,6 +1236,14 @@ namespace ApexERP.Application.Services
                             (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive))
                         .GroupBy(application => application.ApInvoiceId)
                         .ToDictionary(group => group.Key, group => group.Sum(application => application.AppliedAmount));
+                    try
+                    {
+                        await _ap.ValidateSupplierCreditApplicationEvidenceAsync(companyId, asOf, ct: ct);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return false;
+                    }
                     decimal unallocatedSupplierCredits = 0m;
                     var invalidCreditNoteSourceCount = 0;
                     foreach (var note in creditNotes)
@@ -1323,8 +1270,7 @@ namespace ApexERP.Application.Services
                                 application.ApplicationDate < endExclusive &&
                                     (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive) &&
                                     !invoices.Any(invoice => invoice.Id == application.ApInvoiceId) ||
-                                !await SupplierCreditApplicationFxEvidenceValidAsync(
-                                    companyId, application, note, targetInvoice, functionalCurrency, ct))
+                                false)
                             {
                                 invalidApplicationEvidence = true;
                                 break;

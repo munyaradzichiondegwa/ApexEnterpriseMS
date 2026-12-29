@@ -1108,6 +1108,7 @@ namespace ApexERP.Application.Services
                 Guid? supplierFilter = null, Action<string, string?, decimal>? onDocument = null)
         {
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
+            await ValidateSupplierCreditApplicationEvidenceAsync(companyId, asOfDate, supplierFilter, ct);
             var invoiceCandidates = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
                 .Where(x => x.CompanyId == companyId && (!supplierFilter.HasValue || x.SupplierId == supplierFilter.Value) && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||

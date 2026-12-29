@@ -15,8 +15,13 @@ namespace ApexERP.Application.Services
         private readonly ApexErpDbContext _db;
         private readonly SettingsService _settings;
         private readonly AuditService _audit;
+        private readonly ApService _ap;
 
-        public PeriodCloseService(ApexErpDbContext db, SettingsService settings, AuditService audit) { _db = db; _settings = settings; _audit = audit; }
+        public PeriodCloseService(ApexErpDbContext db, SettingsService settings, AuditService audit, ApService? ap = null)
+        {
+            _db = db; _settings = settings; _audit = audit;
+            _ap = ap ?? new ApService(db, new GlPostingService(db, audit, new JournalControlOptions()));
+        }
 
         private static readonly (string Code, string Description, bool Auto)[] Standard =
         {
@@ -25,7 +30,7 @@ namespace ApexERP.Application.Services
             ("SUBLEDGERS_RECONCILED", "All subledger and control areas reconciled to the GL (no unexplained differences)", true),
             ("BANK_RECS_CERTIFIED", "Every bank account has a certified reconciliation dated exactly on period end", true),
             ("BANK_STATEMENTS_RESOLVED", "Every imported bank statement overlapping the period is authenticated and completeness-certified or formally rejected", true),
-            ("SUPPLIER_CREDIT_NOTES_POSTED", "Every supplier credit note dated in the period is posted to its exact unreversed AP journal or reversed through its controlled workflow", true),
+            ("SUPPLIER_CREDIT_NOTES_POSTED", "Supplier credit notes and applications have exact AP journals and controlled reversal chains", true),
             ("FX_REVALUATION_COMPLETE", "Foreign-currency monetary balances are revalued at the period-end rate with no missing rates or unposted adjustments", true),
             ("SCHEDULES_POSTED", "Accrual, prepayment and revenue schedules due in the period are posted", true),
             ("NO_CRITICAL_EXCEPTIONS", "No open critical control exceptions", true),
@@ -225,7 +230,15 @@ namespace ApexERP.Application.Services
                             !JournalReversesExactly(original, reversal))
                             return (false, $"Reversed supplier credit note {note.CreditNoteNo} does not have its exact posted AP reversal journal.");
                     }
-                    return (true, "All supplier credit notes dated in the period have exact posted journals or verified controlled reversal chains.");
+                    try
+                    {
+                        await _ap.ValidateSupplierCreditApplicationEvidenceAsync(companyId, p.EndDate, ct: ct);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        return (false, ex.Message);
+                    }
+                    return (true, "Supplier credit notes and applications have exact AP settlement journals and verified reversal chains.");
                 }
                 case "FX_REVALUATION_COMPLETE":
                 {

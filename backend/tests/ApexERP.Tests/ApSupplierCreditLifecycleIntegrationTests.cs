@@ -569,6 +569,8 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
 
         var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
             f.TargetInvoiceId, 12m, new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
+        await ap.ValidateSupplierCreditApplicationEvidenceAsync(f.CompanyId,
+            new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc));
         var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
         var fxJournal = await ctx.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.CompanyId == f.CompanyId && x.Reference == reference);
@@ -685,8 +687,14 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
         note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
 
+        var targetInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
+        targetInvoice.Outstanding = targetInvoice.Total - targetInvoice.WhtAmount;
+        targetInvoice.Status = InvoiceStatus.Posted;
+        await ctx.SaveChangesAsync();
         var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
             f.TargetInvoiceId, 10m, new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
+        await ap.ValidateSupplierCreditApplicationEvidenceAsync(f.CompanyId,
+            new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc));
         var reference = "AP-SUPPLIER-CREDIT-APPLICATION:" + application.Id.ToString("N");
         var journal = await ctx.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.CompanyId == f.CompanyId && x.Reference == reference);
@@ -712,6 +720,51 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         Assert.Contains(reversal.Lines, x => x.GlAccountId == f.ApControlAccountId &&
             x.Debit == 10m && x.ProjectId == f.ProjectId &&
             x.CostCentreId == f.ProjectCostCentreId);
+    }
+
+    [PostgresFact]
+    public async Task AP_ageing_and_period_close_block_cross_project_supplier_credit_application_without_settlement_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Posted, includeProject: true);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var ap = Ap(ctx);
+        var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
+        note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
+        var invoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
+        invoice.Outstanding = invoice.Total - invoice.WhtAmount;
+        invoice.Status = InvoiceStatus.Posted;
+        var creditNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == note.Id);
+        creditNote.CreditBalance -= 10m;
+        invoice.Outstanding -= 10m;
+        invoice.Status = InvoiceStatus.Partial;
+        ctx.ApSupplierCreditApplications.Add(new ApSupplierCreditApplication
+        {
+            Id = Guid.NewGuid(), CompanyId = f.CompanyId,
+            ApSupplierCreditNoteId = note.Id, ApInvoiceId = invoice.Id,
+            AppliedAmount = 10m, ApplicationDate = new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc)
+        });
+        await ctx.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ap.GetAgeingAsync(
+            f.CompanyId, new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc),
+            supplierFilter: f.SupplierId));
+
+        var period = await ctx.AccountingPeriods.SingleAsync(x => x.CompanyId == f.CompanyId);
+        ctx.PeriodCloseTasks.Add(new PeriodCloseTask
+        {
+            Id = Guid.NewGuid(), CompanyId = f.CompanyId, PeriodId = period.Id,
+            Code = "SUPPLIER_CREDIT_NOTES_POSTED",
+            Description = "Supplier credit note and application evidence",
+            IsAutomatic = true, SortOrder = 1
+        });
+        await ctx.SaveChangesAsync();
+        var close = new PeriodCloseService(ctx, new SettingsService(ctx), new AuditService(ctx), ap);
+        var tasks = await close.EvaluateAsync(f.CompanyId, period.Id);
+        var task = Assert.Single(tasks);
+        Assert.Equal("Blocked", task.Status);
+        Assert.Contains("settlement journal", task.Note ?? string.Empty, StringComparison.OrdinalIgnoreCase);
     }
 
     [PostgresFact]
