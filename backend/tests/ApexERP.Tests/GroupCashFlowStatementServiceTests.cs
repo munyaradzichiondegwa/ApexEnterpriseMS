@@ -74,4 +74,30 @@ public sealed class GroupCashFlowStatementServiceTests
     {
         Assert.False(GroupCashFlowStatementService.IsNonCashDisclosureClassifiable(null));
     }
+
+    [Fact]
+    public void Group_non_cash_investing_and_financing_amount_is_not_double_counted()
+    {
+        var amount = GroupCashFlowStatementService.CalculateNonCashInvestingFinancingAmount(
+            new[]
+            {
+                ((CashFlowCategory?)CashFlowCategory.Investing, 100m, 0m),
+                ((CashFlowCategory?)CashFlowCategory.Financing, 0m, 100m),
+                ((CashFlowCategory?)CashFlowCategory.Operating, 50m, 50m)
+            });
+
+        Assert.Equal(100m, amount);
+    }
+
+    [Fact]
+    public void Group_non_cash_amount_excludes_operating_only_movements()
+    {
+        var amount = GroupCashFlowStatementService.CalculateNonCashInvestingFinancingAmount(
+            new[]
+            {
+                ((CashFlowCategory?)CashFlowCategory.Operating, 80m, 80m)
+            });
+
+        Assert.Equal(0m, amount);
+    }
 }
