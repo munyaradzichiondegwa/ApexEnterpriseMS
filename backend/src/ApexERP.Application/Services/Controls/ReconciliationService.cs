@@ -222,6 +222,23 @@ namespace ApexERP.Application.Services
                 !(line.Debit > 0m && line.Credit > 0m) &&
                 !(line.BaseDebit > 0m && line.BaseCredit > 0m));
 
+        // AR/AP settlements can legitimately contain foreign-currency control and bank
+        // lines plus functional-currency realised-FX adjustments. Their raw amounts must
+        // not be summed across currencies; balance and line integrity are assessed in base.
+        private static bool IsBalancedPostedSettlementJournal(JournalEntry journal) =>
+            journal.Lines.Count >= 2 &&
+            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
+                journal.Lines.Sum(line => line.BaseCredit)) <= Tolerance &&
+            journal.Lines.All(line => line.Debit >= 0m && line.Credit >= 0m &&
+                line.BaseDebit >= 0m && line.BaseCredit >= 0m &&
+                !(line.Debit > 0m && line.Credit > 0m) &&
+                !(line.BaseDebit > 0m && line.BaseCredit > 0m) &&
+                !string.IsNullOrWhiteSpace(line.Currency) && line.ExchangeRate > 0m &&
+                Math.Abs(line.BaseDebit - Math.Round(line.Debit * line.ExchangeRate, 6,
+                    MidpointRounding.AwayFromZero)) <= Tolerance &&
+                Math.Abs(line.BaseCredit - Math.Round(line.Credit * line.ExchangeRate, 6,
+                    MidpointRounding.AwayFromZero)) <= Tolerance);
+
         private static bool ApSettlementAllocationsMatch(
             ApPayment payment, JournalEntry settlementJournal,
             IReadOnlyDictionary<Guid, ApInvoice> invoices,
@@ -327,7 +344,7 @@ namespace ApexERP.Application.Services
             return journal.Source == expectedSource && journal.ReversalOfId == null &&
                 string.Equals(journal.Reference, settlementNumber, StringComparison.Ordinal) &&
                 journal.EntryDate.Date == settlementDate.Date &&
-                IsBalancedPostedSourceJournal(journal) &&
+                IsBalancedPostedSettlementJournal(journal) &&
                 currencyLines.Count >= 2 &&
                 Math.Abs(currencyLines.Sum(line => line.Debit) - amount) <= Tolerance &&
                 Math.Abs(currencyLines.Sum(line => line.Credit) - amount) <= Tolerance;
