@@ -616,7 +616,7 @@ namespace ApexERP.Application.Services
             await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), ct);
             decimal settlementRate = 0m;
             var settlementLines = new List<GlLineRequest>();
-            decimal carryingTotal = 0m;
+            var invoiceSettlementEvidence = new List<(Guid? ProjectId, Guid? FundCentreId, Guid? GrantId, decimal Amount, decimal Carrying)>();
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AP payment amount must equal the total invoice allocations; unapplied supplier cash is not supported.");
 
@@ -732,16 +732,19 @@ namespace ApexERP.Application.Services
                             apControlAccountId, invoice.Id, false, invoice.Outstanding,
                             appliedAmount, controlLines[0].BaseCredit, paymentDate, ct);
                 }
-                carryingTotal += carrying;
+                invoiceSettlementEvidence.Add((invoice.ProjectId, invoice.FundCentreId, invoice.GrantId,
+                    appliedAmount, carrying));
                 settlementLines.Add(new GlLineRequest(apControlAccountId, appliedAmount, 0m, currency, invoice.ExchangeRate,
-                    Narrative: $"AP settlement invoice {invoice.Id:N}"));
+                    Narrative: $"AP settlement invoice {invoice.Id:N}",
+                    FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
                 var adjustment = carrying - originalCarrying;
                 if (adjustment != 0m)
                 {
                     var debit = adjustment > 0m;
                     settlementLines.Add(new GlLineRequest(apControlAccountId, debit ? Math.Abs(adjustment) : 0m,
                         debit ? 0m : Math.Abs(adjustment), functionalCurrency, 1m,
-                        Narrative: $"Revalued AP settlement invoice {invoice.Id:N}"));
+                        Narrative: $"Revalued AP settlement invoice {invoice.Id:N}",
+                        FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
                 }
                 invoice.Outstanding -= appliedAmount;
                 invoice.Status = invoice.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;
@@ -754,15 +757,21 @@ namespace ApexERP.Application.Services
             // an FX quote, so missing market data cannot mask invalid settlement provenance.
             settlementRate = await FxSettlementPosting.RateAsync(
                 _db, companyId, currency, functionalCurrency, paymentDate, ct);
-            var cashBase = JournalValidator.Round(amount * settlementRate);
-            var gain = carryingTotal - cashBase;
             settlementLines.Add(new GlLineRequest(bankGlAccountId, 0m, amount, currency, settlementRate,
                 Narrative: "Cash/bank paid out"));
-            if (gain != 0m)
+            // Keep realised FX differences at invoice/project grain. Aggregating a multi-project
+            // payment into one unattributed FX line makes project cost and margin reports incomplete.
+            foreach (var allocation in invoiceSettlementEvidence)
             {
+                var cashBase = JournalValidator.Round(allocation.Amount * settlementRate);
+                var gain = allocation.Carrying - cashBase;
+                if (gain == 0m) continue;
                 var fxAccount = await FxSettlementPosting.AccountAsync(_db, companyId, gain > 0m, ct);
                 settlementLines.Add(new GlLineRequest(fxAccount, gain < 0m ? -gain : 0m,
-                    gain > 0m ? gain : 0m, functionalCurrency, 1m, Narrative: "Realised FX gain/loss"));
+                    gain > 0m ? gain : 0m, functionalCurrency, 1m,
+                    Narrative: "Realised FX gain/loss",
+                    FundCentreId: allocation.FundCentreId, GrantId: allocation.GrantId,
+                    ProjectId: allocation.ProjectId));
             }
             var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.AP, $"Payment {paymentNo}", paymentNo, settlementLines, ct);
 
