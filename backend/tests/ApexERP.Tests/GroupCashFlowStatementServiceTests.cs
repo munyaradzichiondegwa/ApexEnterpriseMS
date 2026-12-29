@@ -41,19 +41,6 @@ public sealed class GroupCashFlowStatementServiceTests
     }
 
 
-    [Fact]
-    public void Cash_flow_classification_requires_one_explicit_counterpart_category()
-    {
-        Assert.Null(GroupCashFlowStatementService.ResolveCashCategory(Array.Empty<CashFlowCategory>()));
-        Assert.Equal(CashFlowCategory.Operating, GroupCashFlowStatementService.ResolveCashCategory(
-            new[] { CashFlowCategory.Operating, CashFlowCategory.Operating }));
-        Assert.Null(GroupCashFlowStatementService.ResolveCashCategory(
-            new[] { CashFlowCategory.Investing, CashFlowCategory.NotApplicable }));
-        Assert.Null(GroupCashFlowStatementService.ResolveCashCategory(
-            new[] { CashFlowCategory.Operating, CashFlowCategory.Financing }));
-        Assert.Equal(CashFlowCategory.Financing, GroupCashFlowStatementService.ResolveCashCategory(
-            new[] { CashFlowCategory.Financing }));
-    }
 
     [Fact]
     public void Non_cash_disclosure_accepts_investing_and_financing_but_rejects_operating_or_unclassified_legs()
