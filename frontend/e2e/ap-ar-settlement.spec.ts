@@ -139,7 +139,7 @@ test("AP payment reversal requires the GL reversal permission and refreshes the 
   const paymentId = "ab000000-0000-4000-8000-000000000001";
   let reversed = false;
   let reversalRequest: any = null;
-  const permissions = ["reports.financial.read", "gl.journals.reverse"];
+  const permissions = ["ap.read", "ap.write", "ap.payments.create", "reports.financial.read", "gl.journals.reverse"];
 
   await page.addInitScript(({ companyId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
