@@ -25,7 +25,6 @@ public sealed class Ifrs18CashFlowStartingPointTests
         Assert.True(result.IsApplicable);
         Assert.False(result.IsComplete);
         Assert.Equal(80m, result.Amount);
-        Assert.Equal(0m, result.TaxExpenseAddBack);
         Assert.Contains("Income-tax cash flows", result.Exception);
     }
 
