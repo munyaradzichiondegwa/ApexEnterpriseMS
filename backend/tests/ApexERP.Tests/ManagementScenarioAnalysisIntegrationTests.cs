@@ -56,7 +56,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
                 new JournalEntry { CompanyId = companyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-OUTSIDE",
                     EntryDate = new DateTime(2026, 8, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
                 new JournalEntry { CompanyId = otherCompanyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-OTHER-COMPANY",
-                    EntryDate = new DateTime(2026, 12, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted }
+                    EntryDate = new DateTime(2026, 11, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted }
             };
             seed.JournalEntries.AddRange(excludedPopulation);
             seed.JournalLines.AddRange(
@@ -100,7 +100,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
         await using var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId);
         var otherService = new ManagementScenarioAnalysisService(otherContext);
         var otherResult = await otherService.RunAsync(otherCompanyId,
-            new ManagementScenarioAnalysisRequest(new DateTime(2027, 1, 18), 2,
+            new ManagementScenarioAnalysisRequest(new DateTime(2026, 12, 18), 2,
                 new[] { new ManagementScenarioAssumption("Base", 0m, 0m) }));
         Assert.Equal(6000m, otherResult.ActualRevenue);
         Assert.Contains(otherResult.ActualAccountBreakdown, account => account.AccountId == otherRevenueId);
