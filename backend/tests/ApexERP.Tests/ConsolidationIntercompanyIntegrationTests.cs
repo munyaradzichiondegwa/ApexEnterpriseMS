@@ -634,6 +634,76 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.False(pack.Reconciliation.IsComplete);
     }
     [PostgresFact]
+    public async Task Group_AR_ageing_retains_invoice_cancelled_after_the_reporting_date()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        Guid invoiceJournalId;
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var period = await seed.AccountingPeriods.SingleAsync(x => x.CompanyId == group.CompanyAId);
+            var receivable = new GlAccount { CompanyId = group.CompanyAId, Code = "AR-HIST-CONTROL",
+                Name = "Trade receivables", Type = GlAccountType.Asset, Currency = "USD" };
+            var revenue = new GlAccount { CompanyId = group.CompanyAId, Code = "AR-HIST-REVENUE",
+                Name = "Revenue", Type = GlAccountType.Income, Currency = "USD" };
+            var customer = new Customer { CompanyId = group.CompanyAId, Code = "AR-HIST-CUSTOMER",
+                Name = "Historical customer", Currency = "USD", IsActive = true };
+            var invoiceJournal = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, EntryNo = "AR-HIST-INVOICE-JE",
+                Description = "Historical AR invoice", EntryDate = new DateTime(2026, 1, 10),
+                PeriodId = period.Id, Source = JournalSource.AR, Reference = "AR-HIST-INVOICE",
+                Status = JournalStatus.Reversed,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = receivable.Id, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = revenue.Id, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                }
+            };
+            invoiceJournalId = invoiceJournal.Id;
+            var reversal = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, EntryNo = "AR-HIST-INVOICE-REV",
+                Description = "Subsequent invoice cancellation", EntryDate = new DateTime(2026, 2, 5),
+                PeriodId = period.Id, Source = JournalSource.AR, Reference = "AR-HIST-INVOICE",
+                ReversalOfId = invoiceJournal.Id, Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = receivable.Id, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = revenue.Id, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m }
+                }
+            };
+            seed.GlAccounts.AddRange(receivable, revenue);
+            seed.Customers.Add(customer);
+            seed.JournalEntries.AddRange(invoiceJournal, reversal);
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "AR-HIST-INVOICE",
+                InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
+                Currency = "USD", Status = InvoiceStatus.Cancelled, Subtotal = 100m,
+                Total = 100m, Outstanding = 0m, JournalEntryId = invoiceJournal.Id
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(
+            ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+        var pack = await service.GetStatementPackAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        var translated = Assert.Single(pack.Notes.TranslatedAmounts,
+            x => x.CompanyId == group.CompanyAId &&
+                 x.Schedule == "Trade receivables ageing - Current" &&
+                 x.Description == "Historical customer");
+        Assert.Equal(100m, translated.FunctionalAmount);
+        Assert.Equal(100m, translated.PresentationAmount);
+        Assert.Equal(invoiceJournalId, (await ctx.ArInvoices.IgnoreQueryFilters()
+            .SingleAsync(x => x.InvoiceNo == "AR-HIST-INVOICE")).JournalEntryId);
+    }
+
+    [PostgresFact]
     public async Task Group_notes_reject_allocations_without_posted_receipt_evidence()
     {
         await using var db = await TestDb.CreateAsync();

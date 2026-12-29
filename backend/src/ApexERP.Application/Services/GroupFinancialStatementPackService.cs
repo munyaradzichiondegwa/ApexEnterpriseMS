@@ -1453,172 +1453,75 @@ public sealed class GroupFinancialStatementPackService
             var source = schedules.Single(x => x.CompanyId == company.Id).Notes;
             var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
 
-            // Reconstruct monetary AR/AP balances as at the selected reporting date from
-            // invoice totals and dated allocations. Use each invoice's denomination and the
-            // reporting-date closing rate. If the allocation ledger does not reconcile to today's
-            // control balance, an unmodelled adjustment exists and the historical amount fails closed.
-            var receivables = await _db.ArInvoices.IgnoreQueryFilters()
+            // Reuse the notes service's validated, dated subledger ageing. This avoids a
+            // second AR/AP movement reconstruction with different reversal and credit-note rules.
+            // The subledgers first measure balances in functional currency; group notes then apply
+            // the presentation-currency closing rate to those monetary balances.
+            var arCandidates = await _db.ArInvoices.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == company.Id && x.InvoiceDate < endExclusive &&
-                    x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled)
-                .ToListAsync(ct);
-            var receivableJournalIds = receivables.Where(x => x.JournalEntryId.HasValue)
-                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
-            var receivablePostedJournals = await _db.JournalEntries.IgnoreQueryFilters()
-                .Where(j => j.CompanyId == company.Id && j.Status == JournalStatus.Posted &&
-                    receivableJournalIds.Contains(j.Id) && j.EntryDate < endExclusive)
-                .Select(j => j.Id).ToListAsync(ct);
-            foreach (var invoice in receivables.Where(x => !x.JournalEntryId.HasValue ||
-                !receivablePostedJournals.Contains(x.JournalEntryId.Value)))
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled))
+                .Select(x => new { x.InvoiceNo, x.JournalEntryId }).ToListAsync(ct);
+            var arJournalIds = arCandidates.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var validArJournalIds = arJournalIds.Length == 0 ? new HashSet<Guid>() :
+                (await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == company.Id && arJournalIds.Contains(x.Id))
+                    .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            foreach (var invoice in arCandidates.Where(x =>
+                !x.JournalEntryId.HasValue || !validArJournalIds.Contains(x.JournalEntryId.Value)))
                 exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} lacks an eligible same-company posted source journal at the reporting date; translation is excluded.");
-            receivables = receivables.Where(x => x.JournalEntryId.HasValue &&
-                receivablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
-            var receivableIds = receivables.Select(x => x.Id).ToList();
-            var arAllocationRows = new List<(Guid InvoiceId, DateTime ReceiptDate, DateTime JournalDate, decimal AmountApplied)>();
-            if (receivableIds.Count > 0)
-            {
-                var rows = await (
-                    from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
-                    join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
-                    join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
-                    where receipt.CompanyId == company.Id && receipt.JournalEntryId.HasValue &&
-                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && receivableIds.Contains(allocation.ArInvoiceId)
-                    select new { allocation.ArInvoiceId, receipt.ReceiptDate, JournalDate = journal.EntryDate, allocation.AmountApplied }
-                ).ToListAsync(ct);
-                arAllocationRows.AddRange(rows.Select(x =>
-                    (x.ArInvoiceId, x.ReceiptDate, x.JournalDate, x.AmountApplied)));
-            }
-            // Do not silently discard allocations with missing or ineligible journal evidence.
-            var arAllocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
-                .Where(a => receivableIds.Contains(a.ArInvoiceId))
-                .GroupBy(a => a.ArInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
-                .ToListAsync(ct);
-            var arInvalidAllocationIds = arAllocationCounts
-                .Where(a => arAllocationRows.Count(row => row.InvoiceId == a.InvoiceId) != a.Count)
-                .Select(a => a.InvoiceId).ToHashSet();
-            var arAllocations = arAllocationRows.GroupBy(x => x.InvoiceId)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
-            var arCreditNoteRows = receivableIds.Count == 0 ? new List<(Guid CreditNoteId, Guid InvoiceId, decimal Amount, DateTime JournalDate)>() :
-                (await (
-                    from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
-                    join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
-                    where creditNote.CompanyId == company.Id && receivableIds.Contains(creditNote.ArInvoiceId) &&
-                        creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
-                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted
-                    select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
-                ).ToListAsync(ct)).Select(x => (CreditNoteId: x.Id, InvoiceId: x.ArInvoiceId, Amount: x.Amount, JournalDate: x.EntryDate)).ToList();
-            var arCreditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
-                .Where(x => x.CompanyId == company.Id && receivableIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
-                .GroupBy(x => x.ArInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
-                .ToListAsync(ct);
-            var arInvalidCreditNoteIds = arCreditNoteCounts
-                .Where(x => arCreditNoteRows.Count(row => row.InvoiceId == x.InvoiceId) != x.Count)
-                .Select(x => x.InvoiceId).ToHashSet();
-            var arCreditNotes = arCreditNoteRows.GroupBy(x => x.InvoiceId)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.Amount));
-            foreach (var invoice in receivables)
-            {
-                if (arInvalidAllocationIds.Contains(invoice.Id))
-                {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted receipt journal; translation is excluded.");
-                    continue;
-                }
-                if (arInvalidCreditNoteIds.Contains(invoice.Id))
-                {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has posted credit notes without eligible same-company posted journals; translation is excluded.");
-                    continue;
-                }
-                var allApplied = arAllocations.GetValueOrDefault(invoice.Id);
-                var allCredited = arCreditNotes.GetValueOrDefault(invoice.Id);
-                if (arAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
-                    arCreditNoteRows.Any(x => x.InvoiceId == invoice.Id && x.Amount < 0m) ||
-                    allApplied + allCredited > invoice.Total || invoice.Total < 0m)
-                {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive posted receipt/credit-note movements; historical closing-rate translation is excluded.");
-                    continue;
-                }
-                if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied - allCredited)) > 0.01m)
-                {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated posted receipts and credit notes; historical closing-rate translation is not accepted.");
-                    continue;
-                }
-                var allocationsAtDate = arAllocationRows.Where(x =>
-                    x.InvoiceId == invoice.Id && x.ReceiptDate < endExclusive && x.JournalDate < endExclusive)
-                    .Sum(x => x.AmountApplied);
-                var creditsAtDate = arCreditNoteRows.Where(x =>
-                    x.InvoiceId == invoice.Id && x.JournalDate < endExclusive).Sum(x => x.Amount);
-                var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate - creditsAtDate);
-                if (outstandingAtDate > 0m)
-                    TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
-                        "Trade receivables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
-            }
 
-            var payables = await _db.ApInvoices.IgnoreQueryFilters()
+            var apCandidates = await _db.ApInvoices.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == company.Id && x.InvoiceDate < endExclusive &&
-                    x.Status != InvoiceStatus.Cancelled)
-                .ToListAsync(ct);
-            var payableJournalIds = payables.Where(x => x.JournalEntryId.HasValue)
-                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
-            var payablePostedJournals = await _db.JournalEntries.IgnoreQueryFilters()
-                .Where(j => j.CompanyId == company.Id && j.Status == JournalStatus.Posted &&
-                    payableJournalIds.Contains(j.Id) && j.EntryDate < endExclusive)
-                .Select(j => j.Id).ToListAsync(ct);
-            foreach (var invoice in payables.Where(x => !x.JournalEntryId.HasValue ||
-                !payablePostedJournals.Contains(x.JournalEntryId.Value)))
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled))
+                .Select(x => new { x.InvoiceNo, x.JournalEntryId }).ToListAsync(ct);
+            var apJournalIds = apCandidates.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var validApJournalIds = apJournalIds.Length == 0 ? new HashSet<Guid>() :
+                (await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == company.Id && apJournalIds.Contains(x.Id))
+                    .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            foreach (var invoice in apCandidates.Where(x =>
+                !x.JournalEntryId.HasValue || !validApJournalIds.Contains(x.JournalEntryId.Value)))
                 exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} lacks an eligible same-company posted source journal at the reporting date; translation is excluded.");
-            payables = payables.Where(x => x.JournalEntryId.HasValue &&
-                payablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
-            var payableIds = payables.Select(x => x.Id).ToList();
-            var apAllocationRows = new List<(Guid InvoiceId, DateTime PaymentDate, DateTime JournalDate, decimal AmountApplied)>();
-            if (payableIds.Count > 0)
+
+            if (source.TradeReceivablesAgeing is IEnumerable<(Guid CustomerId, string CustomerName,
+                decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)> receivableAgeing)
             {
-                var rows = await (
-                    from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
-                    join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
-                    join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals (Guid?)journal.Id
-                    where payment.CompanyId == company.Id && payment.JournalEntryId.HasValue &&
-                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && payableIds.Contains(allocation.ApInvoiceId)
-                    select new { allocation.ApInvoiceId, payment.PaymentDate, JournalDate = journal.EntryDate, allocation.AmountApplied }
-                ).ToListAsync(ct);
-                apAllocationRows.AddRange(rows.Select(x =>
-                    (x.ApInvoiceId, x.PaymentDate, x.JournalDate, x.AmountApplied)));
+                foreach (var row in receivableAgeing)
+                {
+                    var buckets = new[]
+                    {
+                        ("Current", row.Current), ("1–30 days", row.Days30),
+                        ("31–60 days", row.Days60), ("61–90 days", row.Days90Plus)
+                    };
+                    foreach (var (caption, amount) in buckets.Where(x => x.Item2 != 0m))
+                        TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, amount,
+                            $"Trade receivables ageing - {caption}", row.CustomerName,
+                            "Functional-currency monetary balance translated at group closing rate");
+                }
             }
-            // Do not silently discard allocations with missing or ineligible journal evidence.
-            var apAllocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
-                .Where(a => payableIds.Contains(a.ApInvoiceId))
-                .GroupBy(a => a.ApInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
-                .ToListAsync(ct);
-            var apInvalidAllocationIds = apAllocationCounts
-                .Where(a => apAllocationRows.Count(row => row.InvoiceId == a.InvoiceId) != a.Count)
-                .Select(a => a.InvoiceId).ToHashSet();
-            var apAllocations = apAllocationRows.GroupBy(x => x.InvoiceId)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
-            foreach (var invoice in payables)
+            else exceptions.Add($"AR ageing for {company.Name} is unavailable in the expected functional-currency schedule shape; group translation is excluded.");
+
+            if (source.TradePayablesAgeing is IEnumerable<(Guid SupplierId, string SupplierName,
+                decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)> payableAgeing)
             {
-                if (apInvalidAllocationIds.Contains(invoice.Id))
+                foreach (var row in payableAgeing)
                 {
-                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted payment journal; translation is excluded.");
-                    continue;
+                    var buckets = new[]
+                    {
+                        ("Current", row.Current), ("1–30 days", row.Days30),
+                        ("31–60 days", row.Days60), ("61–90 days", row.Days90Plus)
+                    };
+                    foreach (var (caption, amount) in buckets.Where(x => x.Item2 != 0m))
+                        TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, amount,
+                            $"Trade payables ageing - {caption}", row.SupplierName,
+                            "Functional-currency monetary balance translated at group closing rate");
                 }
-                var allApplied = apAllocations.GetValueOrDefault(invoice.Id);
-                if (apAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
-                    allApplied > invoice.Total || invoice.Total < 0m)
-                {
-                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive allocations; historical closing-rate translation requires a classified credit-note or reversal lifecycle.");
-                    continue;
-                }
-                if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied)) > 0.01m)
-                {
-                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated payment allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
-                    continue;
-                }
-                var allocationsAtDate = apAllocationRows.Where(x =>
-                    x.InvoiceId == invoice.Id && x.PaymentDate < endExclusive &&
-                    x.JournalDate < endExclusive).Sum(x => x.AmountApplied);
-                var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate);
-                if (outstandingAtDate > 0m)
-                    TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
-                        "Trade payables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
             }
+            else exceptions.Add($"AP ageing for {company.Name} is unavailable in the expected functional-currency schedule shape; group translation is excluded.");
 
             foreach (var line in source.ShareCapital)
                 TryTranslate(company.Id, company.Name, functionalCurrency, line.Date, line.Amount,
