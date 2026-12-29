@@ -32,6 +32,14 @@ public sealed class GroupCashFlowStatementService
         expectedFirstCompanyId != expectedSecondCompanyId &&
         firstCompanyId == expectedFirstCompanyId && secondCompanyId == expectedSecondCompanyId;
 
+    internal static CashFlowCategory? ResolveCashCategory(IEnumerable<CashFlowCategory> counterparts)
+    {
+        var categories = counterparts.Distinct().ToArray();
+        return categories.Length == 1 && categories[0] is
+            (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing)
+            ? categories[0] : null;
+    }
+
     private readonly ApexErpDbContext _db;
     private readonly ConsolidationService _consolidation;
 
@@ -135,13 +143,7 @@ public sealed class GroupCashFlowStatementService
         {
             var cash = journal.Where(x => cashAccountIds.Contains(x.GlAccountId)).Sum(x => x.BaseDebit - x.BaseCredit);
             var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId)).ToList();
-            var categories = counterpart.Select(x => x.CashFlowCategory)
-                .Where(x => x is CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing)
-                .Distinct().ToList();
-            // A mixed classified/unclassified journal cannot safely be assigned one category.
-            var hasUnclassifiedCounterpart = counterpart.Any(x =>
-                x.CashFlowCategory is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing));
-            CashFlowCategory? category = categories.Count == 1 && !hasUnclassifiedCounterpart ? categories[0] : null;
+            var category = ResolveCashCategory(counterpart.Select(x => x.CashFlowCategory));
             var nonCash = counterpart.Where(x => x.CashFlowCategory is CashFlowCategory.Investing or CashFlowCategory.Financing)
                 .Sum(x => Math.Abs(x.BaseDebit - x.BaseCredit));
             if (cash != 0m || nonCash != 0m)
