@@ -344,9 +344,10 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var expenseAccountId = await context.GlAccounts.Where(x =>
             x.CompanyId == scenario.CompanyId && x.Code == "6100").Select(x => x.Id).SingleAsync();
         var costRecordId = Guid.NewGuid();
+        var costJournalId = Guid.NewGuid();
         var costJournal = new JournalEntry
         {
-            CompanyId = scenario.CompanyId, PeriodId = periodId,
+            Id = costJournalId, CompanyId = scenario.CompanyId, PeriodId = periodId,
             EntryNo = "PROJECT-COST-ALTERNATIVE", Reference = $"PROJECT-COST-{costRecordId:N}",
             Description = "Approved timesheet project cost", EntryDate = timesheet.Date,
             Source = JournalSource.Manual, Status = JournalStatus.Posted,
@@ -366,7 +367,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             SourceType = "Timesheet", SourceId = timesheet.Id, CostDate = timesheet.Date,
             Amount = 100m, DebitAccountId = wipAccountId, CreditAccountId = expenseAccountId,
             Status = "Posted", PreparedBy = Guid.NewGuid(), PostedBy = scenario.ActorId,
-            PostedAt = DateTime.UtcNow, JournalEntryId = costJournal.Id
+            PostedAt = DateTime.UtcNow, JournalEntryId = costJournalId
         });
         context.JournalEntries.AddRange(reversal, costJournal);
         await context.SaveChangesAsync();
