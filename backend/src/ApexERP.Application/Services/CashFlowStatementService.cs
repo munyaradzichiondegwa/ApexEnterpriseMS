@@ -166,8 +166,6 @@ namespace ApexERP.Application.Services
             var depreciationCharge = depreciationResolution.Amount;
             var unsupportedDepreciationCount = depreciationResolution.UnsupportedCount;
             if (unsupportedDepreciationCount > 0)
-                classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact posted same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
-                classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact posted same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
                 classificationExceptions.Add($"{unsupportedDepreciationCount} depreciation subledger row(s) lack an exact same-company Assets journal dated to the depreciation period; no add-back was recognised for those rows.");
             if (depreciationCharge != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Depreciation (non-cash add-back)", depreciationCharge));
