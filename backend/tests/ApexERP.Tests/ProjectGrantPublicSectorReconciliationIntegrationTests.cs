@@ -447,7 +447,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
 
         Assert.Equal("Unreconciled", result.Status);
-        Assert.Contains("no unique immutable timesheet-to-payroll source evidence",
+        Assert.Contains("no complete immutable timesheet-to-payroll source evidence",
             result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
