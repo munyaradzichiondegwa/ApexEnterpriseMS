@@ -442,6 +442,12 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var bankAccount = await _db.BankAccounts.SingleOrDefaultAsync(x =>
                     x.Id == bankTransaction.BankAccountId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("Bank account for the selected transaction was not found.");
+                if (bankTransaction.IsReconciled || bankTransaction.MatchedStatementLineHash.HasValue ||
+                    await _db.BankStatementImportedTransactions.AnyAsync(x =>
+                        x.CompanyId == CompanyId &&
+                        x.MatchedBankTransactionId == bankTransaction.Id &&
+                        x.Status == BankStatementImportedTransactionStatus.Matched, token))
+                    throw new InvalidOperationException("The bank transaction is already reconciled to an imported bank statement and cannot be allocated to a second cashbook source.");
                 if (!bankTransaction.JournalEntryId.HasValue ||
                     !await _db.JournalEntries.AnyAsync(x => x.Id == bankTransaction.JournalEntryId.Value &&
                         x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token))
