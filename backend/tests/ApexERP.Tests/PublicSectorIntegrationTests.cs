@@ -171,6 +171,7 @@ namespace ApexERP.Tests
             var fundCentreId = Guid.NewGuid();
             var overBudgetPoId = Guid.NewGuid();
             var validPoId = Guid.NewGuid();
+            var baseCurrencyPoId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
@@ -214,6 +215,18 @@ namespace ApexERP.Tests
                         IssueDate = new DateTime(2026, 1, 2),
                         Status = PurchaseOrderStatus.Draft,
                         Total = 80m,
+                        Currency = "ZWG",
+                        FundCentreId = fundCentreId
+                    },
+                    new PurchaseOrder
+                    {
+                        Id = baseCurrencyPoId,
+                        CompanyId = companyId,
+                        VendorId = vendorId,
+                        PoNo = "PO-BASE-CURRENCY",
+                        IssueDate = new DateTime(2026, 1, 3),
+                        Status = PurchaseOrderStatus.Approved,
+                        Total = 10m,
                         Currency = "USD",
                         FundCentreId = fundCentreId
                     });
@@ -258,6 +271,12 @@ namespace ApexERP.Tests
 
             await using (var verify = db.NewContext(companyId, Guid.NewGuid()))
             {
+                var currencyMismatchService = new PublicSectorService(verify, new AuditService(verify));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    currencyMismatchService.CommitAsync(companyId, fundCentreId, baseCurrencyPoId,
+                        10m, false, null, Guid.NewGuid()));
+                Assert.Empty(await verify.Commitments.Where(x => x.PurchaseOrderId == baseCurrencyPoId).ToListAsync());
+
                 var commitment = await verify.Commitments.SingleAsync(x => x.PurchaseOrderId == validPoId);
                 Assert.Equal(80m, commitment.Amount);
                 Assert.Equal(CommitmentStatus.Active, commitment.Status);
