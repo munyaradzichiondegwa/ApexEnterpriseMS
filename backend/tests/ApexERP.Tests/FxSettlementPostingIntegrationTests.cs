@@ -200,18 +200,6 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
             ap, firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default));
 
-        // A subledger allocation with its source journal detached must not consume
-        // the invoice's immutable revaluation allocation.
-        receipt.JournalEntryId = null;
-        await ctx.SaveChangesAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar, firstInvoice, true,
-                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
-        payment.JournalEntryId = null;
-        await ctx.SaveChangesAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap, firstApInvoice, false,
-                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
         var arAfterSettlement = await reconciliation.RunAsync(company, "AR",
             revaluationDate.AddDays(3), Guid.NewGuid());
         var apAfterSettlement = await reconciliation.RunAsync(company, "AP",
@@ -224,6 +212,19 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(120m, arAfterSettlement.GlTotal);
         Assert.Equal(120m, apAfterSettlement.SubledgerTotal);
         Assert.Equal(120m, apAfterSettlement.GlTotal);
+
+        // A subledger allocation with its source journal detached must not consume
+        // the invoice's immutable revaluation allocation.
+        receipt.JournalEntryId = null;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar, firstInvoice, true,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
+        payment.JournalEntryId = null;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap, firstApInvoice, false,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
         var apResidualRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap,
             firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default);
         Assert.Equal(60m, apResidualRelease);
