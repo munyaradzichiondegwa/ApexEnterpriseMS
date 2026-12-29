@@ -72,10 +72,20 @@ namespace ApexERP.Application.Services
                 var poLines = await _db.PurchaseOrderLines.Where(x => x.PurchaseOrderId == supplierReturn.PurchaseOrderId).ToListAsync(token);
                 var poLineById = poLines.ToDictionary(x => x.Id);
                 var created = new List<ApSupplierCreditNote>();
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                    .Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
+                    .Select(x => x.FunctionalCurrency ?? x.BaseCurrency)
+                    .SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("The company's functional currency is required to recognise a supplier credit note.");
 
                 foreach (var invoiceGroup in returnedLines.GroupBy(x => lineById[x.ApInvoiceLineId!.Value].ApInvoiceId))
                 {
                     var invoice = invoiceById[invoiceGroup.Key];
+                    // A supplier credit note is a new foreign-currency transaction on its
+                    // own credit-note date; it must not inherit the source invoice's historic rate.
+                    var creditNoteRate = await FxSettlementPosting.RateAsync(
+                        _db, companyId, invoice.Currency, functionalCurrency, creditNoteDate, token);
                     if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) ||
                         !invoice.JournalEntryId.HasValue || !journalById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
                         sourceJournal.Status != JournalStatus.Posted)
@@ -181,7 +191,7 @@ namespace ApexERP.Application.Services
                         ApInvoiceId = invoice.Id,
                         CreditNoteDate = creditNoteDate,
                         Currency = invoice.Currency,
-                        ExchangeRate = invoice.ExchangeRate,
+                        ExchangeRate = creditNoteRate,
                         ApControlAccountId = apControlLine.GlAccountId,
                         WhtPayableAccountId = sourceWht?.GlAccountId,
                         SourceWhtTaxComponentId = sourceWht?.Id,
@@ -389,7 +399,7 @@ namespace ApexERP.Application.Services
                         x.Id == note.SourceWhtTaxComponentId.Value && x.InvoiceKind == "AP" &&
                         x.InvoiceId == invoice.Id && x.TaxType == TaxType.WHT, token)
                     : null;
-                if (note.Currency != invoice.Currency || note.ExchangeRate != invoice.ExchangeRate ||
+                if (note.Currency != invoice.Currency || note.ExchangeRate <= 0m ||
                     note.FundCentreId != invoice.FundCentreId || note.GrantId != invoice.GrantId ||
                     note.ProjectId != invoice.ProjectId ||
                     note.Subtotal != note.Lines.Sum(x => x.Subtotal) ||
