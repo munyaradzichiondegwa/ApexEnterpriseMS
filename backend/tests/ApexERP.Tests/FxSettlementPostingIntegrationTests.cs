@@ -207,6 +207,34 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.Equal(60m, await FxSettlementPosting.RevaluedCarryingAsync(ctx, company,
             ap, firstApInvoice, false, "EUR", "USD", revaluationDate.AddDays(4), 50m, 50m, default));
 
+        // Prior journal release amounts must agree with the immutable subledger
+        // allocations, not merely contain a line with the expected narrative.
+        var receiptReleaseLine = await ctx.JournalLines.SingleAsync(x =>
+            x.JournalEntryId == receipt.JournalEntryId && x.GlAccountId == ar &&
+            x.Narrative == "AR settlement invoice " + firstInvoice.ToString("N"));
+        receiptReleaseLine.Credit = 49m;
+        receiptReleaseLine.BaseCredit = 49m;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar, firstInvoice, true,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
+        receiptReleaseLine.Credit = 50m;
+        receiptReleaseLine.BaseCredit = 50m;
+        await ctx.SaveChangesAsync();
+
+        var paymentReleaseLine = await ctx.JournalLines.SingleAsync(x =>
+            x.JournalEntryId == payment.JournalEntryId && x.GlAccountId == ap &&
+            x.Narrative == "AP settlement invoice " + firstApInvoice.ToString("N"));
+        paymentReleaseLine.Debit = 49m;
+        paymentReleaseLine.BaseDebit = 49m;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ap, firstApInvoice, false,
+                "EUR", "USD", revaluationDate.AddDays(4), 50m, 25m, default));
+        paymentReleaseLine.Debit = 50m;
+        paymentReleaseLine.BaseDebit = 50m;
+        await ctx.SaveChangesAsync();
+
         // A still-linked but reversed settlement journal is not valid evidence for
         // consuming a later invoice-level revaluation allocation.
         var receiptJournal = await ctx.JournalEntries.SingleAsync(x => x.Id == receipt.JournalEntryId);
