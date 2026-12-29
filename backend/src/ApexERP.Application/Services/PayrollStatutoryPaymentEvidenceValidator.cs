@@ -141,6 +141,8 @@ public static class PayrollStatutoryPaymentEvidenceValidator
             x.BankAccountId == bankAccount.Id && x.Status == BankStatementImportStatus.Certified, ct);
         if (batch == null || batch.AuthenticationMethod == BankStatementOriginAuthenticationMethod.UnverifiedUpload ||
             !batch.AuthenticatedBy.HasValue || !batch.AuthenticatedAt.HasValue ||
+            !batch.CompletenessCertifiedBy.HasValue || !batch.CompletenessCertifiedAt.HasValue ||
+            !statementLine.MatchedBy.HasValue || !statementLine.MatchedAt.HasValue ||
             string.IsNullOrWhiteSpace(batch.AuthenticationEvidenceReference) ||
             paidAt < batch.PeriodStart || paidAt >= batch.PeriodEnd)
             return Invalid("The source bank statement must be independently authenticated and completeness-certified for the payment date.");
