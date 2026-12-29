@@ -2119,6 +2119,26 @@ namespace ApexERP.Application.Services
         private async Task<ReconciliationRun> LoadRun(Guid companyId, Guid id, CancellationToken ct) =>
             await _db.ReconciliationRuns.FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Reconciliation run not found.");
 
+        private async Task<decimal> BankBookBalanceAsync(Guid companyId, BankAccount bank, DateTime asOfDate,
+            CancellationToken ct)
+        {
+            var account = await _db.GlAccounts.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == bank.GlAccountId && x.IsActive && x.IsPostable &&
+                x.Type == GlAccountType.Asset, ct)
+                ?? throw new InvalidOperationException("The bank account must map to an active, postable same-company Asset GL account.");
+            if (!string.Equals(account.Currency, bank.Currency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The bank account currency must match its GL control account currency.");
+            var endExclusive = ReportingDates.EndExclusive(asOfDate);
+            var lines = _db.JournalEntries.Where(j => j.CompanyId == companyId &&
+                (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
+                j.EntryDate < endExclusive).SelectMany(j => j.Lines)
+                .Where(l => l.GlAccountId == bank.GlAccountId);
+            var currencies = await lines.Select(l => l.Currency).Distinct().ToListAsync(ct);
+            if (currencies.Any(x => !string.Equals(x, bank.Currency, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("The bank GL control account contains journal lines in a currency different from the bank account. Reconcile and correct the account-currency mapping before certification.");
+            return await lines.SumAsync(l => (decimal?)(l.Debit - l.Credit), ct) ?? 0m;
+        }
+
         // ---------------------------------------------------------------------------------------------
         // Bank reconciliation certification (spec 18)
         // ---------------------------------------------------------------------------------------------
@@ -2135,7 +2155,7 @@ namespace ApexERP.Application.Services
                 var bank = await _db.BankAccounts.FirstOrDefaultAsync(b =>
                     b.Id == bankAccountId && b.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Bank account not found.");
-                var book = await GlDebitBalanceAsync(companyId, new[] { bank.GlAccountId }, statementDate.Date, token);
+                var book = await BankBookBalanceAsync(companyId, bank, statementDate.Date, token);
                 var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
                     t.BankAccountId == bankAccountId && !t.IsReconciled && !t.JournalEntryId.HasValue && t.TransactionDate <= statementDate.Date)
                     .ToListAsync(token);
@@ -2173,7 +2193,7 @@ namespace ApexERP.Application.Services
                 var bank = await _db.BankAccounts.FirstOrDefaultAsync(b =>
                     b.Id == rec.BankAccountId && b.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The bank account no longer belongs to this company.");
-                var book = await GlDebitBalanceAsync(companyId, new[] { bank.GlAccountId }, rec.StatementDate, token);
+                var book = await BankBookBalanceAsync(companyId, bank, rec.StatementDate, token);
                 var unmatched = await _db.BankTransactions.Where(t => t.CompanyId == companyId &&
                     t.BankAccountId == rec.BankAccountId && !t.IsReconciled && !t.JournalEntryId.HasValue &&
                     t.TransactionDate <= rec.StatementDate).ToListAsync(token);

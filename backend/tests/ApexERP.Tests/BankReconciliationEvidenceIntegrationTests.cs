@@ -131,4 +131,58 @@ public sealed class BankReconciliationEvidenceIntegrationTests
             Guid.NewGuid(), null);
         Assert.Equal("Certified", certified.Status);
     }
+
+    [PostgresFact]
+    public async Task Foreign_currency_bank_reconciliation_uses_bank_currency_not_functional_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        var bankGlAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 14);
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Foreign bank currency company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
+                Year = 2026, PeriodNo = 12, StartDate = new DateTime(2026, 12, 1),
+                EndDate = new DateTime(2026, 12, 31), Status = PeriodStatus.Open });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = bankGlAccountId, CompanyId = companyId, Code = "1010",
+                    Name = "EUR bank", Type = GlAccountType.Asset, Currency = "EUR",
+                    IsActive = true, IsPostable = true, IsBankAccount = true },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "4000",
+                    Name = "FX settlement offset", Type = GlAccountType.Income, Currency = "USD",
+                    IsActive = true, IsPostable = true });
+            seed.BankAccounts.Add(new BankAccount { Id = bankAccountId, CompanyId = companyId,
+                Name = "EUR operating account", AccountNo = "BANK-EUR-001", BankName = "Test Bank",
+                Currency = "EUR", GlAccountId = bankGlAccountId });
+            seed.JournalEntries.Add(new JournalEntry { Id = journalId, CompanyId = companyId,
+                PeriodId = periodId, EntryNo = "BANK-EUR-001", EntryDate = date,
+                Source = JournalSource.Manual, Reference = "BANK-EUR-001", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = bankGlAccountId, Debit = 100m, BaseDebit = 110m, Currency = "EUR", ExchangeRate = 1.1m },
+                    new() { GlAccountId = offsetAccountId, Credit = 110m, BaseCredit = 110m, Currency = "USD", ExchangeRate = 1m }
+                }});
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new ReconciliationService(ctx, gl, governance, settings, audit);
+        var prepared = await service.PrepareBankReconciliationAsync(companyId, bankAccountId,
+            date, 100m, "EUR statement balance", Guid.NewGuid());
+        Assert.Equal(100m, prepared.BookBalance);
+        Assert.Equal(0m, prepared.Difference);
+        var certified = await service.CertifyBankReconciliationAsync(companyId, prepared.Id,
+            Guid.NewGuid(), null);
+        Assert.Equal("Certified", certified.Status);
+    }
 }
