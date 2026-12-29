@@ -448,10 +448,33 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                         x.MatchedBankTransactionId == bankTransaction.Id &&
                         x.Status == BankStatementImportedTransactionStatus.Matched, token))
                     throw new InvalidOperationException("The bank transaction is already reconciled to an imported bank statement and cannot be allocated to a second cashbook source.");
-                if (!bankTransaction.JournalEntryId.HasValue ||
-                    !await _db.JournalEntries.AnyAsync(x => x.Id == bankTransaction.JournalEntryId.Value &&
-                        x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token))
-                    throw new InvalidOperationException("Only a bank transaction linked to a posted journal can be matched.");
+                var journal = bankTransaction.JournalEntryId.HasValue
+                    ? await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
+                        x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId, token)
+                    : null;
+                if (journal == null || journal.Status != JournalStatus.Posted ||
+                    journal.EntryDate.Date != bankTransaction.TransactionDate.Date)
+                    throw new InvalidOperationException("Only a bank transaction linked to its posted source journal on the exact transaction date can be matched.");
+                if (journal.ReversalOfId.HasValue)
+                {
+                    var original = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
+                        x.Id == journal.ReversalOfId.Value && x.CompanyId == CompanyId, token);
+                    if (original == null || original.Status != JournalStatus.Reversed ||
+                        !JournalReversesExactly(original, journal))
+                        throw new InvalidOperationException("A bank reversal transaction must retain its exact reversed original journal.");
+                }
+                var bankJournalLines = journal.Lines.Where(x =>
+                    x.GlAccountId == bankAccount.GlAccountId).ToList();
+                if (bankJournalLines.Count != 1 ||
+                    bankJournalLines[0].Debit != bankTransaction.Credit ||
+                    bankJournalLines[0].Credit != bankTransaction.Debit ||
+                    !string.Equals(bankJournalLines[0].Currency, bankAccount.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    bankJournalLines[0].ExchangeRate <= 0m ||
+                    Math.Abs(bankJournalLines[0].BaseDebit -
+                        bankJournalLines[0].Debit * bankJournalLines[0].ExchangeRate) > 0.005m ||
+                    Math.Abs(bankJournalLines[0].BaseCredit -
+                        bankJournalLines[0].Credit * bankJournalLines[0].ExchangeRate) > 0.005m)
+                    throw new InvalidOperationException("The bank transaction must retain exactly one correctly signed bank-control journal leg in the registered bank-account currency.");
                 if (!string.Equals(bankAccount.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
                     bankTransaction.TransactionDate != line.TransactionDate ||
                     bankTransaction.Debit != line.Debit || bankTransaction.Credit != line.Credit ||
@@ -615,6 +638,37 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             batch.IndependentEvidenceReference, batch.IndependentlyReviewedBy,
             batch.IndependentlyReviewedAt, IncludedInBudgetActuals = false, Transactions = transactions });
     }
+    private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
+    {
+        if (original.CompanyId != reversal.CompanyId ||
+            original.Status != JournalStatus.Reversed ||
+            reversal.Status != JournalStatus.Posted ||
+            reversal.ReversalOfId != original.Id ||
+            original.Source != reversal.Source ||
+            original.Reference != reversal.Reference ||
+            original.Lines.Count < 2 ||
+            original.Lines.Count != reversal.Lines.Count ||
+            reversal.EntryDate.Date < original.EntryDate.Date)
+            return false;
+        var remaining = reversal.Lines.ToList();
+        foreach (var source in original.Lines)
+        {
+            var matches = remaining.Where(candidate =>
+                candidate.GlAccountId == source.GlAccountId &&
+                candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                candidate.Currency == source.Currency && candidate.ExchangeRate == source.ExchangeRate &&
+                candidate.CostCentreId == source.CostCentreId &&
+                candidate.FundCentreId == source.FundCentreId &&
+                candidate.GrantId == source.GrantId &&
+                candidate.ProjectId == source.ProjectId &&
+                candidate.TaxCodeId == source.TaxCodeId).ToList();
+            if (matches.Count != 1) return false;
+            remaining.Remove(matches[0]);
+        }
+        return remaining.Count == 0;
+    }
+
     private async Task EnsureTransactionNotCapturedAsBudgetActualAsync(Guid transactionId, CancellationToken ct)
     {
         var alreadyCaptured = await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
