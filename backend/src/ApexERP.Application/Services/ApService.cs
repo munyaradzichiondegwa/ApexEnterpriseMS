@@ -663,7 +663,9 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} no longer has its exact source journal.");
                     var sourceControl = source.Lines.Where(x => x.Narrative == "AP: " + invoice.InvoiceNo &&
                         x.Credit == invoice.Total - invoice.WhtAmount && x.Debit == 0m).ToList();
-                    if (sourceControl.Count != 1 ||
+                    if (sourceControl.Count != 1 || sourceControl[0].Debit != 0m ||
+                        Math.Abs(sourceControl[0].BaseCredit -
+                            Math.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
                         !string.Equals(sourceControl[0].Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
                         sourceControl[0].ExchangeRate != invoice.ExchangeRate ||
                         sourceControl[0].ProjectId != invoice.ProjectId ||
@@ -675,6 +677,9 @@ namespace ApexERP.Application.Services
                         x.Narrative == $"AP settlement invoice {invoice.Id:N}").ToList();
                     if (settlement.Count != 1 || settlement[0].Debit != allocation.AmountApplied ||
                         settlement[0].Credit != 0m ||
+                        Math.Abs(settlement[0].BaseDebit -
+                            Math.Round(allocation.AmountApplied * invoice.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
+                        settlement[0].BaseCredit != 0m ||
                         !string.Equals(settlement[0].Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
                         settlement[0].ExchangeRate != invoice.ExchangeRate ||
                         settlement[0].ProjectId != invoice.ProjectId ||
