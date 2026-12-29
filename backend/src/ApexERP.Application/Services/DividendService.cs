@@ -140,8 +140,14 @@ namespace ApexERP.Application.Services
                 if (bankAccounts.Count != 1)
                     throw new InvalidOperationException("Dividend payment requires exactly one registered bank account mapped to the selected bank GL account.");
                 var bankAccount = bankAccounts[0];
-                if (!string.Equals(bankAccount.Currency, declaration.Currency, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("The selected bank account currency does not match the dividend currency.");
+                var bankGlAccount = await _db.GlAccounts.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == bankAccountId, token);
+                if (bankGlAccount == null || !bankGlAccount.IsActive ||
+                    bankGlAccount.Type != GlAccountType.Asset || !bankGlAccount.IsBankAccount)
+                    throw new InvalidOperationException("Dividend settlement requires an active bank-designated Asset GL account.");
+                if (!string.Equals(bankAccount.Currency, bankGlAccount.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(bankAccount.Currency, declaration.Currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The selected bank account, mapped GL account and dividend currencies must match.");
 
                 var beforePayment = new
                 {
