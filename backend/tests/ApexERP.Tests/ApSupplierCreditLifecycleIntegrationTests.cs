@@ -309,7 +309,15 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             DueDate = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc), Currency = "USD", ExchangeRate = targetExchangeRate,
             Subtotal = 60m, Total = 60m, Outstanding = 50m,
             Status = InvoiceStatus.Partial, JournalEntryId = targetJournalId,
-            MatchStatus = "NotRequired"
+            MatchStatus = "NotRequired",
+            Lines = new List<ApInvoiceLine>
+            {
+                new()
+                {
+                    Description = "Target invoice cost", Quantity = 1m, UnitCost = 60m,
+                    LineSubtotal = 60m, LineTotal = 60m, GlAccountId = expenseAccountId
+                }
+            }
         });
         // The tax-allocation constraint validates against a posted source invoice at
         // commit time. Persist the invoice and its immutable tax components first,
@@ -325,6 +333,63 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             purchaseOrderLineId, goodsReceiptId, goodsReceiptLineId,
             supplierReturnId, overCreditReturnId, apInvoiceId, apInvoiceLineId,
             sourceJournalId, targetInvoiceId, targetJournalId);
+    }
+
+    [PostgresFact]
+    public async Task AP_payment_reversal_restores_invoice_and_posts_opposite_project_cashbook_movement()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Posted);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var bankGlAccountId = Guid.NewGuid();
+        var bankAccountId = Guid.NewGuid();
+        ctx.GlAccounts.Add(new GlAccount
+        {
+            Id = bankGlAccountId, CompanyId = f.CompanyId, Code = "BANK-REV-01",
+            Name = "AP reversal bank", Type = GlAccountType.Asset, Currency = "USD",
+            IsActive = true, IsPostable = true
+        });
+        ctx.BankAccounts.Add(new BankAccount
+        {
+            Id = bankAccountId, CompanyId = f.CompanyId, Name = "AP reversal bank",
+            AccountNo = "TEST-AP-REV-01", BankName = "Test Bank", Currency = "USD",
+            GlAccountId = bankGlAccountId
+        });
+        await ctx.SaveChangesAsync();
+
+        var payment = await Ap(ctx).PayAndAllocateAsync(f.CompanyId, f.SupplierId,
+            new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), "USD", 10m,
+            PaymentMethod.BankTransfer, bankGlAccountId, f.ApControlAccountId,
+            new Dictionary<Guid, decimal> { [f.TargetInvoiceId] = 10m }, bankReference: "BANK-AP-REV-001");
+        Assert.Equal(40m, (await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId)).Outstanding);
+        var original = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == payment.JournalEntryId);
+        var projectSettlementLine = Assert.Single(original.Lines.Where(x =>
+            x.Narrative == $"AP settlement invoice {f.TargetInvoiceId:N}"));
+        Assert.Equal(10m, projectSettlementLine.Debit);
+
+        var reversal = await Ap(ctx).ReversePaymentAsync(f.CompanyId, payment.Id,
+            new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc),
+            "Supplier payment returned by bank", Guid.NewGuid());
+        Assert.Equal(original.Id, reversal.ReversalOfId);
+        Assert.Equal(JournalStatus.Posted, reversal.Status);
+        Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId)).Outstanding);
+        var persistedReversal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == reversal.Id);
+        var reversedSettlement = Assert.Single(persistedReversal.Lines.Where(x =>
+            x.Narrative.Contains($"AP settlement invoice {f.TargetInvoiceId:N}", StringComparison.Ordinal)));
+        Assert.Equal(0m, reversedSettlement.Debit);
+        Assert.Equal(10m, reversedSettlement.Credit);
+        var bankRows = await ctx.BankTransactions.Where(x => x.CompanyId == f.CompanyId &&
+            x.BankAccountId == bankAccountId).OrderBy(x => x.TransactionDate).ToListAsync();
+        Assert.Equal(2, bankRows.Count);
+        Assert.Equal(10m, bankRows[0].Debit);
+        Assert.Equal(0m, bankRows[0].Credit);
+        Assert.Equal(0m, bankRows[1].Debit);
+        Assert.Equal(10m, bankRows[1].Credit);
+        Assert.Equal(reversal.Id, bankRows[1].JournalEntryId);
+        Assert.Equal("REV-BANK-AP-REV-001", bankRows[1].Reference);
+        Assert.False(bankRows[1].IsReconciled);
     }
 
     [PostgresFact]
