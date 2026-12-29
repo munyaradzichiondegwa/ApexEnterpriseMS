@@ -565,34 +565,54 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>
-        /// GL-004. Off unless the company configures it (settings gl.fx.*), so existing behaviour is unchanged:
-        ///   gl.fx.rateTolerancePct   - a foreign-currency line's rate must be within this % of the rate on file (ExchangeRates) for the entry date,
-        ///                              and a rate no older than gl.fx.rateMaxAgeDays (default 7) must exist.
-        ///   gl.fx.roundingAccountId  - a base-currency imbalance of at most gl.fx.roundingTolerance (default 0.05) caused by rounding foreign
-        ///                              amounts is posted to this account instead of rejecting the journal.
+        /// GL-004. Off unless the company configures it (settings gl.fx.*):
+        ///   gl.fx.rateTolerancePct   - a foreign-currency line's rate must be within this % of the effective
+        ///                              direct or inverse rate to the company's functional currency.
+        ///   gl.fx.rateMaxAgeDays     - maximum age of the effective quote (default 7 days).
+        ///   gl.fx.roundingAccountId - a small functional-currency imbalance caused by rounding is posted here.
         /// </summary>
         private async Task<IReadOnlyCollection<GlLineRequest>> ApplyFxControlsAsync(Guid companyId, DateTime entryDate, IReadOnlyCollection<GlLineRequest> lines, CancellationToken ct)
         {
             var settings = await _db.CompanySettings.Where(x => x.CompanyId == companyId && x.Key.StartsWith("gl.fx.")).ToDictionaryAsync(x => x.Key, x => x.Value, ct);
             if (settings.Count == 0) return lines;
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            var baseCurrency = await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId).Select(c => c.BaseCurrency).FirstAsync(ct);
+            var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                .Where(c => c.Id == companyId && _db.CurrentCompanyId == companyId)
+                .Select(c => c.FunctionalCurrency).SingleAsync(ct);
+            functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+            if (JournalValidator.NormaliseCurrency(functionalCurrency) is null)
+                throw new InvalidOperationException("The company's functional currency is not a valid three-letter currency code.");
             var list = lines.ToList();
 
-            if (settings.TryGetValue("gl.fx.rateTolerancePct", out var tolText) && decimal.TryParse(tolText, System.Globalization.NumberStyles.Number, inv, out var tolerance))
+            if (settings.TryGetValue("gl.fx.rateTolerancePct", out var tolText) &&
+                decimal.TryParse(tolText, System.Globalization.NumberStyles.Number, inv, out var tolerance))
             {
-                var maxAge = settings.TryGetValue("gl.fx.rateMaxAgeDays", out var ageText) && int.TryParse(ageText, out var a) ? a : 7;
-                foreach (var cur in list.Select(l => JournalValidator.NormaliseCurrency(l.Currency)).Where(c => c != null && c != baseCurrency).Distinct().ToList())
+                var maxAge = settings.TryGetValue("gl.fx.rateMaxAgeDays", out var ageText) &&
+                    int.TryParse(ageText, out var configuredAge) ? configuredAge : 7;
+                if (maxAge < 0)
+                    throw new InvalidOperationException("The configured FX rate maximum age cannot be negative.");
+
+                foreach (var cur in list.Select(l => JournalValidator.NormaliseCurrency(l.Currency))
+                    .Where(c => c != null && c != functionalCurrency).Distinct().ToList())
                 {
-                    var onFile = await _db.ExchangeRates.Where(r => r.CompanyId == companyId && r.FromCurrency == cur && r.ToCurrency == baseCurrency
-                            && r.RateDate <= entryDate.Date && r.RateDate >= entryDate.Date.AddDays(-maxAge))
-                        .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct)
-                        ?? throw new InvalidOperationException($"No {cur}/{baseCurrency} exchange rate is on file within {maxAge} days of {entryDate:yyyy-MM-dd}. Record the rate first.");
-                    foreach (var l in list.Where(x => JournalValidator.NormaliseCurrency(x.Currency) == cur))
+                    var rateStart = entryDate.Date.AddDays(-maxAge);
+                    var rateEnd = entryDate.Date.AddDays(1);
+                    var rates = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
+                        r.RateDate >= rateStart && r.RateDate < rateEnd && r.Rate > 0m &&
+                        ((r.FromCurrency.ToUpper() == cur && r.ToCurrency.ToUpper() == functionalCurrency) ||
+                         (r.FromCurrency.ToUpper() == functionalCurrency && r.ToCurrency.ToUpper() == cur)))
+                        .ToListAsync(ct);
+                    var selected = ExchangeRateResolver.SelectEffectiveRate(
+                        rates.Where(r => r.FromCurrency.Equals(cur, StringComparison.OrdinalIgnoreCase)),
+                        rates.Where(r => r.FromCurrency.Equals(functionalCurrency, StringComparison.OrdinalIgnoreCase)),
+                        entryDate)
+                        ?? throw new InvalidOperationException($"No {cur}/{functionalCurrency} exchange rate is on file within {maxAge} days of {entryDate:yyyy-MM-dd}. Record the rate first.");
+                    var effectiveRate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                    foreach (var line in list.Where(x => JournalValidator.NormaliseCurrency(x.Currency) == cur))
                     {
-                        var deviation = Math.Abs(l.ExchangeRate - onFile.Rate) / onFile.Rate * 100m;
+                        var deviation = Math.Abs(line.ExchangeRate - effectiveRate) / effectiveRate * 100m;
                         if (deviation > tolerance)
-                            throw new InvalidOperationException($"The {cur} rate {l.ExchangeRate} differs from the rate on file ({onFile.Rate} on {onFile.RateDate:yyyy-MM-dd}) by {deviation:0.##}%, more than the {tolerance}% allowed.");
+                            throw new InvalidOperationException($"The {cur} rate {line.ExchangeRate} differs from the functional-currency rate on file ({effectiveRate} on {selected.Rate.RateDate:yyyy-MM-dd}) by {deviation:0.##}%, more than the {tolerance}% allowed.");
                     }
                 }
             }
@@ -603,8 +623,8 @@ namespace ApexERP.Application.Services
                 var diff = list.Sum(l => JournalValidator.Round(l.Debit * l.ExchangeRate)) - list.Sum(l => JournalValidator.Round(l.Credit * l.ExchangeRate));
                 if (diff != 0m && Math.Abs(diff) <= roundingTolerance)
                     list.Add(diff > 0m
-                        ? new GlLineRequest(roundingAccountId, 0m, diff, baseCurrency, 1m, null, "FX rounding difference")
-                        : new GlLineRequest(roundingAccountId, -diff, 0m, baseCurrency, 1m, null, "FX rounding difference"));
+                        ? new GlLineRequest(roundingAccountId, 0m, diff, functionalCurrency, 1m, null, "FX rounding difference")
+                        : new GlLineRequest(roundingAccountId, -diff, 0m, functionalCurrency, 1m, null, "FX rounding difference"));
             }
             return list;
         }
