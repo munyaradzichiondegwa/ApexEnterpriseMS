@@ -30,7 +30,7 @@ public sealed class CashForecastIntegrationTests
                 Id = companyId,
                 TenantId = tenantId,
                 Name = "Cash Forecast Currency Test",
-                BaseCurrency = "USD",
+                BaseCurrency = "EUR",
                 FunctionalCurrency = "USD"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
