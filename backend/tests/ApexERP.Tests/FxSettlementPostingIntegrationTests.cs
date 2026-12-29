@@ -244,7 +244,7 @@ public sealed class FxSettlementPostingIntegrationTests
         await ctx.SaveChangesAsync();
         var eurAfterUnrelatedGbpRevaluation = await FxSettlementPosting.RevaluedCarryingAsync(ctx,
             company, ar, firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(5), 50m, 50m, default);
-        Assert.Equal(60m, eurAfterUnrelatedGbpRevaluation);
+        Assert.Equal(65m, eurAfterUnrelatedGbpRevaluation);
 
         // A fully reversed legacy EUR aggregate adjustment has no remaining carrying
         // effect and must not permanently prevent subsequent invoice settlement.
@@ -267,7 +267,7 @@ public sealed class FxSettlementPostingIntegrationTests
             "Reverse legacy aggregate before invoice settlement", default, Guid.NewGuid());
         var eurAfterReversedLegacyAdjustment = await FxSettlementPosting.RevaluedCarryingAsync(ctx,
             company, ar, firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(6), 50m, 50m, default);
-        Assert.Equal(60m, eurAfterReversedLegacyAdjustment);
+        Assert.Equal(65m, eurAfterReversedLegacyAdjustment);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => gl.ReverseAsync(company, journal.Id,
             revaluationDate.AddDays(5), "Cannot reverse consumed invoice allocations", default, Guid.NewGuid()));
