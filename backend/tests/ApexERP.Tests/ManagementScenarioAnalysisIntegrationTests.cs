@@ -27,7 +27,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income, Currency = "USD" },
                 new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Operating Expense", Type = GlAccountType.Expense, Currency = "USD" });
-            var months = new[] { new DateTime(2026, 10, 15), new DateTime(2026, 12, 15) };
+            var months = new[] { new DateTime(2026, 9, 15), new DateTime(2026, 11, 15) };
             foreach (var date in months)
             {
                 var journal = new JournalEntry
@@ -54,7 +54,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
                 new JournalEntry { CompanyId = companyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-YEAR-END",
                     EntryDate = new DateTime(2026, 12, 10), Source = JournalSource.YearEnd, Status = JournalStatus.Posted },
                 new JournalEntry { CompanyId = companyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-OUTSIDE",
-                    EntryDate = new DateTime(2026, 9, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                    EntryDate = new DateTime(2026, 8, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
                 new JournalEntry { CompanyId = otherCompanyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-OTHER-COMPANY",
                     EntryDate = new DateTime(2026, 12, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted }
             };
@@ -70,7 +70,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
         await using var context = db.NewContext(companyId, tenantId: tenantId);
         var service = new ManagementScenarioAnalysisService(context);
         var result = await service.RunAsync(companyId, new ManagementScenarioAnalysisRequest(
-            new DateTime(2027, 1, 18), 2,
+            new DateTime(2026, 12, 18), 2,
             new[]
             {
                 new ManagementScenarioAssumption("Base", 0m, 0m),
