@@ -33,4 +33,15 @@ public class RealisedFxSettlementTests
         Assert.Throws<ArgumentOutOfRangeException>(() => RealisedFxSettlement.Calculate(10, 12, 1, 0, false));
         Assert.Throws<ArgumentException>(() => RealisedFxSettlement.Calculate(10, 12.0000001m, 1, 1, true));
     }
+
+    [Fact]
+    public void Original_source_carrying_rejects_even_a_one_cent_mismatch_at_six_decimal_precision()
+    {
+        FxSettlementPosting.ValidateOriginalSourceCarrying(100m, 1m, 100m, "INV-STRICT-001");
+        Assert.Throws<InvalidOperationException>(() =>
+            FxSettlementPosting.ValidateOriginalSourceCarrying(100m, 1m, 100.01m, "INV-STRICT-001"));
+        Assert.Throws<InvalidOperationException>(() =>
+            FxSettlementPosting.ValidateOriginalSourceCarrying(100m, 1m, 100.000001m, "INV-STRICT-001"));
+    }
+
 }
