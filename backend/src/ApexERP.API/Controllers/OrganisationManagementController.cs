@@ -839,6 +839,13 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var targetCompanyId = request.CompanyId ?? CompanyId;
         var targetCompany = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == targetCompanyId && x.TenantId == TenantId && x.IsActive, ct);
         if (targetCompany is null) return BadRequest(new { error = "The jurisdiction must be assigned to an active company in this tenant." });
+        var effectiveBaseCurrency = baseCurrency ?? profile.DefaultCurrency.Trim().ToUpperInvariant();
+        var accountingBasisChanged =
+            !string.Equals(targetCompany.FunctionalCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(targetCompany.BaseCurrency, effectiveBaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+            targetCompany.FiscalYearStartMonth != request.FiscalYearStartMonth;
+        if (accountingBasisChanged && await _db.JournalEntries.AnyAsync(j => j.CompanyId == targetCompanyId, ct))
+            return BadRequest(new { error = "The company's base currency, functional currency and fiscal-year start month cannot be changed once journal entries exist." });
         var row = await _db.TenantJurisdictions.SingleOrDefaultAsync(x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.CountryCode == profile.CountryCode, ct);
         if (row is null) { row = new TenantJurisdiction { TenantId = TenantId, CompanyId = targetCompanyId, CountryCode = profile.CountryCode }; _db.TenantJurisdictions.Add(row); }
         row.FunctionalCurrency = functionalCurrency!;
@@ -848,7 +855,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
         row.IsPrimary = request.IsPrimary;
         row.ConfigurationStatus = "PendingStatutoryReview";
         targetCompany.FunctionalCurrency = row.FunctionalCurrency;
-        targetCompany.BaseCurrency = baseCurrency ?? profile.DefaultCurrency.Trim().ToUpperInvariant();
+        targetCompany.BaseCurrency = effectiveBaseCurrency;
         targetCompany.FiscalYearStartMonth = row.FiscalYearStartMonth;
         if (!string.IsNullOrEmpty(timezone)) targetCompany.Timezone = timezone;
         if (request.IsPrimary)

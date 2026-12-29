@@ -306,7 +306,7 @@ namespace ApexERP.API.Controllers
             if (string.IsNullOrWhiteSpace(update.Name))
                 return BadRequest(new { error = "A company name is required." });
 
-            // Changing the reporting currency after postings exist would silently re-state every base amount.
+            // The company's accounting-currency configuration is immutable after the first journal posting.
             var currencyChanged = !string.Equals(company.BaseCurrency, update.BaseCurrency, StringComparison.OrdinalIgnoreCase)
                                   || !string.Equals(company.FunctionalCurrency, update.FunctionalCurrency, StringComparison.OrdinalIgnoreCase);
             if (currencyChanged && await _db.JournalEntries.AnyAsync(j => j.CompanyId == CompanyId))

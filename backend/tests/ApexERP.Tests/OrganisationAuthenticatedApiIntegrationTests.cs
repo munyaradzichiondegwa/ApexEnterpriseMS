@@ -46,6 +46,142 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Jurisdiction_configuration_cannot_bypass_posted_currency_or_fiscal_year_lock()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+        const string permissions = "[\"*\"]";
+        var plan = new SubscriptionPlan
+        {
+            Code = "ORG-JURISDICTION-LOCK", Name = "Jurisdiction lock test",
+            MaxSeats = 10, MaxCompanies = 5, ModuleCodesJson = permissions,
+            Currency = "USD", IsActive = true
+        };
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Jurisdiction lock tenant", IsActive = true
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Jurisdiction lock company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", FiscalYearStartMonth = 1, IsActive = true
+            });
+            seed.Roles.Add(new Role
+            {
+                Id = roleId, CompanyId = companyId, Name = "Administrator",
+                PermissionsJson = permissions, IsSystemRole = true
+            });
+            seed.Users.Add(new User
+            {
+                Id = userId, CompanyId = companyId, Email = "jurisdiction-lock@example.test",
+                PasswordHash = "not-used-by-this-API-test", FirstName = "Tenant", LastName = "Administrator",
+                RoleId = roleId, IsActive = true
+            });
+            seed.SubscriptionPlans.Add(plan);
+            seed.JurisdictionProfiles.Add(new JurisdictionProfile
+            {
+                CountryCode = "ZW", CountryName = "Zimbabwe", DefaultCurrency = "ZWG",
+                DefaultTimeZone = "Africa/Harare", DefaultReportingFramework = "IPSAS", IsActive = true
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = journalId, TenantId = tenantId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "JE-JURISDICTION-LOCK", EntryDate = new DateTime(2026, 1, 15),
+                Source = JournalSource.Manual, Description = "Posted journal currency lock evidence",
+                Status = JournalStatus.Posted
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        string AccessToken()
+        {
+            var claims = new[]
+            {
+                new Claim("sub", userId.ToString()),
+                new Claim("tenant_id", tenantId.ToString()),
+                new Claim("company_id", companyId.ToString()),
+                new Claim("role_id", roleId.ToString()),
+                new Claim("role", "Administrator"),
+                new Claim("permissions", permissions)
+            };
+            var credentials = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(JwtSecret)),
+                SecurityAlgorithms.HmacSha256);
+            var jwt = new JwtSecurityToken(
+                issuer: JwtIssuer, audience: JwtIssuer, claims: claims,
+                notBefore: DateTime.UtcNow.AddMinutes(-1),
+                expires: DateTime.UtcNow.AddMinutes(5),
+                signingCredentials: credentials);
+            return new JwtSecurityTokenHandler().WriteToken(jwt);
+        }
+
+        using var environment = new ApiHostTestEnvironment(new Dictionary<string, string?>
+        {
+            ["Jwt__Secret"] = JwtSecret,
+            ["Jwt__Issuer"] = JwtIssuer,
+            ["ConnectionStrings__Default"] = db.ConnectionString,
+            ["Frontend__Origin"] = "http://localhost:3000",
+            ["Database__ApplyMigrationsOnStartup"] = "false",
+            ["Security__RowLevelSecurity__Enabled"] = "false",
+            ["Jobs__Enabled"] = "false"
+        });
+        using var factory = new TenantApiFactory(db.ConnectionString);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", AccessToken());
+
+        var currencyChange = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
+        {
+            CountryCode = "ZW", FunctionalCurrency = "ZWG", BaseCurrency = "USD",
+            FiscalYearStartMonth = 1, ReportingFramework = "IPSAS", IsPrimary = true,
+            CompanyId = companyId
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, currencyChange.StatusCode);
+        var currencyError = await currencyChange.Content.ReadAsStringAsync();
+        Assert.Contains("cannot be changed once journal entries exist", currencyError,
+            StringComparison.OrdinalIgnoreCase);
+
+        var fiscalYearChange = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
+        {
+            CountryCode = "ZW", FunctionalCurrency = "USD", BaseCurrency = "USD",
+            FiscalYearStartMonth = 7, ReportingFramework = "IPSAS", IsPrimary = true,
+            CompanyId = companyId
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, fiscalYearChange.StatusCode);
+        var fiscalYearError = await fiscalYearChange.Content.ReadAsStringAsync();
+        Assert.Contains("fiscal-year start month", fiscalYearError, StringComparison.OrdinalIgnoreCase);
+
+        var unchanged = await client.PutAsJsonAsync("/api/v1/organisation/jurisdictions", new
+        {
+            CountryCode = "ZW", FunctionalCurrency = "USD", BaseCurrency = "USD",
+            FiscalYearStartMonth = 1, ReportingFramework = "IPSAS", IsPrimary = true,
+            CompanyId = companyId
+        });
+        Assert.Equal(HttpStatusCode.OK, unchanged.StatusCode);
+
+        await using var verify = db.NewContext(companyId, userId, tenantId);
+        var company = await verify.Companies.SingleAsync(x => x.Id == companyId);
+        Assert.Equal("USD", company.FunctionalCurrency);
+        Assert.Equal("USD", company.BaseCurrency);
+        Assert.Equal(1, company.FiscalYearStartMonth);
+        Assert.Single(await verify.TenantJurisdictions.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Authenticated_organisation_API_lists_only_the_claimed_tenant_and_rejects_a_cross_tenant_company_switch()
     {
         await using var db = await TestDb.CreateAsync();
