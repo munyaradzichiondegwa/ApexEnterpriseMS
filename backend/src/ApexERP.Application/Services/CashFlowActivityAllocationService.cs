@@ -32,7 +32,7 @@ internal static class CashFlowActivityAllocationService
         var amounts = lines.GroupBy(x => x.Category!.Value)
             .ToDictionary(group => group.Key,
                 group => group.Sum(line => line.Credit - line.Debit));
-        var difference = Math.Round(amounts.Values.Sum() - cashMovement, 2,
+        var difference = Math.Round(amounts.Values.Sum() - cashMovement, 6,
             MidpointRounding.AwayFromZero);
         if (difference != 0m)
             return new(false, difference, amounts,
