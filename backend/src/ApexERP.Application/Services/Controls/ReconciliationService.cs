@@ -435,6 +435,11 @@ namespace ApexERP.Application.Services
                 return false;
 
             var expectedLineIds = new HashSet<Guid> { bankLines[0].Id };
+            var legacyFxLines = settlementJournal.Lines.Where(line =>
+                line.Narrative == "Realised FX gain/loss").ToList();
+            var expectedLegacyDifference = 0m;
+            var hasProjectDimensions = false;
+            var hasPerInvoiceFx = false;
             foreach (var allocation in payment.Allocations)
             {
                 if (!invoices.TryGetValue(allocation.ApInvoiceId, out var invoice) ||
@@ -446,6 +451,8 @@ namespace ApexERP.Application.Services
                         invoice.InvoiceDate, invoice.Currency, invoice.ExchangeRate, invoice.Total))
                     return false;
 
+                hasProjectDimensions = hasProjectDimensions || invoice.ProjectId.HasValue ||
+                    invoice.FundCentreId.HasValue || invoice.GrantId.HasValue;
                 var payable = invoice.Total - invoice.WhtAmount;
                 var sourceControlLines = sourceJournal.Lines.Where(line =>
                     line.Narrative == "AP: " + invoice.InvoiceNo && line.Credit > 0m &&
@@ -491,7 +498,7 @@ namespace ApexERP.Application.Services
                 var realisedFx = settlementJournal.Lines.Where(line =>
                     line.Narrative == $"Realised FX gain/loss AP settlement invoice {invoice.Id:N}").ToList();
                 if (realisedDifference == 0m && realisedFx.Count != 0 ||
-                    realisedDifference != 0m && realisedFx.Count != 1 ||
+                    realisedDifference != 0m && realisedFx.Count > 1 ||
                     realisedFx.Any(line =>
                         !string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                         Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
@@ -502,13 +509,39 @@ namespace ApexERP.Application.Services
                     return false;
                 if (realisedFx.Count == 1)
                 {
+                    hasPerInvoiceFx = true;
                     var expectedFxType = realisedDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
                     if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
                         x.Id == realisedFx[0].GlAccountId && x.Type == expectedFxType, ct))
                         return false;
+                    expectedLineIds.Add(realisedFx[0].Id);
                 }
-                foreach (var line in realisedFx) expectedLineIds.Add(line.Id);
+                else if (realisedDifference != 0m)
+                {
+                    if (invoice.ProjectId.HasValue || invoice.FundCentreId.HasValue || invoice.GrantId.HasValue)
+                        return false; // Historical aggregate FX journals cannot prove project/fund attribution.
+                    expectedLegacyDifference = JournalValidator.Round(expectedLegacyDifference + realisedDifference);
+                }
             }
+            if (legacyFxLines.Count > 0)
+            {
+                if (hasPerInvoiceFx || hasProjectDimensions || legacyFxLines.Count != 1 ||
+                    expectedLegacyDifference == 0m)
+                    return false;
+                var legacy = legacyFxLines[0];
+                var legacyFxType = expectedLegacyDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
+                if (!string.Equals(legacy.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(legacy.ExchangeRate - 1m) > 0.0000001m ||
+                    legacy.ProjectId.HasValue || legacy.FundCentreId.HasValue || legacy.GrantId.HasValue ||
+                    legacy.Debit != (expectedLegacyDifference < 0m ? -expectedLegacyDifference : 0m) ||
+                    legacy.Credit != (expectedLegacyDifference > 0m ? expectedLegacyDifference : 0m) ||
+                    !await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
+                        x.Id == legacy.GlAccountId && x.Type == legacyFxType, ct))
+                    return false;
+                expectedLineIds.Add(legacy.Id);
+            }
+            else if (expectedLegacyDifference != 0m)
+                return false;
             return expectedLineIds.Count == settlementJournal.Lines.Count &&
                 settlementJournal.Lines.All(line => expectedLineIds.Contains(line.Id));
         }
