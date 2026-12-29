@@ -182,7 +182,7 @@ public sealed class BankStatementImportIntegrationTests
                 Id = batchId, CompanyId = companyId, BankAccountId = bankAccountId,
                 SourceInstitution = "Test Bank", SourceAccountReference = "BANK-EXACT-001",
                 StatementReference = "STMT-EXACT-001", PeriodStart = periodStart, PeriodEnd = periodEnd,
-                OpeningBalance = 0m, ClosingBalance = 30m, TotalDebits = 30m, TotalCredits = 0m,
+                OpeningBalance = 0m, ClosingBalance = -30m, TotalDebits = 30m, TotalCredits = 0m,
                 TransactionCount = 2, OriginalFileName = "statement.csv", MediaType = "text/csv",
                 ParserVersion = "apex-bank-csv-v1", Sha256 = sourceHash,
                 ByteLength = sourceBytes.Length, OriginalBytes = sourceBytes,

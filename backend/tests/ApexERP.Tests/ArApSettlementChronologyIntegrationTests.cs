@@ -109,10 +109,16 @@ public sealed class ArApSettlementChronologyIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
         await using (var seed = db.NewContext(companyId))
         {
             seed.Companies.Add(new Company { Id = companyId, Name = "Foreign settlement guard",
                 BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId,
+                Code = "FX-AR-CUSTOMER", Name = "FX settlement customer", IsActive = true });
+            seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyId,
+                Code = "FX-AP-SUPPLIER", Name = "FX settlement supplier", IsActive = true });
             await seed.SaveChangesAsync();
         }
         await using var ctx = db.NewContext(companyId);
@@ -122,13 +128,13 @@ public sealed class ArApSettlementChronologyIntegrationTests
         var allocation = new Dictionary<Guid, decimal> { [Guid.NewGuid()] = 10m };
 
         var arError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ar.ReceiveAndAllocateAsync(companyId, Guid.NewGuid(), new DateTime(2026, 4, 20),
+            ar.ReceiveAndAllocateAsync(companyId, customerId, new DateTime(2026, 4, 20),
                 "EUR", 10m, PaymentMethod.BankTransfer, "FX-AR-001", Guid.NewGuid(),
                 Guid.NewGuid(), allocation));
         Assert.Contains("settlement-date exchange rate", arError.Message);
 
         var apError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ap.PayAndAllocateAsync(companyId, Guid.NewGuid(), new DateTime(2026, 4, 20),
+            ap.PayAndAllocateAsync(companyId, supplierId, new DateTime(2026, 4, 20),
                 "EUR", 10m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(), allocation));
         Assert.Contains("settlement-date exchange rate", apError.Message);
         Assert.Empty(await ctx.JournalEntries.ToListAsync());

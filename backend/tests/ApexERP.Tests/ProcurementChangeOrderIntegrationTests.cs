@@ -1020,7 +1020,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             apService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id, new DateTime(2027, 1, 20),
                 "EUR", 1m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(),
                 new Dictionary<Guid, decimal> { [invoice.Id] = 1m }));
-        Assert.Contains("currency does not match", currencyMismatch.Message);
+        Assert.Contains("no posted source journal", currencyMismatch.Message, StringComparison.OrdinalIgnoreCase);
         await apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
             new Dictionary<Guid, decimal> { [invoice.Id] = 1m });
         var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(

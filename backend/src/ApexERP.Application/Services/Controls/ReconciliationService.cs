@@ -222,6 +222,24 @@ namespace ApexERP.Application.Services
                 !(line.Debit > 0m && line.Credit > 0m) &&
                 !(line.BaseDebit > 0m && line.BaseCredit > 0m));
 
+        private static bool InvoiceJournalMatches(
+            JournalEntry journal, JournalSource expectedSource, string invoiceNumber,
+            DateTime invoiceDate, string currency, decimal exchangeRate, decimal total)
+        {
+            return journal.Source == expectedSource && journal.ReversalOfId == null &&
+                string.Equals(journal.Reference, invoiceNumber, StringComparison.Ordinal) &&
+                journal.EntryDate.Date == invoiceDate.Date &&
+                IsBalancedPostedSourceJournal(journal) &&
+                Math.Abs(journal.Lines.Sum(line => line.Debit) - total) <= Tolerance &&
+                Math.Abs(journal.Lines.Sum(line => line.Credit) - total) <= Tolerance &&
+                journal.Lines.All(line =>
+                    string.Equals(line.Currency, currency, StringComparison.OrdinalIgnoreCase) &&
+                    line.ExchangeRate > 0m &&
+                    Math.Abs(line.ExchangeRate - exchangeRate) <= 0.0000001m &&
+                    Math.Abs(line.BaseDebit - Math.Round(line.Debit * exchangeRate, 2, MidpointRounding.AwayFromZero)) <= Tolerance &&
+                    Math.Abs(line.BaseCredit - Math.Round(line.Credit * exchangeRate, 2, MidpointRounding.AwayFromZero)) <= Tolerance);
+        }
+
         private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
         {
             if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
@@ -569,19 +587,64 @@ namespace ApexERP.Application.Services
                 case "AP":
                 {
                     var endExclusive = ReportingDates.EndExclusive(asOf);
-                    var invoices = await (from invoice in _db.ApInvoices
-                        join journal in _db.JournalEntries on invoice.JournalEntryId equals journal.Id
-                        where invoice.CompanyId == companyId && invoice.Status != InvoiceStatus.Draft &&
-                            invoice.Status != InvoiceStatus.Cancelled && invoice.InvoiceDate < endExclusive &&
-                            journal.CompanyId == companyId &&
-                            (journal.Status == JournalStatus.Posted ||
-                             (journal.Status == JournalStatus.Reversed &&
-                              !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
-                                  reversal.ReversalOfId == journal.Id &&
-                                  reversal.Status == JournalStatus.Posted &&
-                                  reversal.EntryDate < endExclusive))) &&
-                            journal.EntryDate < endExclusive
-                        select invoice).ToListAsync(ct);
+                    var invoiceCandidates = await _db.ApInvoices.AsNoTracking()
+                        .Where(invoice => invoice.CompanyId == companyId &&
+                            invoice.Status != InvoiceStatus.Draft && invoice.Status != InvoiceStatus.Cancelled &&
+                            invoice.InvoiceDate < endExclusive)
+                        .ToListAsync(ct);
+                    var sourceJournalIds = invoiceCandidates.Where(invoice => invoice.JournalEntryId.HasValue)
+                        .Select(invoice => invoice.JournalEntryId!.Value).Distinct().ToList();
+                    var sourceJournals = sourceJournalIds.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(journal => journal.Lines)
+                            .Where(journal => journal.CompanyId == companyId && sourceJournalIds.Contains(journal.Id))
+                            .ToListAsync(ct);
+                    var sourceJournalsById = sourceJournals.ToDictionary(journal => journal.Id);
+                    var sourceReversals = sourceJournalIds.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(journal => journal.Lines)
+                            .Where(journal => journal.CompanyId == companyId &&
+                                journal.ReversalOfId.HasValue && sourceJournalIds.Contains(journal.ReversalOfId.Value) &&
+                                journal.Status == JournalStatus.Posted)
+                            .ToListAsync(ct);
+                    var sourceReversalsByOriginal = sourceReversals.GroupBy(journal => journal.ReversalOfId!.Value)
+                        .ToDictionary(group => group.Key, group => group.ToList());
+                    var invoices = new List<ApInvoice>();
+                    var invalidInvoiceSourceCount = 0;
+                    foreach (var invoice in invoiceCandidates)
+                    {
+                        if (!invoice.JournalEntryId.HasValue ||
+                            !sourceJournalsById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
+                            !InvoiceJournalMatches(sourceJournal, JournalSource.AP, invoice.InvoiceNo,
+                                invoice.InvoiceDate, invoice.Currency, invoice.ExchangeRate, invoice.Total))
+                        {
+                            invalidInvoiceSourceCount++;
+                            invoices.Add(invoice);
+                            continue;
+                        }
+                        if (sourceJournal.Status == JournalStatus.Reversed)
+                        {
+                            if (!sourceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var reversals) ||
+                                reversals.Count != 1 || !JournalReversesExactly(sourceJournal, reversals[0]))
+                            {
+                                invalidInvoiceSourceCount++;
+                                invoices.Add(invoice);
+                            }
+                            else if (reversals[0].EntryDate >= endExclusive)
+                                invoices.Add(invoice);
+                        }
+                        else if (sourceJournal.Status == JournalStatus.Posted)
+                        {
+                            if (sourceReversalsByOriginal.ContainsKey(sourceJournal.Id))
+                                invalidInvoiceSourceCount++;
+                            invoices.Add(invoice);
+                        }
+                        else
+                        {
+                            invalidInvoiceSourceCount++;
+                            invoices.Add(invoice);
+                        }
+                    }
                     var ids = invoices.Select(i => i.Id).ToList();
                     var postedPaymentIds = await (from payment in _db.ApPayments
                         join journal in _db.JournalEntries on payment.JournalEntryId equals journal.Id
@@ -597,30 +660,167 @@ namespace ApexERP.Application.Services
                     var allocs = await _db.ApPaymentAllocations
                         .Where(a => ids.Contains(a.ApInvoiceId) && postedPaymentIds.Contains(a.ApPaymentId))
                         .Select(a => new { a.ApInvoiceId, a.AmountApplied }).ToListAsync(ct);
-                    sub = invoices.Sum(i => (i.Total - i.WhtAmount) * i.ExchangeRate) - allocs.Sum(a => a.AmountApplied * (invoices.First(i => i.Id == a.ApInvoiceId).ExchangeRate));
+                    var creditNotes = await _db.ApSupplierCreditNotes.AsNoTracking()
+                        .Where(note => note.CompanyId == companyId && note.CreditNoteDate < endExclusive)
+                        .ToListAsync(ct);
+                    var creditNoteJournalIds = creditNotes.Where(note => note.JournalEntryId.HasValue)
+                        .Select(note => note.JournalEntryId!.Value).Distinct().ToList();
+                    var creditNoteJournals = creditNoteJournalIds.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(journal => journal.Lines)
+                            .Where(journal => journal.CompanyId == companyId && creditNoteJournalIds.Contains(journal.Id))
+                            .ToListAsync(ct);
+                    var creditNoteJournalsById = creditNoteJournals.ToDictionary(journal => journal.Id);
+                    var creditNoteReversals = creditNoteJournalIds.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(journal => journal.Lines)
+                            .Where(journal => journal.CompanyId == companyId && journal.ReversalOfId.HasValue &&
+                                creditNoteJournalIds.Contains(journal.ReversalOfId.Value) &&
+                                journal.Status == JournalStatus.Posted)
+                            .ToListAsync(ct);
+                    var creditNoteReversalsByOriginal = creditNoteReversals
+                        .GroupBy(journal => journal.ReversalOfId!.Value)
+                        .ToDictionary(group => group.Key, group => group.ToList());
+                    var creditSourceInvoiceIds = creditNotes.Select(note => note.ApInvoiceId).Distinct().ToList();
+                    var creditSourceInvoices = creditSourceInvoiceIds.Count == 0
+                        ? new Dictionary<Guid, ApInvoice>()
+                        : await _db.ApInvoices.AsNoTracking()
+                            .Where(invoice => invoice.CompanyId == companyId && creditSourceInvoiceIds.Contains(invoice.Id))
+                            .ToDictionaryAsync(invoice => invoice.Id, ct);
+                    decimal activeSupplierCredits = 0m;
+                    var invalidCreditNoteSourceCount = 0;
+                    foreach (var note in creditNotes)
+                    {
+                        if (!note.JournalEntryId.HasValue ||
+                            !creditNoteJournalsById.TryGetValue(note.JournalEntryId.Value, out var creditJournal) ||
+                            !creditSourceInvoices.TryGetValue(note.ApInvoiceId, out var sourceInvoice) ||
+                            sourceInvoice.SupplierId != note.SupplierId ||
+                            !string.Equals(sourceInvoice.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            Math.Abs(sourceInvoice.ExchangeRate - note.ExchangeRate) > 0.0000001m ||
+                            note.SupplierCreditAmount <= 0m ||
+                            note.SupplierCreditAmount > sourceInvoice.Total - sourceInvoice.WhtAmount ||
+                            creditJournal.Source != JournalSource.AP ||
+                            creditJournal.ReversalOfId.HasValue ||
+                            creditJournal.Reference != note.CreditNoteNo ||
+                            creditJournal.EntryDate.Date != note.CreditNoteDate.Date ||
+                            !IsBalancedPostedSourceJournal(creditJournal) ||
+                            Math.Abs(creditJournal.Lines.Sum(line => line.Debit) - note.Total) > Tolerance ||
+                            Math.Abs(creditJournal.Lines.Sum(line => line.Credit) - note.Total) > Tolerance ||
+                            creditJournal.Lines.Any(line =>
+                                !string.Equals(line.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
+                                Math.Abs(line.ExchangeRate - note.ExchangeRate) > 0.0000001m))
+                        {
+                            invalidCreditNoteSourceCount++;
+                            continue;
+                        }
+
+                        var controlLines = creditJournal.Lines.Where(line =>
+                            line.GlAccountId == note.ApControlAccountId).ToList();
+                        if (controlLines.Count != 1 ||
+                            Math.Abs(controlLines[0].Debit - note.SupplierCreditAmount) > Tolerance ||
+                            controlLines[0].Credit != 0m)
+                        {
+                            invalidCreditNoteSourceCount++;
+                            continue;
+                        }
+
+                        if (note.Status == ApSupplierCreditNoteStatus.Posted &&
+                            creditJournal.Status == JournalStatus.Posted &&
+                            !creditNoteReversalsByOriginal.ContainsKey(creditJournal.Id) &&
+                            !note.ReversalJournalEntryId.HasValue && !note.ReversedAtUtc.HasValue)
+                        {
+                            activeSupplierCredits += note.SupplierCreditAmount * note.ExchangeRate;
+                            continue;
+                        }
+
+                        if (note.Status == ApSupplierCreditNoteStatus.Reversed &&
+                            creditJournal.Status == JournalStatus.Reversed &&
+                            creditNoteReversalsByOriginal.TryGetValue(creditJournal.Id, out var noteReversals) &&
+                            noteReversals.Count == 1 &&
+                            JournalReversesExactly(creditJournal, noteReversals[0]) &&
+                            note.ReversalJournalEntryId == noteReversals[0].Id &&
+                            note.ReversedAtUtc?.Date == noteReversals[0].EntryDate.Date)
+                        {
+                            if (noteReversals[0].EntryDate >= endExclusive)
+                                activeSupplierCredits += note.SupplierCreditAmount * note.ExchangeRate;
+                            continue;
+                        }
+
+                        invalidCreditNoteSourceCount++;
+                    }
+
+                    sub = invoices.Sum(i => (i.Total - i.WhtAmount) * i.ExchangeRate) -
+                        allocs.Sum(a => a.AmountApplied * invoices.First(i => i.Id == a.ApInvoiceId).ExchangeRate) -
+                        activeSupplierCredits;
                     var accts = await ControlAccountsAsync(companyId, "ap", JournalSource.AP, true, GlAccountType.Liability, ct);
                     gl = -await GlDebitBalanceAsync(companyId, accts, asOf, ct);
-                    hasBlockingExceptions = accts.Count == 0;
+                    hasBlockingExceptions = accts.Count == 0 || invalidInvoiceSourceCount > 0 ||
+                        invalidCreditNoteSourceCount > 0;
                     basis = accts.Count == 0 ? "No active AP control account is configured or supported by posted AP journals; reconciliation is blocked."
-                        : $"AP control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
+                        : $"AP control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}. Invoice source-journal exceptions: {invalidInvoiceSourceCount}; supplier-credit source-journal exceptions: {invalidCreditNoteSourceCount}.";
                     break;
                 }
                 case "AR":
                 {
                     var endExclusive = ReportingDates.EndExclusive(asOf);
-                    var invoices = await (from invoice in _db.ArInvoices
-                        join journal in _db.JournalEntries on invoice.JournalEntryId equals journal.Id
-                        where invoice.CompanyId == companyId && invoice.Status != InvoiceStatus.Draft &&
-                            invoice.Status != InvoiceStatus.Cancelled && invoice.InvoiceDate < endExclusive &&
-                            journal.CompanyId == companyId &&
-                            (journal.Status == JournalStatus.Posted ||
-                             (journal.Status == JournalStatus.Reversed &&
-                              !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
-                                  reversal.ReversalOfId == journal.Id &&
-                                  reversal.Status == JournalStatus.Posted &&
-                                  reversal.EntryDate < endExclusive))) &&
-                            journal.EntryDate < endExclusive
-                        select invoice).ToListAsync(ct);
+                    var invoiceCandidates = await _db.ArInvoices.AsNoTracking()
+                        .Where(invoice => invoice.CompanyId == companyId &&
+                            invoice.Status != InvoiceStatus.Draft && invoice.Status != InvoiceStatus.Cancelled &&
+                            invoice.InvoiceDate < endExclusive)
+                        .ToListAsync(ct);
+                    var sourceJournalIds = invoiceCandidates.Where(invoice => invoice.JournalEntryId.HasValue)
+                        .Select(invoice => invoice.JournalEntryId!.Value).Distinct().ToList();
+                    var sourceJournals = sourceJournalIds.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(journal => journal.Lines)
+                            .Where(journal => journal.CompanyId == companyId && sourceJournalIds.Contains(journal.Id))
+                            .ToListAsync(ct);
+                    var sourceJournalsById = sourceJournals.ToDictionary(journal => journal.Id);
+                    var sourceReversals = sourceJournalIds.Count == 0
+                        ? new List<JournalEntry>()
+                        : await _db.JournalEntries.AsNoTracking().Include(journal => journal.Lines)
+                            .Where(journal => journal.CompanyId == companyId &&
+                                journal.ReversalOfId.HasValue && sourceJournalIds.Contains(journal.ReversalOfId.Value) &&
+                                journal.Status == JournalStatus.Posted)
+                            .ToListAsync(ct);
+                    var sourceReversalsByOriginal = sourceReversals.GroupBy(journal => journal.ReversalOfId!.Value)
+                        .ToDictionary(group => group.Key, group => group.ToList());
+                    var invoices = new List<ArInvoice>();
+                    var invalidInvoiceSourceCount = 0;
+                    foreach (var invoice in invoiceCandidates)
+                    {
+                        if (!invoice.JournalEntryId.HasValue ||
+                            !sourceJournalsById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
+                            !InvoiceJournalMatches(sourceJournal, JournalSource.AR, invoice.InvoiceNo,
+                                invoice.InvoiceDate, invoice.Currency, invoice.ExchangeRate, invoice.Total))
+                        {
+                            invalidInvoiceSourceCount++;
+                            invoices.Add(invoice);
+                            continue;
+                        }
+                        if (sourceJournal.Status == JournalStatus.Reversed)
+                        {
+                            if (!sourceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var reversals) ||
+                                reversals.Count != 1 || !JournalReversesExactly(sourceJournal, reversals[0]))
+                            {
+                                invalidInvoiceSourceCount++;
+                                invoices.Add(invoice);
+                            }
+                            else if (reversals[0].EntryDate >= endExclusive)
+                                invoices.Add(invoice);
+                        }
+                        else if (sourceJournal.Status == JournalStatus.Posted)
+                        {
+                            if (sourceReversalsByOriginal.ContainsKey(sourceJournal.Id))
+                                invalidInvoiceSourceCount++;
+                            invoices.Add(invoice);
+                        }
+                        else
+                        {
+                            invalidInvoiceSourceCount++;
+                            invoices.Add(invoice);
+                        }
+                    }
                     var ids = invoices.Select(i => i.Id).ToList();
                     var postedReceiptIds = await (from receipt in _db.ArReceipts
                         join journal in _db.JournalEntries on receipt.JournalEntryId equals journal.Id
@@ -651,9 +851,9 @@ namespace ApexERP.Application.Services
                           - credited.Where(n => ids.Contains(n.ArInvoiceId)).Sum(n => n.Amount * invoices.First(i => i.Id == n.ArInvoiceId).ExchangeRate);
                     var accts = await ControlAccountsAsync(companyId, "ar", JournalSource.AR, false, GlAccountType.Asset, ct);
                     gl = await GlDebitBalanceAsync(companyId, accts, asOf, ct);
-                    hasBlockingExceptions = accts.Count == 0;
+                    hasBlockingExceptions = accts.Count == 0 || invalidInvoiceSourceCount > 0;
                     basis = accts.Count == 0 ? "No active AR control account is configured or supported by posted AR journals; reconciliation is blocked."
-                        : $"AR control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
+                        : $"AR control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}. Invoice source-journal exceptions: {invalidInvoiceSourceCount}.";
                     break;
                 }
                 case "Inventory":
