@@ -260,6 +260,7 @@ public sealed class BankStatementImportIntegrationTests
                 MediaType = "text/csv", ParserVersion = "apex-ipsas24-cashbook-v1",
                 Sha256 = new string('a', 64), ByteLength = 1, OriginalBytes = new byte[] { 1 },
                 UploadedBy = uploader, UploadedAt = periodStart,
+                ReviewWorkflowId = Guid.NewGuid(), IndependentEvidenceReference = "TREASURY-REVIEW-EXACT-001",
                 IndependentlyReviewedBy = authenticator, IndependentlyReviewedAt = periodStart.AddDays(1),
                 Status = ExternalCashbookImportStatus.Authenticated, CreatedBy = uploader
             });
