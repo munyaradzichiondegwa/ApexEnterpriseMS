@@ -162,6 +162,32 @@ namespace ApexERP.Application.Services
 
                 var original = await LoadJournalAsync(companyId, journalEntryId, includeLines: true, token);
 
+                if (original.Source == JournalSource.FxRevaluation)
+                {
+                    var allocatedInvoiceIds = original.Lines
+                        .Where(line => line.Narrative != null)
+                        .Select(line =>
+                        {
+                            const string marker = "ApexERP-FX-INV:";
+                            var start = line.Narrative!.IndexOf(marker, StringComparison.Ordinal);
+                            if (start < 0) return (Guid?)null;
+                            var value = line.Narrative.Substring(start + marker.Length).Split(';')[0].Trim();
+                            return Guid.TryParseExact(value, "N", out var id) ? id : (Guid?)null;
+                        })
+                        .Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+                    var settlementNarratives = allocatedInvoiceIds.SelectMany(id => new[]
+                    {
+                        "AR settlement invoice " + id.ToString("N"),
+                        "AP settlement invoice " + id.ToString("N")
+                    }).ToArray();
+                    if (settlementNarratives.Length > 0 && await _db.JournalLines.AnyAsync(line =>
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Status == JournalStatus.Posted &&
+                        line.JournalEntry.EntryDate >= original.EntryDate &&
+                        settlementNarratives.Contains(line.Narrative!), token))
+                        throw new InvalidOperationException("An FX revaluation allocation already consumed by a posted AR/AP settlement cannot be reversed until the consuming settlements are reversed.");
+                }
+
                 if (original.Status == JournalStatus.Reversed)
                     throw new InvalidOperationException($"Journal entry {original.EntryNo} has already been reversed.");
                 if (original.Status != JournalStatus.Posted)
@@ -187,7 +213,10 @@ namespace ApexERP.Application.Services
                 // reports are neutralised exactly as the original was recorded.
                 var reversedLines = original.Lines.Select(l => new GlLineRequest(
                     l.GlAccountId, l.Credit, l.Debit, l.Currency, l.ExchangeRate,
-                    l.CostCentreId, $"Reversal: {reason}", l.FundCentreId, l.GrantId, l.TaxCodeId, l.ProjectId)).ToList();
+                    l.CostCentreId,
+                    l.Narrative != null && l.Narrative.Contains("ApexERP-FX-INV:", StringComparison.Ordinal)
+                        ? l.Narrative : $"Reversal: {reason}",
+                    l.FundCentreId, l.GrantId, l.TaxCodeId, l.ProjectId)).ToList();
 
                 var reversal = await PostCoreAsync(companyId, reversalDate, original.Source,
                     $"Reversal of {original.EntryNo}: {reason}", original.Reference, reversedLines,
