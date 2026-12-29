@@ -812,4 +812,3 @@ public sealed class BankStatementImportController : ApiControllerBase
         }
 
     }
-}
