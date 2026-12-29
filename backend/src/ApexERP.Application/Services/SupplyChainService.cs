@@ -1190,7 +1190,7 @@ namespace ApexERP.Application.Services
                     movement.WarehouseId == receipt.WarehouseId && movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
                     movement.MovementDate.Date == receipt.ReceiptDate.Date &&
                     movement.Quantity == line.QuantityReceived && movement.UnitCost == line.UnitCost &&
-                    journal.CompanyId == companyId && journal.Source == JournalSource.Inventory &&
+                    journal.CompanyId == companyId && journal.Source == JournalSource.Procurement &&
                     journal.Reference == receipt.GrnNo && journal.EntryDate.Date == receipt.ReceiptDate.Date &&
                     journal.Status == JournalStatus.Posted
                 select line.Id).Distinct().CountAsync(ct);

@@ -3329,7 +3329,7 @@ public sealed class ProcurementLifecycleService
                     movement.WarehouseId == receipt.WarehouseId && movement.MovementType == MovementType.GRN &&
                     movement.Reference == receipt.GrnNo && movement.MovementDate.Date == receipt.ReceiptDate.Date &&
                     movement.Quantity == receiptLine.QuantityReceived && movement.UnitCost == receiptLine.UnitCost &&
-                    journal.CompanyId == companyId && journal.Source == JournalSource.Inventory &&
+                    journal.CompanyId == companyId && journal.Source == JournalSource.Procurement &&
                     journal.Reference == receipt.GrnNo && journal.EntryDate.Date == receipt.ReceiptDate.Date &&
                     journal.Status == JournalStatus.Posted
                 select new { receiptLine.PurchaseOrderLineId, receiptLine.InventoryItemId, acceptance.AcceptedQuantity }).ToListAsync(token);
@@ -3346,6 +3346,12 @@ public sealed class ProcurementLifecycleService
                 var candidates = poLines.Where(x => x.InventoryItemId == line.InventoryItemId.Value).ToList();
                 return candidates.Count == 1 ? candidates[0].Id : null;
             }
+            foreach (var line in invoice.Lines)
+            {
+                var poLineId = ResolvePoLine(line);
+                if (!poLineId.HasValue || !acceptedByPoLine.ContainsKey(poLineId.Value))
+                    throw new InvalidOperationException($"No independently accepted goods receipt exists for exact invoice PO line {line.PurchaseOrderLineId?.ToString() ?? line.InventoryItemId?.ToString() ?? "unknown"}.");
+            }
             var postedInvoices = await _db.ApInvoices.Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
                 x.Status == InvoiceStatus.Posted).ToListAsync(token);
@@ -3360,12 +3366,6 @@ public sealed class ProcurementLifecycleService
                 var acceptedQuantity = acceptedByPoLine.GetValueOrDefault(lineGroup.Key);
                 if (invoicedQuantity > acceptedQuantity)
                     throw new InvalidOperationException($"Posted invoice quantity {invoicedQuantity:0.####} exceeds independently accepted quantity {acceptedQuantity:0.####} on PO line {lineGroup.Key}.");
-            }
-            foreach (var line in invoice.Lines)
-            {
-                var poLineId = ResolvePoLine(line);
-                if (!poLineId.HasValue || !acceptedByPoLine.ContainsKey(poLineId.Value))
-                    throw new InvalidOperationException($"No independently accepted goods receipt exists for exact invoice PO line {line.PurchaseOrderLineId?.ToString() ?? line.InventoryItemId?.ToString() ?? "unknown"}.");
             }
             if (certifierId == invoice.CreatedBy)
                 throw new InvalidOperationException("The AP invoice preparer cannot certify its payment milestone claim.");

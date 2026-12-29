@@ -272,9 +272,11 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         var unreconciled = await service.GetLifecycleReconciliationAsync(companyId);
         Assert.False(unreconciled.Reconciled);
         var assetControl = unreconciled.ControlAccounts.Single(x => x.AccountRole == "Asset cost");
-        Assert.Equal(105m, assetControl.LedgerBalance);
+        // Ledger includes acquisition 100, valid revaluation 20, unsupported revaluation 5
+        // and unrelated manual adjustment 5. The subledger remains at 100.
+        Assert.Equal(130m, assetControl.LedgerBalance);
         Assert.Equal(100m, assetControl.SubledgerBalance);
-        Assert.Equal(5m, assetControl.Difference);
+        Assert.Equal(30m, assetControl.Difference);
         Assert.False(assetControl.Reconciled);
 
         // A journal may still have Posted status after a separate reversal is posted.

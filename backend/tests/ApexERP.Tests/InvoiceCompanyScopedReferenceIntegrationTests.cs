@@ -532,7 +532,7 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
             seed.JournalEntries.AddRange(
                 new JournalEntry { Id = invoiceJournalId, CompanyId = f.CompanyA, EntryNo = "AP-INV-JE",
                     EntryDate = new DateTime(2026, 10, 15), PeriodId = invoicePeriodId,
-                    Source = JournalSource.AP, Status = JournalStatus.Posted },
+                    Source = JournalSource.AP, Reference = "AP-AGE-001", Status = JournalStatus.Posted },
                 new JournalEntry { Id = paymentJournalId, CompanyId = f.CompanyA, EntryNo = "AP-PAY-JE",
                     EntryDate = new DateTime(2026, 12, 15), PeriodId = paymentPeriodId,
                     Source = JournalSource.AP, Status = JournalStatus.Posted });
