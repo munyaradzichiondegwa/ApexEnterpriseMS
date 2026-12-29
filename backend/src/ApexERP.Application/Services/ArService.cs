@@ -135,10 +135,10 @@ namespace ApexERP.Application.Services
         public Task<ArInvoice> PostInvoiceAsync(Guid companyId, Guid invoiceId, Guid arControlAccountId,
             Guid vatOutputAccountId, CancellationToken ct = default)
         {
-            return _db.InTransatokenionAsync(async token =>
+            return _db.InTransactionAsync(async token =>
             {
             await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
-            await _db.AcquireTransatokenionLockAsync($"ar-invoice-post:{companyId:N}:{invoiceId:N}", token);
+            await _db.AcquireTransactionLockAsync($"ar-invoice-post:{companyId:N}:{invoiceId:N}", token);
             var invoice = await _db.ArInvoices.Include(i => i.Lines)
                 .FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("Invoice not found.");
@@ -147,49 +147,49 @@ namespace ApexERP.Application.Services
             var customer = await _db.Customers.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == invoice.CustomerId, token)
                 ?? throw new InvalidOperationException("The AR invoice customer no longer belongs to this company.");
-            if (!customer.IsAtokenive)
-                throw new InvalidOperationException("An AR invoice cannot be posted while its customer is inatokenive.");
+            if (!customer.IsActive)
+                throw new InvalidOperationException("An AR invoice cannot be posted while its customer is inactive.");
             var approvedVatMappings = new List<TaxAccountMapping>();
-            var approvedVatRates = new Ditokenionary<Guid, decimal>();
+            var approvedVatRates = new Dictionary<Guid, decimal>();
 
             if (invoice.VatAmount > 0m)
             {
                 var taxableLines = invoice.Lines.Where(x => x.LineVat > 0m).ToList();
                 if (taxableLines.Count == 0 || taxableLines.Any(x => !x.TaxCodeId.HasValue))
                     throw new InvalidOperationException("Every VAT-bearing AR invoice line must identify its tax code.");
-                var taxCodeIds = taxableLines.Seletoken(x => x.TaxCodeId!.Value).Distintoken().ToArray();
+                var taxCodeIds = taxableLines.Select(x => x.TaxCodeId!.Value).Distinct().ToArray();
                 var taxCodes = await _db.TaxCodes.Where(x => x.CompanyId == companyId && taxCodeIds.Contains(x.Id)).ToListAsync(token);
-                if (taxCodes.Count != taxCodeIds.Length || taxCodes.Any(x => !x.IsAtokenive || x.Type != TaxType.VAT ||
-                    x.EffetokeniveFrom.Date > invoice.InvoiceDate.Date || (x.EffetokeniveTo.HasValue && x.EffetokeniveTo.Value.Date < invoice.InvoiceDate.Date)))
-                    throw new InvalidOperationException("AR invoice VAT requires atokenive, company-owned VAT tax codes effetokenive on the invoice date.");
-                approvedVatRates = taxCodes.ToDitokenionary(x => x.Id, x => x.Rate);
+                if (taxCodes.Count != taxCodeIds.Length || taxCodes.Any(x => !x.IsActive || x.Type != TaxType.VAT ||
+                    x.EffectiveFrom.Date > invoice.InvoiceDate.Date || (x.EffectiveTo.HasValue && x.EffectiveTo.Value.Date < invoice.InvoiceDate.Date)))
+                    throw new InvalidOperationException("AR invoice VAT requires active, company-owned VAT tax codes effective on the invoice date.");
+                approvedVatRates = taxCodes.ToDictionary(x => x.Id, x => x.Rate);
                 foreach (var line in taxableLines)
                 {
                     var taxCode = taxCodes.Single(x => x.Id == line.TaxCodeId!.Value);
-                    var expetokenedVat = decimal.Round(line.LineSubtotal * taxCode.Rate, 2, MidpointRounding.AwayFromZero);
-                    if (Math.Abs(expetokenedVat - line.LineVat) > 0.01m)
-                        throw new InvalidOperationException("An AR invoice line VAT amount does not agree with its effetokenive tax-code rate.");
+                    var expectedVat = decimal.Round(line.LineSubtotal * taxCode.Rate, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(expectedVat - line.LineVat) > 0.01m)
+                        throw new InvalidOperationException("An AR invoice line VAT amount does not agree with its effective tax-code rate.");
                 }
                 if (taxableLines.Sum(x => x.LineVat) != invoice.VatAmount ||
                     invoice.Lines.Sum(x => x.LineSubtotal) != invoice.Subtotal)
-                    throw new InvalidOperationException("AR invoice line tax and subtotal amounts must reconcile exatokenly to the invoice header.");
+                    throw new InvalidOperationException("AR invoice line tax and subtotal amounts must reconcile exactly to the invoice header.");
                 var mappingCandidates = await _db.TaxAccountMappings.Where(x =>
                     x.CompanyId == companyId && x.Purpose == "AR-VAT-OUTPUT" &&
                     x.TaxCodeId.HasValue && taxCodeIds.Contains(x.TaxCodeId.Value) &&
-                    x.Status == TaxConfigurationStatus.Approved && x.EffetokeniveFrom <= invoice.InvoiceDate &&
-                    (!x.EffetokeniveTo.HasValue || x.EffetokeniveTo.Value > invoice.InvoiceDate))
+                    x.Status == TaxConfigurationStatus.Approved && x.EffectiveFrom <= invoice.InvoiceDate &&
+                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value > invoice.InvoiceDate))
                     .ToListAsync(token);
                 var mappings = mappingCandidates.GroupBy(x => x.TaxCodeId)
-                    .Seletoken(g => g.OrderByDescending(x => x.EffetokeniveFrom).ThenByDescending(x => x.VersionNumber).First()).ToList();
+                    .Select(g => g.OrderByDescending(x => x.EffectiveFrom).ThenByDescending(x => x.VersionNumber).First()).ToList();
                 approvedVatMappings = mappings;
                 if (mappings.Count != taxCodeIds.Length ||
-                    mappings.Seletoken(x => x.TaxCodeId).Distintoken().Count() != taxCodeIds.Length ||
+                    mappings.Select(x => x.TaxCodeId).Distinct().Count() != taxCodeIds.Length ||
                     mappings.Any(x => x.GlAccountId != vatOutputAccountId))
-                    throw new InvalidOperationException("Each AR VAT tax code requires one approved, effetokenive AR-VAT-OUTPUT account mapping matching the requested control account.");
+                    throw new InvalidOperationException("Each AR VAT tax code requires one approved, effective AR-VAT-OUTPUT account mapping matching the requested control account.");
                 var taxAccount = await _db.GlAccounts.SingleOrDefaultAsync(x =>
-                    x.Id == vatOutputAccountId && x.CompanyId == companyId && x.IsAtokenive && x.IsPostable, token);
+                    x.Id == vatOutputAccountId && x.CompanyId == companyId && x.IsActive && x.IsPostable, token);
                 if (taxAccount == null || taxAccount.Type != GlAccountType.Liability)
-                    throw new InvalidOperationException("VAT output must post to an atokenive, postable liability account belonging to this company.");
+                    throw new InvalidOperationException("VAT output must post to an active, postable liability account belonging to this company.");
                 invoice.VatOutputAccountId = taxAccount.Id;
             }
 
@@ -197,18 +197,18 @@ namespace ApexERP.Application.Services
             {
                 new(arControlAccountId, invoice.Total, 0, invoice.Currency, invoice.ExchangeRate, null, $"AR: {invoice.InvoiceNo}")
             };
-            foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId, l.ProjetokenId }))
+            foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId, l.ProjectId }))
                 glLines.Add(new GlLineRequest(group.Key.GlAccountId, 0, group.Sum(l => l.LineSubtotal), invoice.Currency,
                     invoice.ExchangeRate, group.Key.CostCentreId, "Sales income", invoice.FundCentreId, invoice.GrantId,
-                    null, group.Key.ProjetokenId));
+                    null, group.Key.ProjectId));
             if (invoice.VatAmount > 0)
             {
-                var taxCodes = invoice.Lines.Where(x => x.LineVat > 0m).Seletoken(x => new { TaxCodeId = x.TaxCodeId!.Value, x.ProjetokenId }).Distintoken().ToArray();
+                var taxCodes = invoice.Lines.Where(x => x.LineVat > 0m).Select(x => new { TaxCodeId = x.TaxCodeId!.Value, x.ProjectId }).Distinct().ToArray();
                 foreach (var taxGroup in taxCodes)
                 {
-                    var taxAmount = invoice.Lines.Where(x => x.TaxCodeId == taxGroup.TaxCodeId && x.ProjetokenId == taxGroup.ProjetokenId).Sum(x => x.LineVat);
+                    var taxAmount = invoice.Lines.Where(x => x.TaxCodeId == taxGroup.TaxCodeId && x.ProjectId == taxGroup.ProjectId).Sum(x => x.LineVat);
                     glLines.Add(new GlLineRequest(vatOutputAccountId, 0, taxAmount, invoice.Currency,
-                        invoice.ExchangeRate, null, "VAT output", invoice.FundCentreId, invoice.GrantId, taxGroup.TaxCodeId, taxGroup.ProjetokenId));
+                        invoice.ExchangeRate, null, "VAT output", invoice.FundCentreId, invoice.GrantId, taxGroup.TaxCodeId, taxGroup.ProjectId));
                 }
             }
 
@@ -216,7 +216,7 @@ namespace ApexERP.Application.Services
             invoice.JournalEntryId = je.Id;
             if (invoice.VatAmount > 0m)
             {
-                var taxCodeIdsForComponents = invoice.Lines.Where(x => x.LineVat > 0m).Seletoken(x => x.TaxCodeId!.Value).Distintoken().ToArray();
+                var taxCodeIdsForComponents = invoice.Lines.Where(x => x.LineVat > 0m).Select(x => x.TaxCodeId!.Value).Distinct().ToArray();
                 foreach (var taxCodeId in taxCodeIdsForComponents)
                 {
                     var mapping = approvedVatMappings.Single(x => x.TaxCodeId == taxCodeId);
