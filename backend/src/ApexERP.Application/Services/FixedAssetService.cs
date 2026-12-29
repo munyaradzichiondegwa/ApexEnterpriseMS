@@ -1241,7 +1241,7 @@ namespace ApexERP.Application.Services
                         var proceedsLines = lines.Where(x => x.GlAccountId != category?.AssetAccountId &&
                             x.GlAccountId != category?.AccumulatedDepreciationAccountId &&
                             accountTypes.TryGetValue(x.GlAccountId, out var type) && type == GlAccountType.Asset &&
-                            x.BaseDebit >= 0m && x.BaseCredit == 0m).ToList();
+                            x.BaseDebit > 0m && x.BaseCredit == 0m).ToList();
                         var gainLossLines = lines.Where(x => x.GlAccountId != category?.AssetAccountId &&
                             x.GlAccountId != category?.AccumulatedDepreciationAccountId &&
                             accountTypes.TryGetValue(x.GlAccountId, out var type) &&
@@ -1301,7 +1301,7 @@ namespace ApexERP.Application.Services
                                     gainLossLines[0].BaseCredit == 0m && accountTypes[gainLossLines[0].GlAccountId] == GlAccountType.Expense
                                 : gainLossLines.Count == 0;
                         var proceedsMatch = asset.DisposalProceeds == 0m
-                            ? proceedsLines.Count <= 1 && proceedsLines.All(x => x.BaseDebit == 0m)
+                            ? proceedsLines.Count == 0
                             : proceedsLines.Count == 1 && proceedsLines[0].BaseDebit == asset.DisposalProceeds &&
                                 proceedsLines[0].BaseCredit == 0m;
                         var onlyExpectedAccounts = category != null && lines.All(x =>

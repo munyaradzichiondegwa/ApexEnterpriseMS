@@ -1269,8 +1269,7 @@ namespace ApexERP.Application.Services
                                     application.ReversedAtUtc.Value.Date < application.ApplicationDate.Date ||
                                 application.ApplicationDate < endExclusive &&
                                     (!application.ReversedAtUtc.HasValue || application.ReversedAtUtc.Value >= endExclusive) &&
-                                    !invoices.Any(invoice => invoice.Id == application.ApInvoiceId) ||
-                                )
+                                    !invoices.Any(invoice => invoice.Id == application.ApInvoiceId))
                             {
                                 invalidApplicationEvidence = true;
                                 break;
