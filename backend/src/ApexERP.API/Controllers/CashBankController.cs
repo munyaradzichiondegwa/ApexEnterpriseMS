@@ -21,7 +21,7 @@ namespace ApexERP.API.Controllers
         public CashBankController(ApexErpDbContext db, GlPostingService gl, AuditService? audit = null)
         {
             _db = db;
-            _audit = audit;
+            _audit = audit ?? new AuditService(db);
         }
 
         [HttpGet("accounts")]
