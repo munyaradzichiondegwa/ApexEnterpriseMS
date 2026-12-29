@@ -394,6 +394,7 @@ namespace ApexERP.Application.Services
             var reference = $"GRANT-RECOVERY-{grantId:N}-{periodStart:yyyyMM}";
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync(
                     $"grant-indirect-cost-recovery:{companyId:N}:{grantId:N}:{periodStart:yyyyMM}", token);
                 var grant = await _db.Grants.FirstOrDefaultAsync(g =>
