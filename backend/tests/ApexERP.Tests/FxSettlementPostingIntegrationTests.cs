@@ -103,6 +103,11 @@ public sealed class FxSettlementPostingIntegrationTests
         var firstRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
             firstInvoice, true, "EUR", "USD", revaluationDate.AddDays(1), 100m, 50m, default);
         Assert.Equal(60m, firstRelease);
+        // A credit-note-adjusted residual balance consumes only its proportional
+        // share of the invoice's period-end revaluation allocation.
+        var creditAdjustedRelease = await FxSettlementPosting.RevaluedCarryingAsync(ctx, company, ar,
+            secondInvoice, true, "EUR", "USD", revaluationDate.AddDays(1), 75m, 75m, default);
+        Assert.Equal(90m, creditAdjustedRelease);
 
         var arService = new ArService(ctx, gl);
         var receipt = await arService.ReceiveAndAllocateAsync(company, customer, revaluationDate.AddDays(1),
