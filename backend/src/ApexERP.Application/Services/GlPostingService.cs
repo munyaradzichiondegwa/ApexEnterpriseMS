@@ -577,9 +577,9 @@ namespace ApexERP.Application.Services
             if (settings.Count == 0) return lines;
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
-                .Where(c => c.Id == companyId && _db.CurrentCompanyId == companyId)
+                .Where(c => c.Id == companyId)
                 .Select(c => c.FunctionalCurrency).SingleAsync(ct);
-            functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+            functionalCurrency = functionalCurrency?.Trim().ToUpperInvariant() ?? string.Empty;
             if (JournalValidator.NormaliseCurrency(functionalCurrency) is null)
                 throw new InvalidOperationException("The company's functional currency is not a valid three-letter currency code.");
             var list = lines.ToList();

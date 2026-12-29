@@ -805,16 +805,16 @@ public sealed class ProcurementChangeOrderIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Rejected_payment_milestone_does_not_consume_contract_schedule_capacity()
+    public async Task Rejected_payment_milestone_does_not_consume_contract_schedule_capacity_with_functional_currency()
     {
         await using var db = await TestDb.CreateAsync();
         var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
-            createChangeOrderProposal: false);
+            createChangeOrderProposal: false, baseCurrency: "USD", functionalCurrency: "ZWG");
         var proposer = Guid.NewGuid();
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-REJECTED", "Rejected tranche",
-            80m, "USD", new DateOnly(2027, 2, 1), proposer, "milestone-reject-propose");
+            80m, "ZWG", new DateOnly(2027, 2, 1), proposer, "milestone-reject-propose");
         await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, false,
             "Unsupported deliverable", "AUTH-MILESTONE-REJECT",
@@ -823,7 +823,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var replacement = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-REPLACEMENT", "Replacement tranche",
-            100m, "USD", new DateOnly(2027, 3, 1), Guid.NewGuid(), "milestone-replacement");
+            100m, "ZWG", new DateOnly(2027, 3, 1), Guid.NewGuid(), "milestone-replacement");
         Assert.NotEqual(proposal.Id, replacement.Id);
         var milestones = await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId);
