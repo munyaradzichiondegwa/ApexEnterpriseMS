@@ -109,7 +109,7 @@ public static class PayrollStatutoryPaymentEvidenceValidator
         if (bankTransaction == null || !bankTransaction.IsReconciled ||
             !bankTransaction.MatchedStatementLineHash.HasValue ||
             !bankTransaction.JournalEntryId.HasValue ||
-            bankTransaction.Debit != 0m || bankTransaction.Credit != amount ||
+            bankTransaction.Debit != amount || bankTransaction.Credit != 0m ||
             bankTransaction.TransactionDate.Date != paidAt.Date ||
             !string.Equals(bankTransaction.Reference?.Trim(), paymentReference.Trim(), StringComparison.Ordinal))
             return Invalid("The selected bank transaction must be the exact reconciled bank outflow, date and payment reference.");
