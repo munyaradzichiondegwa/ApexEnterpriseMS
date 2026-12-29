@@ -278,7 +278,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("An AR invoice cannot be reversed after any customer receipt or settlement-component allocation. Unwind the settlement through its own controlled workflow first.");
                 var activeCreditNotes = await _db.ArCreditNotes.AnyAsync(x =>
                     x.CompanyId == companyId && x.ArInvoiceId == invoiceId &&
-                    x.Status != "Rejected", token);
+                    x.Status != "Cancelled" && x.Status != "Rejected", token);
                 if (activeCreditNotes)
                     throw new InvalidOperationException("An AR invoice with a draft, approved or posted credit note cannot be reversed. Reject or reverse the credit-note workflow first.");
                 var customer = await _db.Customers.FirstOrDefaultAsync(x =>
