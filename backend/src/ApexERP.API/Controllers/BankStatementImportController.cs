@@ -445,8 +445,14 @@ public sealed class BankStatementImportController : ApiControllerBase
                     x.Id == req.BankTransactionId && x.CompanyId == CompanyId &&
                     x.BankAccountId == batch.BankAccountId, token)
                     ?? throw new InvalidOperationException("Bank transaction not found for the statement bank account.");
-                if (bankTransaction.MatchedStatementLineHash.HasValue || !bankTransaction.JournalEntryId.HasValue)
-                    throw new InvalidOperationException("The bank transaction is already linked to another statement row or lacks a posted journal.");
+                if (bankTransaction.MatchedStatementLineHash.HasValue ||
+                    await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
+                        x.CompanyId == CompanyId &&
+                        x.MatchedBankTransactionId == bankTransaction.Id &&
+                        x.Status == ExternalCashbookTransactionStatus.MatchedToBank, token))
+                    throw new InvalidOperationException("The bank transaction is already reconciled or allocated to an external cashbook row.");
+                if (!bankTransaction.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("The bank transaction lacks a posted journal.");
                 var journal = await _db.JournalEntries.Include(x => x.Lines).SingleAsync(x =>
                     x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId, token);
                 var sourceReversal = !journal.ReversalOfId.HasValue
