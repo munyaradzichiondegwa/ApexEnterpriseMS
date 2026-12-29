@@ -416,11 +416,25 @@ namespace ApexERP.Application.Services
                 Math.Abs(line.BaseCredit - Math.Round(line.Credit * line.ExchangeRate, 6,
                     MidpointRounding.AwayFromZero)) <= Tolerance);
 
-        private static bool ApSettlementAllocationsMatch(
-            ApPayment payment, JournalEntry settlementJournal,
+        private async Task<bool> ApSettlementAllocationsMatchAsync(
+            Guid companyId, ApPayment payment, JournalEntry settlementJournal,
             IReadOnlyDictionary<Guid, ApInvoice> invoices,
-            IReadOnlyDictionary<Guid, JournalEntry> sourceJournals)
+            IReadOnlyDictionary<Guid, JournalEntry> sourceJournals,
+            string functionalCurrency, CancellationToken ct)
         {
+            if (payment.Allocations.Select(x => x.ApInvoiceId).Distinct().Count() != payment.Allocations.Count)
+                return false;
+            var bankLines = settlementJournal.Lines.Where(line =>
+                line.Narrative == "Cash/bank paid out" && line.Debit == 0m &&
+                line.Credit == payment.Amount &&
+                string.Equals(line.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (bankLines.Count != 1 || bankLines[0].ExchangeRate <= 0m ||
+                Math.Abs(bankLines[0].BaseCredit -
+                    JournalValidator.Round(payment.Amount * bankLines[0].ExchangeRate)) > Tolerance ||
+                bankLines[0].BaseDebit != 0m)
+                return false;
+
+            var expectedLineIds = new HashSet<Guid> { bankLines[0].Id };
             foreach (var allocation in payment.Allocations)
             {
                 if (!invoices.TryGetValue(allocation.ApInvoiceId, out var invoice) ||
@@ -432,10 +446,14 @@ namespace ApexERP.Application.Services
                         invoice.InvoiceDate, invoice.Currency, invoice.ExchangeRate, invoice.Total))
                     return false;
 
+                var payable = invoice.Total - invoice.WhtAmount;
                 var sourceControlLines = sourceJournal.Lines.Where(line =>
-                    line.Narrative == "AP: " + invoice.InvoiceNo && line.Credit > 0m).ToList();
+                    line.Narrative == "AP: " + invoice.InvoiceNo && line.Credit > 0m &&
+                    line.Debit == 0m).ToList();
                 if (sourceControlLines.Count != 1 ||
-                    Math.Abs(sourceControlLines[0].Credit - (invoice.Total - invoice.WhtAmount)) > Tolerance)
+                    Math.Abs(sourceControlLines[0].Credit - payable) > Tolerance ||
+                    Math.Abs(sourceControlLines[0].BaseCredit -
+                        JournalValidator.Round(payable * invoice.ExchangeRate)) > Tolerance)
                     return false;
 
                 var settlementLines = settlementJournal.Lines.Where(line =>
@@ -444,14 +462,55 @@ namespace ApexERP.Application.Services
                 if (settlementLines.Count != 1 ||
                     Math.Abs(settlementLines[0].Debit - allocation.AmountApplied) > Tolerance ||
                     settlementLines[0].Credit != 0m ||
+                    Math.Abs(settlementLines[0].BaseDebit -
+                        JournalValidator.Round(allocation.AmountApplied * invoice.ExchangeRate)) > Tolerance ||
+                    settlementLines[0].BaseCredit != 0m ||
                     !string.Equals(settlementLines[0].Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
                     Math.Abs(settlementLines[0].ExchangeRate - invoice.ExchangeRate) > 0.0000001m ||
                     settlementLines[0].ProjectId != invoice.ProjectId ||
                     settlementLines[0].FundCentreId != invoice.FundCentreId ||
                     settlementLines[0].GrantId != invoice.GrantId)
                     return false;
+                expectedLineIds.Add(settlementLines[0].Id);
+
+                var revalued = settlementJournal.Lines.Where(line =>
+                    line.Narrative == $"Revalued AP settlement invoice {invoice.Id:N}").ToList();
+                if (revalued.Count > 1 || revalued.Any(line =>
+                    line.GlAccountId != sourceControlLines[0].GlAccountId ||
+                    !string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
+                    line.ProjectId != invoice.ProjectId || line.FundCentreId != invoice.FundCentreId ||
+                    line.GrantId != invoice.GrantId))
+                    return false;
+                foreach (var line in revalued) expectedLineIds.Add(line.Id);
+
+                var carryingReleased = settlementLines[0].BaseDebit +
+                    revalued.Sum(line => line.BaseDebit) - revalued.Sum(line => line.BaseCredit);
+                var cashBase = JournalValidator.Round(allocation.AmountApplied * bankLines[0].ExchangeRate);
+                var realisedDifference = JournalValidator.Round(carryingReleased - cashBase);
+                var realisedFx = settlementJournal.Lines.Where(line =>
+                    line.Narrative == $"Realised FX gain/loss AP settlement invoice {invoice.Id:N}").ToList();
+                if (realisedDifference == 0m && realisedFx.Count != 0 ||
+                    realisedDifference != 0m && realisedFx.Count != 1 ||
+                    realisedFx.Any(line =>
+                        !string.Equals(line.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                        Math.Abs(line.ExchangeRate - 1m) > 0.0000001m ||
+                        line.ProjectId != invoice.ProjectId || line.FundCentreId != invoice.FundCentreId ||
+                        line.GrantId != invoice.GrantId ||
+                        line.Debit != (realisedDifference < 0m ? -realisedDifference : 0m) ||
+                        line.Credit != (realisedDifference > 0m ? realisedDifference : 0m)))
+                    return false;
+                if (realisedFx.Count == 1)
+                {
+                    var expectedFxType = realisedDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
+                    if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
+                        x.Id == realisedFx[0].GlAccountId && x.Type == expectedFxType, ct))
+                        return false;
+                }
+                foreach (var line in realisedFx) expectedLineIds.Add(line.Id);
             }
-            return true;
+            return expectedLineIds.Count == settlementJournal.Lines.Count &&
+                settlementJournal.Lines.All(line => expectedLineIds.Contains(line.Id));
         }
 
         private static bool ArSettlementAllocationsMatch(
@@ -1082,8 +1141,8 @@ namespace ApexERP.Application.Services
                             payment.Allocations.Count == 0 ||
                             Math.Abs(payment.Allocations.Sum(allocation => allocation.AmountApplied) - payment.Amount) > Tolerance ||
                             payment.Allocations.Any(allocation => allocation.AmountApplied <= 0m) ||
-                            !ApSettlementAllocationsMatch(payment, paymentJournal,
-                                paymentAllocationInvoices, sourceJournalsById))
+                            !await ApSettlementAllocationsMatchAsync(companyId, payment, paymentJournal,
+                                paymentAllocationInvoices, sourceJournalsById, functionalCurrency, ct))
                         {
                             invalidPaymentSourceCount++;
                             continue;
