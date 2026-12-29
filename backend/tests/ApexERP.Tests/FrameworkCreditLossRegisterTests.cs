@@ -86,5 +86,19 @@ public sealed class FrameworkCreditLossRegisterTests
             new[] { posted[0] with { SourceId = "other" } }));
         Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.RequirePostedPopulationMatch(assessed,
             Array.Empty<EclReceivable>()));
+        Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.RequirePostedPopulationMatch(
+            new CreditLossExposure[] { null! }, posted));
+        Assert.Throws<InvalidOperationException>(() => FrameworkCreditLossModel.RequirePostedPopulationMatch(
+            assessed, new EclReceivable[] { null! }));
+    }
+
+    [Fact]
+    public void Credit_loss_measurements_require_iso_currency_codes()
+    {
+        var policy = new CreditLossModelPolicy(Guid.NewGuid(), "IFRS", "ifrs9-general", "APPROVED-POLICY");
+        var exposure = new CreditLossExposure("invoice-1", "USDX", 100m, false, false,
+            5m, 30m, 10m, "AR-AGEING");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkCreditLossModel.Calculate(policy, new[] { exposure }));
     }
 }
