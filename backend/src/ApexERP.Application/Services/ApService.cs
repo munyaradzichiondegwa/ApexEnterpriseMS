@@ -646,6 +646,10 @@ namespace ApexERP.Application.Services
                 if (invoices.Count != allocationInvoiceIds.Length)
                     throw new InvalidOperationException("An AP payment allocation references an invoice outside this company.");
                 var expectedJournalLineIds = new HashSet<Guid>(bankLines.Select(x => x.Id));
+                var legacyFxLines = journal.Lines.Where(x => x.Narrative == "Realised FX gain/loss").ToList();
+                var expectedLegacyDifference = 0m;
+                var hasProjectDimensions = false;
+                var hasPerInvoiceFx = false;
                 foreach (var allocation in payment.Allocations)
                 {
                     var invoice = invoices[allocation.ApInvoiceId];
@@ -707,7 +711,7 @@ namespace ApexERP.Application.Services
                     var realisedFx = journal.Lines.Where(x =>
                         x.Narrative == $"Realised FX gain/loss AP settlement invoice {invoice.Id:N}").ToList();
                     if (realisedDifference == 0m && realisedFx.Count != 0 ||
-                        realisedDifference != 0m && realisedFx.Count != 1 ||
+                        realisedDifference != 0m && realisedFx.Count > 1 ||
                         realisedFx.Any(x =>
                             !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                             x.ExchangeRate != 1m || x.ProjectId != invoice.ProjectId ||
@@ -717,17 +721,46 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"AP payment realised FX amount or project attribution for invoice {invoice.InvoiceNo} is invalid.");
                     if (realisedFx.Count == 1)
                     {
+                        hasPerInvoiceFx = true;
                         var expectedFxType = realisedDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
                         if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
                             x.Id == realisedFx[0].GlAccountId && x.Type == expectedFxType, token))
                             throw new InvalidOperationException($"AP payment realised FX account for invoice {invoice.InvoiceNo} is invalid.");
+                        expectedJournalLineIds.Add(realisedFx[0].Id);
                     }
-                    foreach (var line in realisedFx) expectedJournalLineIds.Add(line.Id);
+                    else if (realisedDifference != 0m)
+                    {
+                        if (invoice.ProjectId.HasValue || invoice.FundCentreId.HasValue || invoice.GrantId.HasValue)
+                            throw new InvalidOperationException($"Historical AP payment FX for invoice {invoice.InvoiceNo} lacks project/fund attribution.");
+                        expectedLegacyDifference = Math.Round(expectedLegacyDifference + realisedDifference,
+                            6, MidpointRounding.AwayFromZero);
+                    }
 
+                    hasProjectDimensions = hasProjectDimensions || invoice.ProjectId.HasValue ||
+                        invoice.FundCentreId.HasValue || invoice.GrantId.HasValue;
                     var payable = invoice.Total - invoice.WhtAmount;
                     if (invoice.Outstanding < 0m || invoice.Outstanding + allocation.AmountApplied > payable + 0.01m)
                         throw new InvalidOperationException($"Reversing payment {payment.PaymentNo} would overstate AP invoice {invoice.InvoiceNo} beyond its original payable amount.");
                 }
+                if (legacyFxLines.Count > 0)
+                {
+                    if (hasPerInvoiceFx || hasProjectDimensions || legacyFxLines.Count != 1 ||
+                        expectedLegacyDifference == 0m)
+                        throw new InvalidOperationException("A legacy aggregate AP FX journal cannot be reversed when project attribution is required or its FX lines are ambiguous.");
+                    var legacy = legacyFxLines[0];
+                    var legacyFxType = expectedLegacyDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
+                    if (!string.Equals(legacy.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                        legacy.ExchangeRate != 1m || legacy.ProjectId.HasValue ||
+                        legacy.FundCentreId.HasValue || legacy.GrantId.HasValue ||
+                        legacy.Debit != (expectedLegacyDifference < 0m ? -expectedLegacyDifference : 0m) ||
+                        legacy.Credit != (expectedLegacyDifference > 0m ? expectedLegacyDifference : 0m) ||
+                        !await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == legacy.GlAccountId && x.Type == legacyFxType, token))
+                        throw new InvalidOperationException("The legacy aggregate AP FX line does not reconcile to the invoice carrying releases.");
+                    expectedJournalLineIds.Add(legacy.Id);
+                }
+                else if (expectedLegacyDifference != 0m)
+                    throw new InvalidOperationException("The AP payment journal is missing its realised FX line.");
                 if (expectedJournalLineIds.Count != journal.Lines.Count ||
                     journal.Lines.Any(x => !expectedJournalLineIds.Contains(x.Id)))
                     throw new InvalidOperationException("The AP payment journal contains unsupported or unattributed lines and cannot be reversed.");
