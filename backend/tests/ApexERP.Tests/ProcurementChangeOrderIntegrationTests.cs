@@ -16,6 +16,48 @@ public sealed class ProcurementChangeOrderIntegrationTests
             audit, () => now, new PublicSectorService(context, audit));
     }
 
+    private static InventoryMovement AddPostedGrnEvidence(
+        ApexErpDbContext context, Guid companyId, Guid itemId, Guid? warehouseId,
+        DateTime receiptDate, string grnNo, decimal quantity, decimal unitCost,
+        Guid inventoryAccountId, Guid grniAccountId)
+    {
+        var value = Math.Round(quantity * unitCost, 6);
+        var journal = new JournalEntry
+        {
+            CompanyId = companyId,
+            EntryNo = "GRN-TEST-" + Guid.NewGuid().ToString("N")[..12],
+            EntryDate = receiptDate,
+            Source = JournalSource.Procurement,
+            Reference = grnNo,
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new()
+                {
+                    GlAccountId = inventoryAccountId, Debit = value,
+                    Currency = "USD", ExchangeRate = 1m, BaseDebit = value,
+                    Narrative = "Inventory receipt"
+                },
+                new()
+                {
+                    GlAccountId = grniAccountId, Credit = value,
+                    Currency = "USD", ExchangeRate = 1m, BaseCredit = value,
+                    Narrative = "Goods received not invoiced"
+                }
+            }
+        };
+        var movement = new InventoryMovement
+        {
+            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+            MovementDate = receiptDate, MovementType = MovementType.GRN,
+            Quantity = quantity, UnitCost = unitCost, Reference = grnNo,
+            JournalEntryId = journal.Id
+        };
+        context.JournalEntries.Add(journal);
+        context.InventoryMovements.Add(movement);
+        return movement;
+    }
+
     [PostgresFact]
     public async Task Contract_to_po_link_review_rejects_original_contract_preparer_and_executor()
     {
@@ -789,13 +831,23 @@ public sealed class ProcurementChangeOrderIntegrationTests
             QuantityOrdered = 10m, QuantityReceived = 3m, UnitCost = firstPoLine.UnitCost,
             LineTotal = 100m
         };
-        scenario.Context.PurchaseOrderLines.Add(secondPoLine);
-        scenario.Context.GoodsReceiptLines.Add(new GoodsReceiptLine
+        var secondReceiptLine = new GoodsReceiptLine
         {
             GoodsReceiptId = receipt.Id, PurchaseOrderLineId = secondPoLine.Id,
             InventoryItemId = scenario.InventoryItemId, QuantityReceived = 3m,
             UnitCost = firstPoLine.UnitCost
-        });
+        };
+        scenario.Context.PurchaseOrderLines.Add(secondPoLine);
+        scenario.Context.GoodsReceiptLines.Add(secondReceiptLine);
+        var inventoryAccountId = await scenario.Context.InventoryItems
+            .Where(x => x.Id == scenario.InventoryItemId).Select(x => x.AssetAccountId).SingleAsync();
+        var grniAccountId = await scenario.Context.GlAccounts
+            .Where(x => x.CompanyId == scenario.CompanyId && x.Code == "2105")
+            .Select(x => x.Id).SingleAsync();
+        var secondMovement = AddPostedGrnEvidence(scenario.Context, scenario.CompanyId,
+            scenario.InventoryItemId, receipt.WarehouseId, receipt.ReceiptDate, receipt.GrnNo,
+            3m, firstPoLine.UnitCost, inventoryAccountId, grniAccountId);
+        secondReceiptLine.InventoryMovementId = secondMovement.Id;
         await scenario.Context.SaveChangesAsync();
         var receiptLines = await scenario.Context.GoodsReceiptLines
             .Where(x => x.GoodsReceiptId == receipt.Id).OrderBy(x => x.Id).ToListAsync();
@@ -1211,7 +1263,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
         {
             CompanyId = companyId, Code = "5000", Name = "Cost of Sales", Type = GlAccountType.Expense
         };
-        context.GlAccounts.AddRange(assetAccount, cogsAccount);
+        var grniAccount = new GlAccount
+        {
+            CompanyId = companyId, Code = "2105", Name = "Goods received not invoiced", Type = GlAccountType.Liability
+        };
+        context.GlAccounts.AddRange(assetAccount, cogsAccount, grniAccount);
         var item = new InventoryItem
         {
             Id = inventoryItemId, CompanyId = companyId, Sku = "CO-ITEM-01",
@@ -1341,13 +1397,18 @@ public sealed class ProcurementChangeOrderIntegrationTests
                 CompanyId = companyId, GrnNo = "GRN-CO-001", PurchaseOrderId = poId,
                 ReceiptDate = new DateTime(2026, 12, 10)
             };
-            receipt.Lines.Add(new GoodsReceiptLine
+            var receiptLine = new GoodsReceiptLine
             {
                 PurchaseOrderLineId = poLineId, InventoryItemId = inventoryItemId,
                 QuantityReceived = receiptQuantity, UnitCost = 10m,
                 CreatedBy = Guid.NewGuid()
-            });
+            };
+            receipt.Lines.Add(receiptLine);
             context.GoodsReceipts.Add(receipt);
+            var movement = AddPostedGrnEvidence(context, companyId, inventoryItemId,
+                receipt.WarehouseId, receipt.ReceiptDate, receipt.GrnNo, receiptQuantity, 10m,
+                assetAccount.Id, grniAccount.Id);
+            receiptLine.InventoryMovementId = movement.Id;
             var line = await context.PurchaseOrderLines.SingleAsync(x => x.Id == poLineId);
             line.QuantityReceived = receiptQuantity;
             po.Status = PurchaseOrderStatus.Partial;

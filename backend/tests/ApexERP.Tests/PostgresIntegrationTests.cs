@@ -1178,6 +1178,11 @@ namespace ApexERP.Tests
             var taxCodeId = Guid.NewGuid();
             await using (var seed = db.NewContext(company))
             {
+                seed.Companies.Add(new Company
+                {
+                    Id = company, Name = "Tax settlement allocation company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
                 seed.GlAccounts.AddRange(accounts.Values);
                 seed.Customers.Add(new Customer { Id = customerId, CompanyId = company, Code = "C001", Name = "Test customer" });
                 seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = company, Code = "S001", Name = "Test supplier", WhtApplicable = true, WhtRate = 0.10m });

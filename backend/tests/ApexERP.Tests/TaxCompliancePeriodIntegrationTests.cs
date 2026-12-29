@@ -246,7 +246,8 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var wht = await tax.GenerateWhtReportAsync(companyId, start, endAtMidnight);
 
         Assert.Equal(15m, vat.OutputVat);
-        Assert.Equal(10, vat.Exceptions!.Count);
+        Assert.True(vat.Exceptions!.Count == 10,
+            "Expected 10 tax exceptions; actual: " + string.Join(" | ", vat.Exceptions));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-POSTED-WITHOUT-JOURNAL", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-MISMATCHED-JOURNAL-REFERENCE", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AR-DRAFT-JOURNAL", StringComparison.Ordinal));
