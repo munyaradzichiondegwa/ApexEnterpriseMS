@@ -33,11 +33,12 @@ namespace ApexERP.Application.Services
     /// </summary>
     public class CashFlowStatementService
     {
-        internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status);
+        internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status, DateTime? ReversalDate);
 
         internal static (decimal Amount, int UnsupportedCount) ResolveDepreciationAddBack(
             IReadOnlyList<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)> entries,
-            IReadOnlyDictionary<Guid, DepreciationJournalEvidence> journals)
+            IReadOnlyDictionary<Guid, DepreciationJournalEvidence> journals,
+            DateTime reportingPeriodEnd)
         {
             decimal amount = 0m;
             var unsupported = 0;
@@ -58,9 +59,19 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                // Reversed source journals are excluded without an exception because their
-                // equal-and-opposite posted reversal is already reflected in ledger profit.
-                if (journal.Status == JournalStatus.Reversed) continue;
+                // Preserve historical periods before a later reversal. Only suppress the
+                // add-back when the reversal is effective inside the requested report period.
+                if (journal.Status == JournalStatus.Reversed)
+                {
+                    if (!journal.ReversalDate.HasValue || journal.ReversalDate.Value.Date < journal.EntryDate.Date)
+                    {
+                        unsupported++;
+                        continue;
+                    }
+                    if (journal.ReversalDate.Value.Date <= reportingPeriodEnd.Date) continue;
+                    amount += entry.Amount;
+                    continue;
+                }
                 if (journal.Status != JournalStatus.Posted)
                 {
                     unsupported++;
@@ -119,17 +130,25 @@ namespace ApexERP.Application.Services
                 .ToListAsync(ct);
             var depreciationJournalIds = depreciationEntries.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
-            var depreciationJournals = depreciationJournalIds.Length == 0
-                ? new Dictionary<Guid, (DateTime Date, JournalSource Source, JournalStatus Status)>()
+            var depreciationJournalRows = depreciationJournalIds.Length == 0
+                ? new List<JournalEntry>()
                 : await _db.JournalEntries
-                    .Where(j => j.CompanyId == companyId && depreciationJournalIds.Contains(j.Id))
-                    .ToDictionaryAsync(j => j.Id,
-                        j => (j.EntryDate.Date, j.Source, j.Status), ct);
+                    .Where(j => j.CompanyId == companyId &&
+                        (depreciationJournalIds.Contains(j.Id) ||
+                         (j.ReversalOfId.HasValue && depreciationJournalIds.Contains(j.ReversalOfId.Value))))
+                    .ToListAsync(ct);
+            var depreciationJournals = depreciationJournalRows
+                .Where(j => depreciationJournalIds.Contains(j.Id))
+                .ToDictionary(j => j.Id, j => new DepreciationJournalEvidence(
+                    j.EntryDate.Date, j.Source, j.Status,
+                    depreciationJournalRows.Where(reversal => reversal.ReversalOfId == j.Id &&
+                            reversal.CompanyId == companyId && reversal.Status == JournalStatus.Posted)
+                        .Select(reversal => (DateTime?)reversal.EntryDate.Date).OrderBy(date => date).FirstOrDefault()));
 
             var depreciationResolution = ResolveDepreciationAddBack(
                 depreciationEntries.Select(x => (x.Amount, x.PeriodDate, x.JournalEntryId)).ToList(),
-                depreciationJournals.ToDictionary(x => x.Key,
-                    x => new DepreciationJournalEvidence(x.Value.Date, x.Value.Source, x.Value.Status)));
+                depreciationJournals,
+                periodEnd);
             var depreciationCharge = depreciationResolution.Amount;
             var unsupportedDepreciationCount = depreciationResolution.UnsupportedCount;
             if (unsupportedDepreciationCount > 0)
