@@ -186,7 +186,11 @@ export default function ReportsPage() {
     } else if (tab === "equity" && equity) {
       equity.accounts.forEach((line: any) => rows.push({ section: "Changes in Equity", name: line.accountName, amount: line.closingBalance, details: `Opening ${line.openingBalance}; profit ${line.profitForPeriod}; OCI ${line.ociMovement}; dividends ${line.dividendsDeclared}; share capital ${line.shareCapitalMovement}; other ${line.otherMovement}` }));
     } else if (tab === "cashflow" && cashFlow) {
-      rows.push({ section: "Operating Activities", name: "Net Profit", amount: cashFlow.netProfit });
+      rows.push({
+        section: "Operating Activities",
+        name: cashFlow.operatingProfitStartingPointLabel || "Profit or loss",
+        amount: cashFlow.operatingProfitStartingPoint ?? cashFlow.netProfit,
+      });
       cashFlow.operatingAdjustments.forEach((line: any) => rows.push({ section: "Operating Activities", name: line.label, amount: line.amount }));
       cashFlow.investingActivities.forEach((line: any) => rows.push({ section: "Investing Activities", name: line.label, amount: line.amount }));
       cashFlow.financingActivities.forEach((line: any) => rows.push({ section: "Financing Activities", name: line.label, amount: line.amount }));
