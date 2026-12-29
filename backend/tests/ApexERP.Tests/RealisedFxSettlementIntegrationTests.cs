@@ -70,16 +70,15 @@ public sealed class RealisedFxSettlementIntegrationTests
             ctx, company, ar, ai, true, 100m, 40m, 105m, date, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => FxSettlementPosting.OriginalCarryingAsync(
             ctx, company, ap, pi, false, 100m, 40m, 105m, date, CancellationToken.None));
-        // AP payment must reject source control lines that have lost project attribution,
-        // even where the invoice header and nominal control balance still match.
-        var sourceApJournal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync(x => x.Id == pj);
-        var sourceApControl = sourceApJournal.Lines.Single(x => x.GlAccountId == ap);
-        sourceApControl.ProjectId = null;
+        // A project-attributed source journal must not be settled after the AP
+        // subledger header loses that project attribution.
+        var sourceApInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == pi);
+        sourceApInvoice.ProjectId = null;
         await ctx.SaveChangesAsync();
         await Assert.ThrowsAsync<InvalidOperationException>(() => aps.PayAndAllocateAsync(
             company, supplier, date, "EUR", 40m, PaymentMethod.BankTransfer,
             bank, ap, new Dictionary<Guid, decimal> { [pi] = 40m }));
-        sourceApControl.ProjectId = projectId;
+        sourceApInvoice.ProjectId = projectId;
         await ctx.SaveChangesAsync();
 
         // First partial settlement uses the invoice-date rate; the final settlement
