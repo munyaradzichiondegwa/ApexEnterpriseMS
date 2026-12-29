@@ -114,13 +114,14 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Inventory_historical_value_uses_dated_movement_costs_instead_of_current_stock_register()
+    public async Task Inventory_historical_value_uses_dated_movements_and_nrv_write_downs_instead_of_current_stock_register()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid(); var inventoryAccountId = Guid.NewGuid();
-        var offsetAccountId = Guid.NewGuid(); var itemId = Guid.NewGuid();
-        var receiptJournalId = Guid.NewGuid();
-        var asOf = new DateTime(2026, 12, 10);
+        var offsetAccountId = Guid.NewGuid(); var expenseAccountId = Guid.NewGuid(); var itemId = Guid.NewGuid();
+        var receiptJournalId = Guid.NewGuid(); var nrvJournalId = Guid.NewGuid();
+        var assessmentId = Guid.NewGuid();
+        var asOf = new DateTime(2026, 12, 10); var nrvDate = asOf.AddDays(-3);
         await using (var seed = db.NewContext(companyId))
         {
             seed.Companies.Add(new Company { Id = companyId, Name = "Historical inventory movement valuation",
@@ -129,26 +130,48 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
                 new GlAccount { Id = inventoryAccountId, CompanyId = companyId, Code = "1300",
                     Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "2100",
-                    Name = "GRNI", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+                    Name = "GRNI", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100",
+                    Name = "Inventory write-down expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.InventoryItems.Add(new InventoryItem { Id = itemId, CompanyId = companyId, Sku = "HIST-AVCO-001",
                 Name = "Historical AVCO stock", CreatedAt = asOf.AddDays(-10), ValuationMethod = ValuationMethod.AVCO,
                 AssetAccountId = inventoryAccountId, CogsAccountId = Guid.NewGuid(),
-                QuantityOnHand = 6m, AverageCost = 5m, IsActive = true });
-            seed.JournalEntries.Add(new JournalEntry { Id = receiptJournalId, CompanyId = companyId,
-                EntryNo = "HIST-INV-RECEIPT", EntryDate = asOf.AddDays(-5), Source = JournalSource.Procurement,
-                Reference = "HIST-INV-RECEIPT", Status = JournalStatus.Posted,
-                Lines = new List<JournalLine>
-                {
-                    new() { GlAccountId = inventoryAccountId, Debit = 50m, BaseDebit = 50m, Currency = "USD", ExchangeRate = 1m },
-                    new() { GlAccountId = offsetAccountId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m }
-                }});
+                QuantityOnHand = 6m, AverageCost = 4.5m, IsActive = true });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = receiptJournalId, CompanyId = companyId,
+                    EntryNo = "HIST-INV-RECEIPT", EntryDate = asOf.AddDays(-5), Source = JournalSource.Procurement,
+                    Reference = "HIST-INV-RECEIPT", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = inventoryAccountId, Debit = 50m, BaseDebit = 50m, Currency = "USD", ExchangeRate = 1m },
+                        new() { GlAccountId = offsetAccountId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m }
+                    }},
+                new JournalEntry { Id = nrvJournalId, CompanyId = companyId,
+                    EntryNo = "HIST-INV-NRV", EntryDate = nrvDate, Source = JournalSource.Inventory,
+                    Reference = $"INV-NrvWriteDown-{assessmentId.ToString("N")[..8]}", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = expenseAccountId, Debit = 5m, BaseDebit = 5m, Currency = "USD", ExchangeRate = 1m },
+                        new() { GlAccountId = inventoryAccountId, Credit = 5m, BaseCredit = 5m, Currency = "USD", ExchangeRate = 1m }
+                    }});
+            seed.InventoryNrvAssessments.Add(new InventoryNrvAssessment
+            {
+                Id = assessmentId, CompanyId = companyId, InventoryItemId = itemId, AssessmentDate = nrvDate,
+                Quantity = 10m, UnitCost = 5m, EstimatedSellingPrice = 4.5m, CostsToSell = 0m,
+                NetRealisableValue = 4.5m, WriteDownAmount = 5m, Kind = "NrvWriteDown",
+                Reason = "Historical NRV reduction", Status = "Posted", JournalEntryId = nrvJournalId,
+                WriteDownExpenseAccountId = expenseAccountId
+            });
             seed.InventoryMovements.AddRange(
                 new InventoryMovement { CompanyId = companyId, InventoryItemId = itemId,
                     MovementDate = asOf.AddDays(-5), MovementType = MovementType.GRN, Quantity = 10m,
                     UnitCost = 5m, Reference = "HIST-INV-RECEIPT", JournalEntryId = receiptJournalId },
                 new InventoryMovement { CompanyId = companyId, InventoryItemId = itemId,
+                    MovementDate = nrvDate, MovementType = MovementType.Adjustment, Quantity = 0m,
+                    UnitCost = 4.5m, Reference = "NrvWriteDown", JournalEntryId = nrvJournalId },
+                new InventoryMovement { CompanyId = companyId, InventoryItemId = itemId,
                     MovementDate = asOf.AddDays(5), MovementType = MovementType.Sale, Quantity = -4m,
-                    UnitCost = 5m, Reference = "POST-PERIOD-ISSUE" });
+                    UnitCost = 4.5m, Reference = "POST-PERIOD-ISSUE" });
             await seed.SaveChangesAsync();
         }
 
@@ -156,9 +179,10 @@ public sealed class HistoricalSubledgerReconciliationIntegrationTests
         var run = await CreateService(context).RunAsync(companyId, "Inventory", asOf, Guid.NewGuid());
 
         Assert.Equal("Reconciled", run.Status);
-        Assert.Equal(50m, run.SubledgerTotal);
-        Assert.Equal(50m, run.GlTotal);
+        Assert.Equal(45m, run.SubledgerTotal);
+        Assert.Equal(45m, run.GlTotal);
         Assert.Contains("historical", run.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("NRV", run.Explanation, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("not reconstructed", run.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 

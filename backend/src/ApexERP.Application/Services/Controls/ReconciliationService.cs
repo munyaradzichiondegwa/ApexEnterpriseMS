@@ -140,6 +140,144 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         // GL balance helper
         // ---------------------------------------------------------------------------------------------
+        private async Task<(decimal Balance, int ExceptionCount, string Explanation)> ReconstructHistoricalFixedAssetNbvAsync(
+            Guid companyId, IReadOnlyList<FixedAsset> assetsExistingByAsOf,
+            IReadOnlyList<FixedAsset> assetsActiveAtAsOf, DateTime endExclusive, CancellationToken ct)
+        {
+            if (assetsExistingByAsOf.Count == 0)
+                return (0m, 0, "No fixed asset had been acquired by the selected as-of date; historical NBV is zero and every configured asset-cost and accumulated-depreciation control account is still checked.");
+
+            var lifecycle = await new FixedAssetService(_db, _gl).GetLifecycleReconciliationAsync(companyId, ct);
+            var lifecycleByAsset = lifecycle.Rows.ToDictionary(x => x.AssetId);
+            var assetIds = assetsExistingByAsOf.Select(x => x.Id).ToArray();
+            var depreciationEntries = await _db.DepreciationEntries.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                .ToListAsync(ct);
+            var revaluations = await _db.AssetRevaluations.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                .ToListAsync(ct);
+            var impairments = await _db.ImpairmentAssessments.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId) && x.Status == "Posted")
+                .ToListAsync(ct);
+            var allocations = await _db.FixedAssetComponentAllocations.AsNoTracking()
+                .Where(x => x.CompanyId == companyId &&
+                    (assetIds.Contains(x.ParentAssetId) || assetIds.Contains(x.ComponentAssetId)))
+                .ToListAsync(ct);
+
+            var acquisitionLineIds = assetsExistingByAsOf.Where(x => x.AcquisitionJournalLineId.HasValue)
+                .Select(x => x.AcquisitionJournalLineId!.Value).Distinct().ToArray();
+            var acquisitionSources = acquisitionLineIds.Length == 0
+                ? new List<(Guid LineId, Guid JournalId, Guid GlAccountId, decimal BaseDebit, decimal BaseCredit, JournalStatus Status, Guid? ReversalOfId)>()
+                : (await (from line in _db.JournalLines.AsNoTracking()
+                          join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                          where journal.CompanyId == companyId && acquisitionLineIds.Contains(line.Id)
+                          select new
+                          {
+                              LineId = line.Id, JournalId = line.JournalEntryId, line.GlAccountId,
+                              line.BaseDebit, line.BaseCredit, journal.Status, journal.ReversalOfId
+                          }).ToListAsync(ct))
+                    .Select(x => (x.LineId, x.JournalId, x.GlAccountId, x.BaseDebit, x.BaseCredit, x.Status, x.ReversalOfId))
+                    .ToList();
+            var acquisitionSourceByLine = acquisitionSources.ToDictionary(x => x.LineId);
+            var acquisitionJournalIds = acquisitionSources.Select(x => x.JournalId).Distinct().ToArray();
+            var acquisitionJournals = acquisitionJournalIds.Length == 0
+                ? new Dictionary<Guid, JournalEntry>()
+                : await _db.JournalEntries.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && acquisitionJournalIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+
+            var exceptions = 0;
+            var balance = 0m;
+            var activeAssetIds = assetsActiveAtAsOf.Select(x => x.Id).ToHashSet();
+            foreach (var asset in assetsExistingByAsOf)
+            {
+                if (!lifecycleByAsset.TryGetValue(asset.Id, out var lifecycleRow) ||
+                    !lifecycleRow.JournalEvidenceComplete || !lifecycleRow.DisposalEvidenceComplete ||
+                    !lifecycleRow.ChronologyValid)
+                    exceptions++;
+
+                var initialNbv = 0m;
+                if (asset.AcquisitionJournalLineId.HasValue)
+                {
+                    var lineId = asset.AcquisitionJournalLineId.Value;
+                    if (!acquisitionSourceByLine.TryGetValue(lineId, out var source) ||
+                        !acquisitionJournals.TryGetValue(source.JournalId, out var sourceJournal) ||
+                        source.Status != JournalStatus.Posted || source.ReversalOfId.HasValue)
+                    {
+                        exceptions++;
+                    }
+                    else
+                    {
+                        var sourceLine = sourceJournal.Lines.SingleOrDefault(x => x.Id == lineId);
+                        if (sourceLine == null || asset.Category == null ||
+                            sourceLine.GlAccountId != asset.Category.AssetAccountId ||
+                            sourceLine.BaseDebit <= 0m || sourceLine.BaseCredit != 0m)
+                        {
+                            exceptions++;
+                        }
+                        else
+                        {
+                            var openingAccumulatedDepreciation = sourceJournal.Lines
+                                .Where(x => x.GlAccountId == asset.Category.AccumulatedDepreciationAccountId)
+                                .Sum(x => x.BaseCredit - x.BaseDebit);
+                            initialNbv = sourceLine.BaseDebit - openingAccumulatedDepreciation;
+                        }
+                    }
+                }
+                else if (!asset.ParentAssetId.HasValue ||
+                    !allocations.Any(x => x.ComponentAssetId == asset.Id && x.Status == "Posted"))
+                {
+                    exceptions++;
+                }
+
+                decimal ComponentMovement(DateTime? beforeExclusive)
+                {
+                    return allocations.Where(x => x.Status == "Posted" &&
+                        (!beforeExclusive.HasValue || x.AllocationDate < beforeExclusive.Value) &&
+                        (x.ParentAssetId == asset.Id || x.ComponentAssetId == asset.Id))
+                        .Sum(x =>
+                        {
+                            var carryingValue = x.AllocatedCost - x.AllocatedAccumulatedDepreciation +
+                                x.AllocatedRevaluationSurplus;
+                            return x.ComponentAssetId == asset.Id ? carryingValue : -carryingValue;
+                        });
+                }
+
+                var historicalDepreciation = depreciationEntries.Where(x =>
+                    x.FixedAssetId == asset.Id && x.PeriodDate < endExclusive).Sum(x => x.Amount);
+                var historicalRevaluation = revaluations.Where(x =>
+                    x.FixedAssetId == asset.Id && x.RevaluationDate < endExclusive)
+                    .Sum(x => x.SurplusAmount);
+                var historicalImpairment = impairments.Where(x =>
+                    x.FixedAssetId == asset.Id && x.AssessmentDate < endExclusive).Sum(x => x.ImpairmentLoss);
+                var historicalNbv = initialNbv + historicalRevaluation - historicalDepreciation -
+                    historicalImpairment + ComponentMovement(endExclusive);
+
+                if (asset.Status == AssetStatus.Active)
+                {
+                    var currentExpectedNbv = initialNbv +
+                        revaluations.Where(x => x.FixedAssetId == asset.Id).Sum(x => x.SurplusAmount) -
+                        depreciationEntries.Where(x => x.FixedAssetId == asset.Id).Sum(x => x.Amount) -
+                        impairments.Where(x => x.FixedAssetId == asset.Id).Sum(x => x.ImpairmentLoss) +
+                        ComponentMovement(null);
+                    if (Math.Abs(currentExpectedNbv - asset.CurrentNbv) > Tolerance)
+                        exceptions++;
+                }
+
+                if (activeAssetIds.Contains(asset.Id))
+                {
+                    if (historicalNbv < -Tolerance || historicalNbv + Tolerance < asset.ResidualValue)
+                        exceptions++;
+                    balance += historicalNbv;
+                }
+            }
+
+            var explanation = $"Historical fixed-asset NBV reconstructed from immutable acquisition-source debits and dated depreciation, revaluation, impairment and posted component-transfer events; assets acquired by period end: {assetsExistingByAsOf.Count}; assets active at period end: {assetsActiveAtAsOf.Count}; reconstructed NBV: {balance:0.00}; lifecycle/source/current-register exceptions: {exceptions}. Assets disposed on or before period end are excluded only after their disposal journal evidence and event chronology validate.";
+            if (exceptions > 0)
+                explanation += " The historical reconciliation remains blocked until missing acquisition, lifecycle, disposal, component-transfer or current-register evidence is corrected.";
+            return (balance, exceptions, explanation);
+        }
+
         public async Task<decimal> GlDebitBalanceAsync(Guid companyId, IReadOnlyCollection<Guid> accountIds, DateTime asOf, CancellationToken ct = default)
         {
             if (accountIds.Count == 0) return 0m;
@@ -1380,6 +1518,7 @@ namespace ApexERP.Application.Services
                 case "Inventory":
                 {
                     var items = await _db.InventoryItems.Where(i => i.CompanyId == companyId).ToListAsync(ct);
+                    var itemIds = items.Select(x => x.Id).ToArray();
                     var fifoItemIds = items.Where(i => i.ValuationMethod == ValuationMethod.FIFO).Select(i => i.Id).ToList();
                     var fifoLayers = fifoItemIds.Count == 0
                         ? new List<InventoryCostLayer>()
@@ -1399,16 +1538,30 @@ namespace ApexERP.Application.Services
                             ? Math.Abs(fifoLayerQuantities.GetValueOrDefault(item.Id) - item.QuantityOnHand) > 0.0001m
                             : item.QuantityOnHand > 0m && item.AverageCost <= 0m));
 
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var historicalInventoryAsOf = asOf.Date < DateTime.UtcNow.Date;
+                    var currentMovementByItemRows = await _db.InventoryMovements
+                        .Where(x => x.CompanyId == companyId)
+                        .GroupBy(x => x.InventoryItemId)
+                        .Select(x => new { InventoryItemId = x.Key, Quantity = x.Sum(y => y.Quantity) })
+                        .ToListAsync(ct);
+                    var currentMovementByLocationRows = await _db.InventoryMovements
+                        .Where(x => x.CompanyId == companyId)
+                        .GroupBy(x => new { x.InventoryItemId, x.WarehouseId })
+                        .Select(x => new { x.Key.InventoryItemId, x.Key.WarehouseId, Quantity = x.Sum(y => y.Quantity) })
+                        .ToListAsync(ct);
                     var movementRows = await _db.InventoryMovements.Where(x =>
-                        x.CompanyId == companyId && x.MovementDate < ReportingDates.EndExclusive(asOf))
-                        .Select(x => new { x.InventoryItemId, x.WarehouseId, x.Quantity }).ToListAsync(ct);
+                        x.CompanyId == companyId && x.MovementDate < endExclusive)
+                        .Select(x => new { x.Id, x.InventoryItemId, x.WarehouseId, x.MovementDate,
+                            x.MovementType, x.Quantity, x.UnitCost, x.Reference, x.JournalEntryId })
+                        .ToListAsync(ct);
                     var lotBalances = await _db.InventoryLotBalances.Where(x => x.CompanyId == companyId)
                         .Select(x => new { x.InventoryItemId, x.WarehouseId, x.LotNumber, x.SerialNumber,
                             x.ExpiryDate, x.QuantityOnHand, x.IsQuarantined }).ToListAsync(ct);
-                    var movementByItem = movementRows.GroupBy(x => x.InventoryItemId)
-                        .ToDictionary(x => x.Key, x => x.Sum(y => y.Quantity));
-                    var movementByLocation = movementRows.GroupBy(x => (x.InventoryItemId, x.WarehouseId))
-                        .ToDictionary(x => x.Key, x => x.Sum(y => y.Quantity));
+                    var movementByItem = currentMovementByItemRows
+                        .ToDictionary(x => x.InventoryItemId, x => x.Quantity);
+                    var movementByLocation = currentMovementByLocationRows
+                        .ToDictionary(x => (x.InventoryItemId, x.WarehouseId), x => x.Quantity);
                     var lotByLocation = lotBalances.GroupBy(x => (x.InventoryItemId, x.WarehouseId))
                         .ToDictionary(x => x.Key, x => x.Sum(y => y.QuantityOnHand));
                     var fifoByLocation = fifoLayers.GroupBy(x => (x.InventoryItemId, x.WarehouseId))
@@ -1444,17 +1597,13 @@ namespace ApexERP.Application.Services
                     });
                     var inventoryControlExceptionCount = movementExceptionCount + lotLocationExceptionCount +
                         fifoLocationExceptionCount + traceabilityExceptionCount;
-                    var historicalInventoryAsOf = asOf.Date < DateTime.UtcNow.Date;
-                    var historicalInventoryEvidenceExists = movementRows.Count > 0 || fifoLayers.Count > 0 ||
-                        items.Any(item => item.CreatedAt < ReportingDates.EndExclusive(asOf));
+                    var historicalInventoryEvidenceExists = movementRows.Count > 0 ||
+                        items.Any(item => item.CreatedAt < endExclusive);
                     if (historicalInventoryAsOf && !historicalInventoryEvidenceExists)
                     {
-                        // No inventory item, dated movement or cost layer existed by the
-                        // requested period end. Later stock is excluded; mapped GL controls
-                        // are still checked so an unlinked opening balance cannot be hidden.
                         sub = 0m;
                         hasBlockingExceptions = false;
-                        basis = $"No inventory items, movements or cost layers existed on or before {asOf:yyyy-MM-dd}; historical inventory quantity and value are zero. Future current-register, cost-layer and lot balances are excluded. Mapped GL control accounts are still checked.";
+                        basis = $"No inventory items or dated movements existed on or before {asOf:yyyy-MM-dd}; historical inventory quantity and value are zero. Future current-register, cost-layer and lot balances are excluded. Mapped GL control accounts are still checked.";
                     }
                     else
                     {
@@ -1462,8 +1611,104 @@ namespace ApexERP.Application.Services
                         basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; valuation exceptions: {valuationExceptionCount}; movement-ledger exceptions: {movementExceptionCount}; warehouse/lot balance exceptions: {lotLocationExceptionCount}; FIFO location exceptions: {fifoLocationExceptionCount}; traceability/quarantine exceptions: {traceabilityExceptionCount}.";
                         if (historicalInventoryAsOf)
                         {
-                            hasBlockingExceptions = true;
-                            basis += " Historical inventory valuation is not reconstructed from dated movements; the current stock register cannot support a historical as-of reconciliation.";
+                            var nrvAssessments = itemIds.Length == 0
+                                ? new List<InventoryNrvAssessment>()
+                                : await _db.InventoryNrvAssessments.AsNoTracking()
+                                    .Where(x => x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
+                                        x.AssessmentDate < endExclusive && x.Status == "Posted")
+                                    .OrderBy(x => x.AssessmentDate).ThenBy(x => x.Id).ToListAsync(ct);
+                            var nrvWriteDowns = nrvAssessments.Where(x => x.Kind != "WriteOff")
+                                .Sum(x => x.WriteDownAmount);
+                            var nrvJournalIds = nrvAssessments.Where(x => x.JournalEntryId.HasValue)
+                                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+                            var nrvJournals = nrvJournalIds.Length == 0
+                                ? new List<JournalEntry>()
+                                : await _db.JournalEntries.Include(x => x.Lines)
+                                    .Where(x => x.CompanyId == companyId &&
+                                        (nrvJournalIds.Contains(x.Id) ||
+                                         (x.ReversalOfId.HasValue && nrvJournalIds.Contains(x.ReversalOfId.Value))))
+                                    .ToListAsync(ct);
+                            var nrvJournalById = nrvJournals.ToDictionary(x => x.Id);
+                            var nrvReversalsByOriginal = nrvJournals.Where(x => x.ReversalOfId.HasValue)
+                                .GroupBy(x => x.ReversalOfId!.Value)
+                                .ToDictionary(x => x.Key, x => x.ToList());
+                            var nrvSourceExceptionCount = 0;
+                            var nrvMovementExceptionCount = 0;
+                            foreach (var assessment in nrvAssessments.Where(x => x.WriteDownAmount > 0m))
+                            {
+                                if (!assessment.JournalEntryId.HasValue ||
+                                    !nrvJournalById.TryGetValue(assessment.JournalEntryId.Value, out var journal))
+                                {
+                                    nrvSourceExceptionCount++;
+                                }
+                                else
+                                {
+                                    var item = itemById.GetValueOrDefault(assessment.InventoryItemId);
+                                    var expenseLines = journal.Lines.Where(x =>
+                                        x.GlAccountId == assessment.WriteDownExpenseAccountId &&
+                                        x.BaseDebit == assessment.WriteDownAmount && x.BaseCredit == 0m).ToList();
+                                    var inventoryLines = item == null ? new List<JournalLine>() : journal.Lines.Where(x =>
+                                        x.GlAccountId == item.AssetAccountId && x.BaseDebit == 0m &&
+                                        x.BaseCredit == assessment.WriteDownAmount).ToList();
+                                    var exactJournal = journal.CompanyId == companyId &&
+                                        journal.Source == JournalSource.Inventory &&
+                                        journal.Reference == $"INV-{assessment.Kind}-{assessment.Id.ToString("N")[..8]}" &&
+                                        journal.EntryDate.Date == assessment.AssessmentDate.Date &&
+                                        journal.Status is JournalStatus.Posted or JournalStatus.Reversed &&
+                                        journal.Lines.Count == 2 && expenseLines.Count == 1 &&
+                                        inventoryLines.Count == 1 &&
+                                        journal.Lines.Sum(x => x.BaseDebit) == journal.Lines.Sum(x => x.BaseCredit);
+                                    if (!exactJournal) nrvSourceExceptionCount++;
+                                    if (journal.Status == JournalStatus.Reversed &&
+                                        (!nrvReversalsByOriginal.TryGetValue(journal.Id, out var reversals) ||
+                                         !reversals.Any(x => x.Status == JournalStatus.Posted)))
+                                        nrvSourceExceptionCount++;
+                                    if (nrvReversalsByOriginal.TryGetValue(journal.Id, out var reversalRows) &&
+                                        reversalRows.Any(x => x.Status == JournalStatus.Posted &&
+                                            x.EntryDate.Date < endExclusive))
+                                        nrvSourceExceptionCount++;
+                                }
+
+                                var expectedQuantity = assessment.Kind == "WriteOff" ? -assessment.Quantity : 0m;
+                                var matchingMovement = movementRows.Any(x =>
+                                    x.MovementType == MovementType.Adjustment &&
+                                    x.JournalEntryId == assessment.JournalEntryId &&
+                                    x.Reference == assessment.Kind &&
+                                    Math.Abs(x.Quantity - expectedQuantity) <= quantityTolerance);
+                                if (!matchingMovement) nrvMovementExceptionCount++;
+                            }
+
+                            var unmatchedZeroQuantityAdjustments = movementRows.Count(x =>
+                                x.MovementType == MovementType.Adjustment &&
+                                Math.Abs(x.Quantity) <= quantityTolerance &&
+                                !nrvAssessments.Any(a => a.JournalEntryId == x.JournalEntryId &&
+                                    a.Kind == x.Reference && a.WriteDownAmount > 0m));
+                            var historicalQuantityByItem = movementRows.GroupBy(x => x.InventoryItemId)
+                                .ToDictionary(x => x.Key, x => x.Sum(y => y.Quantity));
+                            var negativeHistoricalQuantityCount = historicalQuantityByItem.Count(x =>
+                                x.Value < -quantityTolerance);
+                            var invalidHistoricalMovementCount = movementRows.Count(x => x.UnitCost < 0m) +
+                                unmatchedZeroQuantityAdjustments + nrvSourceExceptionCount + nrvMovementExceptionCount;
+                            var trackedHistoricalItemCount = trackedItemIds.Count(id =>
+                                movementRows.Any(x => x.InventoryItemId == id));
+                            var unlinkedCurrentQuantityCount = items.Count(item =>
+                                Math.Abs(item.QuantityOnHand) > quantityTolerance &&
+                                !movementByItem.ContainsKey(item.Id));
+                            var historicalMovementValue = movementRows.Sum(x => x.Quantity * x.UnitCost) -
+                                nrvWriteDowns;
+                            sub = historicalMovementValue;
+                            hasBlockingExceptions = hasBlockingExceptions ||
+                                invalidHistoricalMovementCount > 0 || negativeHistoricalQuantityCount > 0 ||
+                                trackedHistoricalItemCount > 0 || unlinkedCurrentQuantityCount > 0 ||
+                                historicalMovementValue < -Tolerance;
+                            basis = $"Historical inventory carrying value reconstructed from dated signed movements at their recorded issue/receipt costs, less posted NRV and obsolescence write-downs; as-of movements: {movementRows.Count}; NRV write-downs: {nrvWriteDowns:0.00}; historical value: {historicalMovementValue:0.00}; valuation exceptions: {valuationExceptionCount}; current movement exceptions: {movementExceptionCount}; historical invalid/unlinked movement exceptions: {invalidHistoricalMovementCount}; negative historical item quantities: {negativeHistoricalQuantityCount}; traceable items requiring lot/serial/expiry history: {trackedHistoricalItemCount}.";
+                            if (trackedHistoricalItemCount > 0)
+                                basis += " Historical lot/serial/expiry balances cannot be certified from mutable current lot balances; traceable inventory remains blocked until dated lot/serial issue history is available.";
+                            if (unlinkedCurrentQuantityCount > 0)
+                                basis += " One or more current stock balances have no movement-ledger source.";
+                            if (nrvSourceExceptionCount > 0 || nrvMovementExceptionCount > 0 ||
+                                unmatchedZeroQuantityAdjustments > 0)
+                                basis += " NRV/obsolescence value adjustments do not have exact dated assessment, movement and journal evidence.";
                         }
                         if (valuationExceptionCount > 0 || inventoryControlExceptionCount > 0)
                             basis += " The reconciliation is blocked until valuation, movement, warehouse, FIFO and traceability exceptions are resolved.";
@@ -1474,9 +1719,9 @@ namespace ApexERP.Application.Services
                 }
                 case "FixedAssets":
                 {
-                    var assets = await _db.FixedAssets.Include(asset => asset.Category)
-                        .Where(asset => asset.CompanyId == companyId && asset.Status == AssetStatus.Active)
-                        .ToListAsync(ct);
+                    var allAssets = await _db.FixedAssets.Include(asset => asset.Category)
+                        .Where(asset => asset.CompanyId == companyId).ToListAsync(ct);
+                    var activeAssets = allAssets.Where(asset => asset.Status == AssetStatus.Active).ToList();
                     var categories = await _db.AssetCategories.AsNoTracking()
                         .Where(category => category.CompanyId == companyId).ToListAsync(ct);
                     var cost = categories.Select(category => category.AssetAccountId).Distinct().ToList();
@@ -1490,34 +1735,38 @@ namespace ApexERP.Application.Services
                     var invalidCategoryAccounts = categoryAccounts.Count != categoryAccountIds.Count ||
                         categoryAccounts.Any(account => account.Type != GlAccountType.Asset ||
                             !account.IsActive || !account.IsPostable);
-                    if (invalidCategoryAccounts || assets.Any(asset =>
+                    var historicalAsOf = asOf.Date < DateTime.UtcNow.Date;
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var assetsExistingByAsOf = historicalAsOf
+                        ? allAssets.Where(asset => asset.AcquisitionDate < endExclusive).ToList()
+                        : activeAssets;
+                    var assetsActiveAtAsOf = historicalAsOf
+                        ? assetsExistingByAsOf.Where(asset =>
+                            !asset.DisposalDate.HasValue || asset.DisposalDate.Value >= endExclusive).ToList()
+                        : activeAssets;
+                    if (invalidCategoryAccounts || assetsExistingByAsOf.Any(asset =>
                         asset.Category == null || asset.Category.CompanyId != companyId))
                         hasBlockingExceptions = true;
 
-                    var endExclusive = ReportingDates.EndExclusive(asOf);
-                    var assetsActiveAtAsOf = asOf.Date < DateTime.UtcNow.Date
-                        ? await _db.FixedAssets.AsNoTracking().CountAsync(asset =>
-                            asset.CompanyId == companyId && asset.AcquisitionDate < endExclusive &&
-                            (!asset.DisposalDate.HasValue || asset.DisposalDate.Value >= endExclusive), ct)
-                        : assets.Count;
-                    var historicalAsOf = asOf.Date < DateTime.UtcNow.Date;
-                    sub = historicalAsOf && assetsActiveAtAsOf == 0
-                        ? 0m
-                        : assets.Sum(asset => asset.CurrentNbv);
+                    if (historicalAsOf)
+                    {
+                        var historical = await ReconstructHistoricalFixedAssetNbvAsync(
+                            companyId, assetsExistingByAsOf, assetsActiveAtAsOf, endExclusive, ct);
+                        sub = historical.Balance;
+                        hasBlockingExceptions = hasBlockingExceptions || historical.ExceptionCount > 0;
+                        basis = historical.Explanation;
+                    }
+                    else
+                    {
+                        sub = activeAssets.Sum(asset => asset.CurrentNbv);
+                        basis = "Net book value of active fixed assets against all company asset-category cost less accumulated-depreciation control accounts.";
+                    }
                     gl = await GlDebitBalanceAsync(companyId, cost, asOf, ct) +
                         await GlDebitBalanceAsync(companyId, depreciation, asOf, ct);
-                    basis = historicalAsOf && assetsActiveAtAsOf == 0
-                        ? "No fixed asset was active at the selected as-of date; the zero historical asset subledger is checked against every configured asset-cost and accumulated-depreciation control account."
-                        : "Net book value of active fixed assets against all company asset-category cost less accumulated-depreciation control accounts.";
-                    if (historicalAsOf && assetsActiveAtAsOf > 0)
-                    {
-                        hasBlockingExceptions = true;
-                        basis += " Historical NBV is not reconstructed from dated acquisition, depreciation, revaluation, impairment, component-allocation and disposal events; current NBV cannot support this historical as-of reconciliation.";
-                    }
                     if (invalidCategoryAccounts)
                         basis += " One or more asset-category control-account mappings are missing, inactive, non-postable or not same-company Asset accounts.";
-                    if (assets.Any(asset => asset.Category == null || asset.Category.CompanyId != companyId))
-                        basis += " One or more active assets have no valid same-company category.";
+                    if (assetsExistingByAsOf.Any(asset => asset.Category == null || asset.Category.CompanyId != companyId))
+                        basis += " One or more assets existing by the selected date have no valid same-company category.";
                     break;
                 }
                 case "Payroll":
