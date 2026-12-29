@@ -19,6 +19,7 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var accumulated = Guid.NewGuid();
         var expense = Guid.NewGuid();
         var bank = Guid.NewGuid();
+        var bankRegister = Guid.NewGuid();
         var line = Guid.NewGuid();
         var journal = Guid.NewGuid();
         var period = Guid.NewGuid();
@@ -32,7 +33,13 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
                 new GlAccount { Id = cost, CompanyId = company, Code = "1500", Name = "Cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = accumulated, CompanyId = company, Code = "1590", Name = "Accumulated", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expense, CompanyId = company, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true });
+                new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true });
+            seed.BankAccounts.Add(new BankAccount
+            {
+                Id = bankRegister, CompanyId = company, Name = "Disposal proceeds bank",
+                AccountNo = "FA-DISPOSAL-001", BankName = "Test Bank", Currency = "USD",
+                GlAccountId = bank
+            });
             seed.AssetCategories.Add(new AssetCategory { Id = category, CompanyId = company, Name = "Plant", AssetAccountId = cost, AccumulatedDepreciationAccountId = accumulated, DepreciationExpenseAccountId = expense, DefaultUsefulLifeMonths = 60 });
             seed.JournalEntries.Add(new JournalEntry { Id = journal, CompanyId = company, EntryNo = "ACQ-1", EntryDate = date, PeriodId = period, Source = JournalSource.Assets, Reference = "FA-1", Status = JournalStatus.Posted,
                 Lines = new List<JournalLine> {
@@ -66,6 +73,13 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         Assert.Contains(disposal.Lines, x => x.GlAccountId == bank && x.BaseDebit == 80m);
         Assert.Contains(disposal.Lines, x => x.GlAccountId == cost && x.BaseCredit == 100m);
         Assert.Contains(disposal.Lines, x => x.GlAccountId == expense && x.BaseDebit == 20m);
+        var bankMovement = await ctx.BankTransactions.SingleAsync(x =>
+            x.CompanyId == company && x.JournalEntryId == disposal.Id);
+        Assert.Equal(bankRegister, bankMovement.BankAccountId);
+        Assert.Equal(0m, bankMovement.Debit);
+        Assert.Equal(80m, bankMovement.Credit);
+        Assert.Equal(asset.AssetNo, bankMovement.Reference);
+        Assert.False(bankMovement.IsReconciled);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.DisposeAsync(company, asset.Id, date.AddDays(3), 80m, bank, expense));
         var after = await service.GetLifecycleReconciliationAsync(company);
