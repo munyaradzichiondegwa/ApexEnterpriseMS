@@ -88,4 +88,18 @@ public sealed class ProjectCostJournalReconciliationTests
         Assert.False(ReconciliationService.IsExactProjectCostJournalSource(
             record, journal, JournalStatus.Posted));
     }
+
+    [Fact]
+    public void Project_cost_journal_rejects_duplicate_debit_legs_without_throwing()
+    {
+        var (record, journal) = ValidEvidence();
+        journal.Lines[1].GlAccountId = record.DebitAccountId;
+        journal.Lines[1].Debit = 200m;
+        journal.Lines[1].Credit = 0m;
+        journal.Lines[1].BaseDebit = 200m;
+        journal.Lines[1].BaseCredit = 0m;
+
+        Assert.False(ReconciliationService.IsExactProjectCostJournalSource(
+            record, journal, JournalStatus.Posted));
+    }
 }
