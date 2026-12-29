@@ -709,6 +709,10 @@ namespace ApexERP.Application.Services
                 if (controlLines.Count != 1 || !string.Equals(controlLines[0].Currency, currency, StringComparison.OrdinalIgnoreCase) ||
                     controlLines[0].ExchangeRate != invoice.ExchangeRate)
                     throw new InvalidOperationException("AP settlement requires the exact invoice control-account posting.");
+                // Verify the functional carrying amount on the immutable invoice source journal
+                // before either original-rate or revalued settlement releases it. AP control excludes WHT.
+                FxSettlementPosting.ValidateOriginalSourceCarrying(
+                    invoice.Total - invoice.WhtAmount, invoice.ExchangeRate, controlLines[0].BaseCredit, invoice.InvoiceNo);
                 // Outstanding already reflects approved credit-note applications. The FX
                 // carrying calculation below uses this residual balance and its own
                 // posted invoice-level revaluation allocations.
