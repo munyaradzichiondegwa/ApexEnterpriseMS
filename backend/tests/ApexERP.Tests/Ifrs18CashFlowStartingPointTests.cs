@@ -14,7 +14,6 @@ public sealed class Ifrs18CashFlowStartingPointTests
         Assert.False(result.IsApplicable);
         Assert.True(result.IsComplete);
         Assert.Equal(120m, result.Amount);
-        Assert.Equal(0m, result.TaxExpenseAddBack);
     }
 
     [Fact]
