@@ -3846,22 +3846,45 @@ namespace ApexERP.Application.Services
                     .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured for petty-cash replenishment.");
-                var bankAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                var bankGlAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
                     a.Id == bankGlAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable &&
-                    a.Type == GlAccountType.Asset, token)
-                    ?? throw new InvalidOperationException("The replenishment source must be an active postable same-company bank Asset account.");
-                if (!bankAccount.IsBankAccount)
-                    throw new InvalidOperationException("The replenishment source must be marked as a bank account in the chart of accounts.");
+                    a.Type == GlAccountType.Asset && a.IsBankAccount, token)
+                    ?? throw new InvalidOperationException("The replenishment source must be an active, postable, bank-designated same-company Asset account.");
+                var bankRegisters = await _db.BankAccounts.Where(x =>
+                    x.CompanyId == companyId && x.GlAccountId == bankGlAccountId)
+                    .OrderBy(x => x.Id).Take(2).ToListAsync(token);
+                if (bankRegisters.Count != 1)
+                    throw new InvalidOperationException("Petty-cash replenishment requires exactly one registered bank account mapped to the source GL account.");
+                var registeredBank = bankRegisters[0];
                 var fundAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
                     a.Id == fund.GlAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable &&
                     a.Type == GlAccountType.Asset, token)
                     ?? throw new InvalidOperationException("The petty-cash control account is no longer an active postable Asset account.");
+                if (!string.Equals(bankGlAccount.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(registeredBank.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(fundAccount.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Petty-cash replenishment requires the bank GL, registered bank account and petty-cash control account to use the company functional currency.");
                 var onHand = await GlDebitBalanceAsync(companyId, new[] { fund.GlAccountId }, date.Date, token);
                 var topUp = fund.ImprestAmount - onHand;
                 if (topUp <= 0) throw new InvalidOperationException("The fund is already at its imprest level.");
-                var je = await _gl.PostAsync(companyId, date, JournalSource.Bank, $"Petty cash replenishment: {fund.Name}", $"PCR-{fund.Id.ToString("N")[..6]}-{date:yyyyMMdd}",
-                    new[] { new GlLineRequest(fundAccount.Id, topUp, 0, functionalCurrency, 1m, null, "Replenish to imprest"), new GlLineRequest(bankAccount.Id, 0, topUp, functionalCurrency, 1m, null, "Cash to petty cash") }, token, userId);
-                _audit.Record(companyId, userId, "PettyCash.Replenished", "Bank", nameof(PettyCashFund), fund.Id, null, new { topUp });
+                var reference = $"PCR-{fund.Id.ToString("N")[..6]}-{date:yyyyMMdd}";
+                var je = await _gl.PostAsync(companyId, date, JournalSource.Bank, $"Petty cash replenishment: {fund.Name}", reference,
+                    new[] { new GlLineRequest(fundAccount.Id, topUp, 0, functionalCurrency, 1m, null, "Replenish to imprest"), new GlLineRequest(bankGlAccount.Id, 0, topUp, functionalCurrency, 1m, null, "Cash to petty cash") }, token, userId);
+                _db.BankTransactions.Add(new BankTransaction
+                {
+                    CompanyId = companyId,
+                    BankAccountId = registeredBank.Id,
+                    TransactionDate = date.Date,
+                    Description = $"Petty cash replenishment: {fund.Name}",
+                    Debit = topUp,
+                    Credit = 0m,
+                    Reference = reference,
+                    IsReconciled = false,
+                    JournalEntryId = je.Id
+                });
+                _audit.Record(companyId, userId, "PettyCash.Replenished", "Bank", nameof(PettyCashFund), fund.Id, null,
+                    new { topUp, BankAccountId = registeredBank.Id, BankTransactionReference = reference, JournalEntryId = je.Id });
+                await _db.SaveChangesAsync(token);
                 return je;
             }, ct);
 
