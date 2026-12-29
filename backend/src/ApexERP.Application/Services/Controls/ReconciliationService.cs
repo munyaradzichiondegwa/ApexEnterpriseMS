@@ -2239,6 +2239,16 @@ namespace ApexERP.Application.Services
                     foreach (var timesheet in approvedTimesheets)
                     {
                         var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
+                        if (allocationJournalsByReference.TryGetValue(reference, out var existingPayrollCandidates) &&
+                            existingPayrollCandidates.Any(x => x.Status == JournalStatus.Posted) &&
+                            timesheetCostRecords.Any(x => x.SourceId == timesheet.Id && x.Status == "Posted"))
+                        {
+                            invalidAllocationJournals++;
+                            projectAllocationSourceExceptions.Add(
+                                $"{timesheet.Id:D}: both payroll-to-WIP and project-cost journals are active for the same timesheet; duplicate labour attribution is blocked.");
+                            continue;
+                        }
+
                         if (!allocationJournalsByReference.TryGetValue(reference, out var candidates) ||
                             candidates.Count == 0)
                         {
