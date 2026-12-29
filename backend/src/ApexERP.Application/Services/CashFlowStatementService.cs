@@ -54,11 +54,15 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
+                var reversalInPeriod = journal.ReversalDate.HasValue &&
+                    journal.ReversalDate.Value.Date >= reportingPeriodStart.Date &&
+                    journal.ReversalDate.Value.Date <= reportingPeriodEnd.Date;
+                var relevantInPeriod = originalInPeriod || reversalInPeriod;
                 var exactSource = journal.EntryDate.Date == entry.PeriodDate.Date &&
                     journal.Source == JournalSource.Assets;
                 if (!exactSource)
                 {
-                    if (originalInPeriod) unsupported++;
+                    if (relevantInPeriod) unsupported++;
                     continue;
                 }
 
@@ -73,12 +77,9 @@ namespace ApexERP.Application.Services
                     if (!journal.ReversalDate.HasValue ||
                         journal.ReversalDate.Value.Date < journal.EntryDate.Date)
                     {
-                        if (originalInPeriod) unsupported++;
+                        if (relevantInPeriod) unsupported++;
                         continue;
                     }
-
-                    var reversalInPeriod = journal.ReversalDate.Value.Date >= reportingPeriodStart.Date &&
-                        journal.ReversalDate.Value.Date <= reportingPeriodEnd.Date;
                     // The original non-cash expense is added back in its posting period;
                     // its reversal is deducted in the period in which that reversal posts.
                     if (originalInPeriod) amount += entry.Amount;
@@ -86,7 +87,7 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                if (originalInPeriod) unsupported++;
+                if (relevantInPeriod) unsupported++;
             }
 
             return (amount, unsupported);
