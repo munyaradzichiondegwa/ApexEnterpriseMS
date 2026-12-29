@@ -10,6 +10,18 @@ namespace ApexERP.Tests;
 public sealed class FixedAssetLifecycleReconciliationIntegrationTests
 {
     [PostgresFact]
+    public async Task Lifecycle_reconciliation_rejects_missing_authenticated_company_context()
+    {
+        await using var db = await TestDb.CreateAsync();
+        await using var context = db.NewContext(null);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var service = new FixedAssetService(context, gl);
+
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+            service.GetLifecycleReconciliationAsync(Guid.NewGuid()));
+    }
+
+    [PostgresFact]
     public async Task Lifecycle_reconciliation_rejects_asset_cost_linked_to_unrelated_manual_journal()
     {
         await using var db = await TestDb.CreateAsync();
