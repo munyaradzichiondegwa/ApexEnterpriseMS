@@ -61,7 +61,10 @@ public sealed class GroupCashFlowStatementService
     }
 
     private sealed record CashJournal(Guid Id, Guid CompanyId, DateTime Date, string EntryNo,
-        decimal LocalCash, decimal GroupCash, CashFlowCategory? Category, decimal NonCashAmount);
+        decimal LocalCash, decimal GroupCash,
+        IReadOnlyDictionary<CashFlowCategory, decimal> ActivityAmounts,
+        bool ClassificationValid, string? ClassificationException,
+        CashFlowCategory? NonCashCategory, decimal NonCashAmount);
 
     public async Task<GroupCashFlowStatementResult> GetStatementAsync(
         Guid parentCompanyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
@@ -155,12 +158,15 @@ public sealed class GroupCashFlowStatementService
             var cash = journal.Where(x => cashAccountIds.Contains(x.GlAccountId)).Sum(x => x.BaseDebit - x.BaseCredit);
             var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId)).ToList();
             var category = ResolveCashCategory(counterpart.Select(x => x.CashFlowCategory));
+            var allocation = CashFlowActivityAllocationService.Resolve(counterpart.Select(x =>
+                ((CashFlowCategory?)x.CashFlowCategory, x.BaseDebit, x.BaseCredit)), cash);
             var nonCash = CalculateNonCashInvestingFinancingAmount(counterpart.Select(x =>
                 ((CashFlowCategory?)x.CashFlowCategory, x.BaseDebit, x.BaseCredit)));
             if (cash != 0m || nonCash != 0m)
                 journals[journal.Key.JournalId] = new CashJournal(journal.Key.JournalId, journal.Key.CompanyId,
                     journal.Key.EntryDate, journal.Key.EntryNo, cash,
-                    cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate), category, nonCash);
+                    cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate),
+                    allocation.Amounts, allocation.IsValid, allocation.Exception, category, nonCash);
         }
 
         var exceptions = new List<string>();
@@ -251,22 +257,28 @@ public sealed class GroupCashFlowStatementService
                 {
                     nonCashLines.Add(new GroupCashFlowLine($"Non-cash investing/financing — {item.EntryNo}",
                         item.NonCashAmount * RateAt(item.CompanyId, item.Date), item.CompanyId));
-                    if (!IsNonCashDisclosureClassifiable(item.Category))
+                    if (!IsNonCashDisclosureClassifiable(item.NonCashCategory))
                         exceptions.Add($"Journal {item.EntryNo} contains non-cash investing/financing movements without one unambiguous activity classification.");
                 }
                 continue;
             }
+
             allCashMovements += item.GroupCash;
-            if (!item.Category.HasValue)
+            if (!item.ClassificationValid)
             {
                 unclassified += item.GroupCash;
-                exceptions.Add($"Journal {item.EntryNo} has a cash movement without one explicit cash-flow classification.");
+                exceptions.Add($"Journal {item.EntryNo} has cash movement that cannot be allocated: {item.ClassificationException}");
                 continue;
             }
-            var line = new GroupCashFlowLine(item.EntryNo, item.GroupCash, item.CompanyId);
-            if (item.Category == CashFlowCategory.Operating) operating.Add(line);
-            else if (item.Category == CashFlowCategory.Investing) investing.Add(line);
-            else if (item.Category == CashFlowCategory.Financing) financing.Add(line);
+
+            foreach (var activity in item.ActivityAmounts)
+            {
+                var groupAmount = activity.Value * RateAt(item.CompanyId, item.Date);
+                var line = new GroupCashFlowLine(item.EntryNo, groupAmount, item.CompanyId);
+                if (activity.Key == CashFlowCategory.Operating) operating.Add(line);
+                else if (activity.Key == CashFlowCategory.Investing) investing.Add(line);
+                else if (activity.Key == CashFlowCategory.Financing) financing.Add(line);
+            }
         }
 
         var operatingTotal = operating.Sum(x => x.Amount);
