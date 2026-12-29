@@ -311,7 +311,7 @@ public sealed class ManagementScenarioAnalysisService
         var actualRevenue = actuals.Where(x => x.Type == GlAccountType.Income).Sum(x => x.Amount);
         var actualExpense = actuals.Where(x => x.Type == GlAccountType.Expense).Sum(x => x.Amount);
         if (actualRevenue <= 0m && actualExpense <= 0m)
-            throw new InvalidOperationException("No posted income or expense activity exists in the trailing three-month baseline; a scenario cannot be produced.");
+            throw new InvalidOperationException($"No posted income or expense activity exists in the trailing {request.ActualsMonths}-month baseline; a scenario cannot be produced.");
 
         var company = await _db.Companies.AsNoTracking().FirstAsync(x => x.Id == companyId, ct);
         var averageRevenue = Math.Max(0m, actualRevenue) / request.ActualsMonths;
