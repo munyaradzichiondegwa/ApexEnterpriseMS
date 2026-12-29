@@ -3028,7 +3028,7 @@ namespace ApexERP.Application.Services
                         var unmatchedTransactions = await _db.BankTransactions.AsNoTracking()
                             .Where(transaction => transaction.CompanyId == companyId &&
                                 transaction.BankAccountId == bank.Id &&
-                                !transaction.IsReconciled &&
+                                (!transaction.IsReconciled || !transaction.MatchedStatementLineHash.HasValue) &&
                                 transaction.TransactionDate < ReportingDates.EndExclusive(asOf))
                             .ToListAsync(ct);
                         var unmatchedNet = BankReconciliationOutstandingAdjustment(unmatchedTransactions);
