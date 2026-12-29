@@ -95,26 +95,24 @@ public sealed class FxRevaluationService
         // an invoice-level revaluation consumed by a partial receipt/payment). Those
         // posted releases are part of the account's carrying amount at the next close.
         // Include the original release and any posted reversal as-of the requested date.
-        var settlementAdjustmentLines = accountIds.Count == 0
-            ? new List<(Guid AccountId, Guid JournalId, decimal Amount)>()
-            : await _db.JournalLines.AsNoTracking()
-                .Where(line => accountIds.Contains(line.GlAccountId) &&
-                    line.Currency.ToUpper() == functionalCurrency &&
-                    line.Narrative != null &&
-                    (line.Narrative.StartsWith("Revalued AR settlement invoice ") ||
-                     line.Narrative.StartsWith("Revalued AP settlement invoice ")) &&
-                    line.JournalEntry!.CompanyId == companyId &&
-                    (line.JournalEntry.Source == JournalSource.AR || line.JournalEntry.Source == JournalSource.AP) &&
-                    !line.JournalEntry.ReversalOfId.HasValue &&
-                    (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
-                    line.JournalEntry.EntryDate < asOfExclusive)
-                .Select(line => new ValueTuple<Guid, Guid, decimal>(
-                    line.GlAccountId, line.JournalEntryId, line.BaseDebit - line.BaseCredit))
-                .ToListAsync(ct);
-        var settlementJournalIds = settlementAdjustmentLines.Select(line => line.JournalId).Distinct().ToList();
-        var settlementReversalAdjustments = settlementJournalIds.Count == 0
+        var settlementAdjustmentRows = await _db.JournalLines.AsNoTracking()
+            .Where(line => accountIds.Contains(line.GlAccountId) &&
+                line.Currency.ToUpper() == functionalCurrency &&
+                line.Narrative != null &&
+                (line.Narrative.StartsWith("Revalued AR settlement invoice ") ||
+                 line.Narrative.StartsWith("Revalued AP settlement invoice ")) &&
+                line.JournalEntry!.CompanyId == companyId &&
+                (line.JournalEntry.Source == JournalSource.AR || line.JournalEntry.Source == JournalSource.AP) &&
+                !line.JournalEntry.ReversalOfId.HasValue &&
+                (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                line.JournalEntry.EntryDate < asOfExclusive)
+            .Select(line => new { AccountId = line.GlAccountId, JournalId = line.JournalEntryId,
+                Amount = line.BaseDebit - line.BaseCredit })
+            .ToListAsync(ct);
+        var settlementJournalIds = settlementAdjustmentRows.Select(line => line.JournalId).Distinct().ToList();
+        var settlementReversalRows = settlementJournalIds.Count == 0
             ? new List<(Guid AccountId, decimal Amount)>()
-            : await _db.JournalLines.AsNoTracking()
+            : (await _db.JournalLines.AsNoTracking()
                 .Where(line => accountIds.Contains(line.GlAccountId) &&
                     line.Currency.ToUpper() == functionalCurrency &&
                     line.JournalEntry!.CompanyId == companyId &&
@@ -123,12 +121,13 @@ public sealed class FxRevaluationService
                     settlementJournalIds.Contains(line.JournalEntry.ReversalOfId.Value) &&
                     line.JournalEntry.Status == JournalStatus.Posted &&
                     line.JournalEntry.EntryDate < asOfExclusive)
-                .Select(line => new ValueTuple<Guid, decimal>(
-                    line.GlAccountId, line.BaseDebit - line.BaseCredit))
-                .ToListAsync(ct);
-        var priorSettlementAdjustments = settlementAdjustmentLines
+                .Select(line => new { AccountId = line.GlAccountId,
+                    Amount = line.BaseDebit - line.BaseCredit })
+                .ToListAsync(ct))
+                .Select(line => (line.AccountId, line.Amount)).ToList();
+        var priorSettlementAdjustments = settlementAdjustmentRows
             .Select(line => (line.AccountId, line.Amount))
-            .Concat(settlementReversalAdjustments)
+            .Concat(settlementReversalRows)
             .GroupBy(line => line.AccountId)
             .ToDictionary(group => group.Key, group => group.Sum(line => line.Amount));
 
