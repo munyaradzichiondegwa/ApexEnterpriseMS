@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -35,7 +36,7 @@ public sealed class FxSettlementPostingIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var company = Guid.NewGuid();
-        var ar = Guid.NewGuid(); var income = Guid.NewGuid();
+        var ar = Guid.NewGuid(); var income = Guid.NewGuid(); var bank = Guid.NewGuid();
         var ap = Guid.NewGuid(); var expense = Guid.NewGuid();
         var gain = Guid.NewGuid(); var loss = Guid.NewGuid();
         var customer = Guid.NewGuid(); var supplier = Guid.NewGuid(); var period = Guid.NewGuid();
@@ -62,6 +63,8 @@ public sealed class FxSettlementPostingIntegrationTests
                     Type = GlAccountType.Asset, Currency = "EUR", IsActive = true, IsPostable = true, IsMonetary = true },
                 new GlAccount { Id = income, CompanyId = company, Code = "4000", Name = "Sales",
                     Type = GlAccountType.Income, Currency = "EUR", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bank, CompanyId = company, Code = "1000", Name = "Bank",
+                    Type = GlAccountType.Asset, Currency = "EUR", IsActive = true, IsPostable = true },
                 new GlAccount { Id = ap, CompanyId = company, Code = "2100", Name = "Trade payables",
                     Type = GlAccountType.Liability, Currency = "EUR", IsActive = true, IsPostable = true, IsMonetary = true },
                 new GlAccount { Id = expense, CompanyId = company, Code = "5000", Name = "Purchases",
@@ -150,7 +153,7 @@ public sealed class FxSettlementPostingIntegrationTests
 
         var arService = new ArService(ctx, gl);
         var receipt = await arService.ReceiveAndAllocateAsync(company, customer, revaluationDate.AddDays(1),
-            "EUR", 100m, PaymentMethod.BankTransfer, "shared-control-settlement", Guid.NewGuid(), ar,
+            "EUR", 100m, PaymentMethod.BankTransfer, "shared-control-settlement", bank, ar,
             new Dictionary<Guid, decimal> { [firstInvoice] = 50m, [secondInvoice] = 50m });
         Assert.NotNull(receipt.JournalEntryId);
         Assert.Equal(50m, (await ctx.ArInvoices.SingleAsync(x => x.Id == firstInvoice)).Outstanding);
