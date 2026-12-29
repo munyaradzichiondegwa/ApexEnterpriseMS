@@ -398,6 +398,7 @@ namespace ApexERP.Application.Services
             var operatingMovements = await _db.JournalLines
                 .Where(line => line.JournalEntry!.CompanyId == companyId
                     && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
+                    && !knownNonCashJournalIds.Contains(line.JournalEntryId)
                     && line.JournalEntry.Source != JournalSource.FxRevaluation
                     && line.JournalEntry.Source != JournalSource.YearEnd
                     && line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
