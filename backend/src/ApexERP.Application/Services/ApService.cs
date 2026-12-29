@@ -685,6 +685,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} no longer has its exact posted, unreversed source journal.");
                 if (!string.Equals(invoice.Currency, currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AP payment currency.");
+                if (paymentDate.Date < invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException($"AP payment date {paymentDate:yyyy-MM-dd} cannot precede invoice {invoice.InvoiceNo} dated {invoice.InvoiceDate:yyyy-MM-dd}.");
                 if (invoice.MatchStatus == "Discrepancy")
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} has an unresolved matching discrepancy: {invoice.MatchNotes}");
                 if (invoice.PurchaseOrderId.HasValue)

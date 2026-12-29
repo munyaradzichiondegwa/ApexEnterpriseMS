@@ -383,6 +383,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} no longer has its exact posted, unreversed source journal.");
                 if (!string.Equals(invoice.Currency, currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AR receipt currency.");
+                if (receiptDate.Date < invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException($"AR receipt date {receiptDate:yyyy-MM-dd} cannot precede invoice {invoice.InvoiceNo} dated {invoice.InvoiceDate:yyyy-MM-dd}.");
                 if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
                     throw new InvalidOperationException($"Allocation of {appliedAmount} exceeds outstanding {invoice.Outstanding} on invoice {invoice.InvoiceNo} or is not positive.");
 
