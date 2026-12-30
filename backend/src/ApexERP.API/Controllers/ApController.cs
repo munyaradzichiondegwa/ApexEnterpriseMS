@@ -27,6 +27,13 @@ namespace ApexERP.API.Controllers
         IReadOnlyCollection<SettlementComponentRequest>? ComponentAllocations = null,
         string? BankReference = null);
 
+    public record CreateSupplierFinanceArrangementRequest(string ArrangementReference, string FinanceProviderName,
+        string TermsAndConditions, string? SecurityAndGuarantees, DateTime EffectiveFrom, DateTime? EffectiveTo = null);
+    public record LinkSupplierFinanceLiabilityRequest(Guid ApInvoiceId, DateTime EntityPaymentDueDate,
+        string StatementOfFinancialPositionLineItem, string? EvidenceReference = null);
+    public record RecordSupplierFinanceProviderPaymentRequest(decimal Amount, DateTime PaymentDate,
+        string ProviderReference, string? EvidenceReference = null);
+
     [Route("api/v1/ap")]
     public class ApController : ApiControllerBase
     {
@@ -48,6 +55,250 @@ namespace ApexERP.API.Controllers
             _controls = controls;
             _settings = settings;
             _audit = audit;
+        }
+
+        [HttpGet("supplier-finance/arrangements")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetSupplierFinanceArrangements(CancellationToken ct)
+        {
+            var arrangements = await _db.SupplierFinanceArrangements
+                .Where(x => x.CompanyId == CompanyId)
+                .OrderBy(x => x.ArrangementReference).ToListAsync(ct);
+            var ids = arrangements.Select(x => x.Id).ToArray();
+            var liabilities = ids.Length == 0 ? new List<SupplierFinanceLiability>() :
+                await _db.SupplierFinanceLiabilities.Where(x => x.CompanyId == CompanyId && ids.Contains(x.ArrangementId))
+                    .OrderBy(x => x.CreatedAt).ToListAsync(ct);
+            var liabilityIds = liabilities.Select(x => x.Id).ToArray();
+            var payments = liabilityIds.Length == 0 ? new List<SupplierFinanceProviderPayment>() :
+                await _db.SupplierFinanceProviderPayments.Where(x => x.CompanyId == CompanyId &&
+                    liabilityIds.Contains(x.SupplierFinanceLiabilityId)).OrderBy(x => x.PaymentDate).ToListAsync(ct);
+            return Ok(arrangements.Select(a => new
+            {
+                a.Id, a.ArrangementReference, a.FinanceProviderName, a.TermsAndConditions,
+                a.SecurityAndGuarantees, a.EffectiveFrom, a.EffectiveTo, a.IsActive,
+                liabilities = liabilities.Where(l => l.ArrangementId == a.Id).Select(l => new
+                {
+                    l.Id, l.ApInvoiceId, l.EntityPaymentDueDate, l.StatementOfFinancialPositionLineItem,
+                    l.EvidenceReference,
+                    providerPayments = payments.Where(p => p.SupplierFinanceLiabilityId == l.Id)
+                        .Select(p => new { p.Id, p.Amount, p.PaymentDate, p.ProviderReference, p.EvidenceReference })
+                })
+            }));
+        }
+
+        [HttpPost("supplier-finance/arrangements")]
+        [HasPermission(Permissions.ApInvoicesPost)]
+        public async Task<IActionResult> CreateSupplierFinanceArrangement(
+            CreateSupplierFinanceArrangementRequest request, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(request.ArrangementReference) ||
+                string.IsNullOrWhiteSpace(request.FinanceProviderName) ||
+                string.IsNullOrWhiteSpace(request.TermsAndConditions) ||
+                request.EffectiveFrom == default ||
+                (request.EffectiveTo.HasValue && request.EffectiveTo.Value.Date < request.EffectiveFrom.Date))
+                return BadRequest(new { error = "Arrangement reference, finance provider, terms and a valid effective date range are required." });
+
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                if (await _db.SupplierFinanceArrangements.AnyAsync(x => x.CompanyId == CompanyId &&
+                    x.ArrangementReference == request.ArrangementReference.Trim(), token))
+                    return Conflict(new { error = "An arrangement with this reference already exists for the company." });
+                var arrangement = new SupplierFinanceArrangement
+                {
+                    CompanyId = CompanyId,
+                    ArrangementReference = request.ArrangementReference.Trim(),
+                    FinanceProviderName = request.FinanceProviderName.Trim(),
+                    TermsAndConditions = request.TermsAndConditions.Trim(),
+                    SecurityAndGuarantees = string.IsNullOrWhiteSpace(request.SecurityAndGuarantees)
+                        ? null : request.SecurityAndGuarantees.Trim(),
+                    EffectiveFrom = request.EffectiveFrom,
+                    EffectiveTo = request.EffectiveTo,
+                    IsActive = true,
+                    CreatedBy = UserId
+                };
+                _db.SupplierFinanceArrangements.Add(arrangement);
+                await _db.SaveChangesAsync(token);
+                return Ok(new { arrangement.Id, arrangement.ArrangementReference });
+            }, ct);
+        }
+
+        [HttpPost("supplier-finance/arrangements/{arrangementId:guid}/liabilities")]
+        [HasPermission(Permissions.ApInvoicesPost)]
+        public async Task<IActionResult> LinkSupplierFinanceLiability(
+            Guid arrangementId, LinkSupplierFinanceLiabilityRequest request, CancellationToken ct)
+        {
+            if (request.ApInvoiceId == Guid.Empty || request.EntityPaymentDueDate == default ||
+                string.IsNullOrWhiteSpace(request.StatementOfFinancialPositionLineItem))
+                return BadRequest(new { error = "A posted AP invoice, entity payment due date and statement-of-financial-position line item are required." });
+
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                var arrangement = await _db.SupplierFinanceArrangements.FirstOrDefaultAsync(x =>
+                    x.Id == arrangementId && x.CompanyId == CompanyId && x.IsActive, token);
+                if (arrangement == null) return NotFound(new { error = "Active supplier-finance arrangement not found." });
+                var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                    x.Id == request.ApInvoiceId && x.CompanyId == CompanyId, token);
+                if (invoice == null) return NotFound(new { error = "AP invoice not found in this company." });
+                if (!invoice.JournalEntryId.HasValue ||
+                    (invoice.Status != InvoiceStatus.Posted && invoice.Status != InvoiceStatus.Partial && invoice.Status != InvoiceStatus.Paid))
+                    return Conflict(new { error = "Only an invoice with a posted AP source journal can be linked to a supplier-finance arrangement." });
+                var sourceJournal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                    x.Id == invoice.JournalEntryId.Value && x.CompanyId == CompanyId, token);
+                if (sourceJournal == null || sourceJournal.Source != JournalSource.AP ||
+                    sourceJournal.Status != JournalStatus.Posted || sourceJournal.Reference != invoice.InvoiceNo ||
+                    sourceJournal.ReversalOfId.HasValue || sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
+                    return Conflict(new { error = "The invoice does not have a valid posted AP source journal." });
+                if (invoice.InvoiceDate.Date < arrangement.EffectiveFrom.Date ||
+                    (arrangement.EffectiveTo.HasValue && invoice.InvoiceDate.Date > arrangement.EffectiveTo.Value.Date))
+                    return Conflict(new { error = "The invoice date falls outside the arrangement's effective period." });
+                if (request.EntityPaymentDueDate.Date < invoice.DueDate.Date)
+                    return BadRequest(new { error = "The entity payment due date must be on or after the supplier invoice due date for this supplier-finance arrangement." });
+                if (await _db.SupplierFinanceLiabilities.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.ApInvoiceId == invoice.Id, token))
+                    return Conflict(new { error = "This AP invoice is already linked to a supplier-finance arrangement." });
+                var liability = new SupplierFinanceLiability
+                {
+                    CompanyId = CompanyId, ArrangementId = arrangement.Id, ApInvoiceId = invoice.Id,
+                    EntityPaymentDueDate = request.EntityPaymentDueDate,
+                    StatementOfFinancialPositionLineItem = request.StatementOfFinancialPositionLineItem.Trim(),
+                    EvidenceReference = string.IsNullOrWhiteSpace(request.EvidenceReference) ? null : request.EvidenceReference.Trim(),
+                    CreatedBy = UserId
+                };
+                _db.SupplierFinanceLiabilities.Add(liability);
+                await _db.SaveChangesAsync(token);
+                return Ok(new { liability.Id, liability.ArrangementId, liability.ApInvoiceId });
+            }, ct);
+        }
+
+        [HttpPost("supplier-finance/liabilities/{liabilityId:guid}/provider-payments")]
+        [HasPermission(Permissions.ApInvoicesPost)]
+        public async Task<IActionResult> RecordSupplierFinanceProviderPayment(
+            Guid liabilityId, RecordSupplierFinanceProviderPaymentRequest request, CancellationToken ct)
+        {
+            if (request.Amount <= 0m || request.PaymentDate == default || string.IsNullOrWhiteSpace(request.ProviderReference))
+                return BadRequest(new { error = "A positive amount, payment date and provider reference are required." });
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                var liability = await _db.SupplierFinanceLiabilities.FirstOrDefaultAsync(x =>
+                    x.Id == liabilityId && x.CompanyId == CompanyId, token);
+                if (liability == null) return NotFound(new { error = "Supplier-finance liability not found." });
+                var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                    x.Id == liability.ApInvoiceId && x.CompanyId == CompanyId, token);
+                if (invoice == null) return Conflict(new { error = "The linked AP invoice is no longer available in this company." });
+                if (request.PaymentDate.Date < invoice.InvoiceDate.Date)
+                    return BadRequest(new { error = "Provider payment date cannot precede the supplier invoice date." });
+                var existing = await _db.SupplierFinanceProviderPayments.Where(x =>
+                    x.CompanyId == CompanyId && x.SupplierFinanceLiabilityId == liability.Id).ToListAsync(token);
+                if (existing.Any(x => x.ProviderReference.Equals(request.ProviderReference.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    return Conflict(new { error = "This provider payment reference has already been recorded for the liability." });
+                var supplierPayable = invoice.Total - invoice.WhtAmount;
+                if (existing.Sum(x => x.Amount) + request.Amount > supplierPayable + 0.000001m)
+                    return BadRequest(new { error = "Cumulative provider payments cannot exceed the invoice supplier-payable amount after withholding tax." });
+                var payment = new SupplierFinanceProviderPayment
+                {
+                    CompanyId = CompanyId, SupplierFinanceLiabilityId = liability.Id,
+                    Amount = request.Amount, PaymentDate = request.PaymentDate,
+                    ProviderReference = request.ProviderReference.Trim(),
+                    EvidenceReference = string.IsNullOrWhiteSpace(request.EvidenceReference) ? null : request.EvidenceReference.Trim(),
+                    CreatedBy = UserId
+                };
+                _db.SupplierFinanceProviderPayments.Add(payment);
+                await _db.SaveChangesAsync(token);
+                return Ok(new { payment.Id, payment.SupplierFinanceLiabilityId, payment.Amount, payment.PaymentDate });
+            }, ct);
+        }
+
+        [HttpGet("supplier-finance/disclosures")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetSupplierFinanceDisclosures(
+            [FromQuery] DateTime periodStart, [FromQuery] DateTime periodEnd, CancellationToken ct)
+        {
+            if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
+                return BadRequest(new { error = "A valid supplier-finance reporting period is required." });
+
+            var rows = await (from liability in _db.SupplierFinanceLiabilities
+                join arrangement in _db.SupplierFinanceArrangements on liability.ArrangementId equals arrangement.Id
+                join invoice in _db.ApInvoices on liability.ApInvoiceId equals invoice.Id
+                where liability.CompanyId == CompanyId && arrangement.CompanyId == CompanyId && invoice.CompanyId == CompanyId
+                select new { Liability = liability, Arrangement = arrangement, Invoice = invoice }).ToListAsync(ct);
+            var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
+                .Select(x => x.FunctionalCurrency).SingleAsync(ct);
+            var invoiceNos = rows.Select(x => x.Invoice.InvoiceNo).ToArray();
+
+            async Task<Dictionary<string, decimal>> GetOutstandingAtAsync(DateTime date)
+            {
+                var amounts = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                await _ap.GetAgeingAsync(CompanyId, date, ct, onDocument: (invoiceNo, _, amount) =>
+                    amounts[invoiceNo] = amount);
+                return amounts;
+            }
+
+            var openingDate = periodStart.Date.AddDays(-1);
+            var opening = await GetOutstandingAtAsync(openingDate);
+            var closing = await GetOutstandingAtAsync(periodEnd.Date);
+            var liabilityIds = rows.Select(x => x.Liability.Id).ToArray();
+            var providerPayments = liabilityIds.Length == 0 ? new List<SupplierFinanceProviderPayment>() :
+                await _db.SupplierFinanceProviderPayments.Where(x => x.CompanyId == CompanyId &&
+                    liabilityIds.Contains(x.SupplierFinanceLiabilityId) &&
+                    x.PaymentDate.Date <= periodEnd.Date).ToListAsync(ct);
+            var unlinkedInvoices = await _db.ApInvoices.Where(x => x.CompanyId == CompanyId &&
+                !invoiceNos.Contains(x.InvoiceNo) && x.InvoiceDate.Date <= periodEnd.Date &&
+                (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial || x.Status == InvoiceStatus.Paid))
+                .Select(x => new { x.InvoiceDate, x.DueDate, x.InvoiceNo }).ToListAsync(ct);
+            var comparableDays = unlinkedInvoices.Where(x => closing.ContainsKey(x.InvoiceNo))
+                .Select(x => (x.DueDate.Date - x.InvoiceDate.Date).Days).ToArray();
+
+            var result = rows.GroupBy(x => x.Arrangement.Id).Select(group =>
+            {
+                var first = group.First();
+                var linkedDays = group.Select(x =>
+                    (x.Liability.EntityPaymentDueDate.Date - x.Invoice.InvoiceDate.Date).Days).ToArray();
+                var openingCarrying = group.Sum(x => opening.GetValueOrDefault(x.Invoice.InvoiceNo));
+                var closingCarrying = group.Sum(x => closing.GetValueOrDefault(x.Invoice.InvoiceNo));
+                var paidAtOpening = group.Where(x => providerPayments.Any(p =>
+                        p.SupplierFinanceLiabilityId == x.Liability.Id && p.PaymentDate.Date <= openingDate))
+                    .Sum(x => opening.GetValueOrDefault(x.Invoice.InvoiceNo));
+                var paidAtClosing = group.Where(x => providerPayments.Any(p =>
+                        p.SupplierFinanceLiabilityId == x.Liability.Id && p.PaymentDate.Date <= periodEnd.Date))
+                    .Sum(x => closing.GetValueOrDefault(x.Invoice.InvoiceNo));
+                return new
+                {
+                    first.Arrangement.Id, first.Arrangement.ArrangementReference, first.Arrangement.FinanceProviderName,
+                    first.Arrangement.TermsAndConditions, first.Arrangement.SecurityAndGuarantees,
+                    OpeningCarryingAmount = openingCarrying,
+                    ClosingCarryingAmount = closingCarrying,
+                    OpeningAmountForWhichSupplierAlreadyPaid = paidAtOpening,
+                    ClosingAmountForWhichSupplierAlreadyPaid = paidAtClosing,
+                    StatementOfFinancialPositionLineItems = group.Select(x => x.Liability.StatementOfFinancialPositionLineItem)
+                        .Distinct().OrderBy(x => x).ToArray(),
+                    ArrangementPaymentDueDays = new { Minimum = linkedDays.Min(), Maximum = linkedDays.Max() },
+                    ComparableTradePayableDueDays = comparableDays.Length == 0 ? null :
+                        new { Minimum = comparableDays.Min(), Maximum = comparableDays.Max() },
+                    Liabilities = group.Select(x => new
+                    {
+                        x.Invoice.Id, x.Invoice.InvoiceNo, x.Invoice.SupplierId, x.Invoice.Currency,
+                        x.Invoice.InvoiceDate, SupplierInvoiceDueDate = x.Invoice.DueDate,
+                        x.Liability.EntityPaymentDueDate,
+                        OpeningCarryingAmount = opening.GetValueOrDefault(x.Invoice.InvoiceNo),
+                        ClosingCarryingAmount = closing.GetValueOrDefault(x.Invoice.InvoiceNo),
+                        ProviderPayments = providerPayments.Where(p => p.SupplierFinanceLiabilityId == x.Liability.Id)
+                            .OrderBy(p => p.PaymentDate).Select(p => new
+                            {
+                                p.Amount, p.PaymentDate, p.ProviderReference, p.EvidenceReference
+                            })
+                    }).ToArray()
+                };
+            }).ToArray();
+
+            return Ok(new
+            {
+                PeriodStart = periodStart.Date, PeriodEnd = periodEnd.Date,
+                FunctionalCurrency = companyCurrency,
+                MeasurementBasis = "AP ageing reconstructed from posted AP source journals, dated settlements and supplier-credit applications; provider-paid liability amounts use the same reporting-date carrying values.",
+                Arrangements = result,
+                ComparableTradePayableDueDays = comparableDays.Length == 0 ? null :
+                    new { Minimum = comparableDays.Min(), Maximum = comparableDays.Max() }
+            });
         }
 
         [HttpGet("suppliers")]
