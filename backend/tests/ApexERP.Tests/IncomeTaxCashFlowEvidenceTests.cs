@@ -1,0 +1,125 @@
+using System.Text.Json;
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class IncomeTaxCashFlowEvidenceTests
+{
+    private sealed record Seed(Guid CompanyId, Guid TenantId, Guid TaxAccountId,
+        Guid CashAccountId, Guid TaxLineId);
+
+    private static async Task<Seed> SeedAsync(TestDb db, CashFlowCategory cashCategory)
+    {
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var taxAccountId = Guid.NewGuid();
+        var cashAccountId = Guid.NewGuid();
+        var taxLineId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Income tax evidence tenant" });
+        seed.Companies.Add(new Company
+        {
+            Id = companyId, TenantId = tenantId, Name = "Income tax evidence company",
+            BaseCurrency = "USD", FunctionalCurrency = "USD"
+        });
+        seed.AccountingPeriods.Add(new AccountingPeriod
+        {
+            Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 6,
+            StartDate = new DateTime(2026, 6, 1), EndDate = new DateTime(2026, 6, 30),
+            Status = PeriodStatus.Open
+        });
+        seed.GlAccounts.AddRange(
+            new GlAccount
+            {
+                Id = taxAccountId, CompanyId = companyId, Code = "2200",
+                Name = "Current income tax payable", Type = GlAccountType.Liability,
+                Currency = "USD", IsActive = true, IsPostable = true
+            },
+            new GlAccount
+            {
+                Id = cashAccountId, CompanyId = companyId, Code = "1000",
+                Name = "Operating bank", Type = GlAccountType.Asset,
+                Currency = "USD", IsActive = true, IsPostable = true,
+                IsBankAccount = true, CashFlowCategory = cashCategory
+            });
+        seed.JournalEntries.Add(new JournalEntry
+        {
+            Id = journalId, CompanyId = companyId, PeriodId = periodId,
+            EntryNo = "TAX-CASH-001", EntryDate = new DateTime(2026, 6, 15),
+            Source = JournalSource.Manual, Status = JournalStatus.Posted
+        });
+        seed.JournalLines.AddRange(
+            new JournalLine
+            {
+                Id = taxLineId, JournalEntryId = journalId, GlAccountId = taxAccountId,
+                Debit = 100m, Credit = 0m, BaseDebit = 100m, BaseCredit = 0m,
+                Currency = "USD", ExchangeRate = 1m
+            },
+            new JournalLine
+            {
+                JournalEntryId = journalId, GlAccountId = cashAccountId,
+                Debit = 0m, Credit = 100m, BaseDebit = 0m, BaseCredit = 100m,
+                Currency = "USD", ExchangeRate = 1m
+            });
+        await seed.SaveChangesAsync();
+        return new Seed(companyId, tenantId, taxAccountId, cashAccountId, taxLineId);
+    }
+
+    private static (JsonElement Payload, SourceScheduleBasis Basis) TaxSchedule(Seed seed)
+    {
+        var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD",
+            new[] { "tax-return-2026-06", "bank-confirmation-2026-06" },
+            "Current tax payable and cash movement reconciliation")
+        {
+            MovementLedgerMappings = new[]
+            {
+                new ScheduleMovementLedgerMapping("Current tax paid",
+                    new[] { seed.TaxAccountId }, true, -1)
+                {
+                    JournalLineIds = new[] { seed.TaxLineId }
+                }
+            }
+        };
+        var input = new TaxScheduleInput(basis, 400m, 0m, 0m, 0m, 0m, 0m,
+            25m, 0m, new CurrentTaxRollForward(100m, 100m, 0m, 100m, 25m, 75m),
+            Array.Empty<TaxTemporaryDifference>())
+        {
+            CurrentTaxReceivable = new CurrentTaxReceivableRollForward(0m, 0m, 0m, 25m, 0m)
+        };
+        return (JsonSerializer.SerializeToElement(input,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)), basis);
+    }
+
+    [PostgresFact]
+    public async Task Published_income_tax_cash_movements_require_exact_cash_equivalent_counterpart_lines()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db, CashFlowCategory.CashAndCashEquivalents);
+        await using var context = db.NewContext(seed.CompanyId, tenantId: seed.TenantId);
+        var (payload, basis) = TaxSchedule(seed);
+
+        await GroupFinancialStatementPackService.RequireIncomeTaxCashCounterpartEvidenceAsync(
+            context, seed.CompanyId, new DateTime(2026, 6, 1), new DateTime(2026, 6, 30),
+            payload, basis, CancellationToken.None);
+    }
+
+    [PostgresFact]
+    public async Task Income_tax_cash_movement_rejects_bank_account_without_cash_equivalent_classification()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db, CashFlowCategory.Operating);
+        await using var context = db.NewContext(seed.CompanyId, tenantId: seed.TenantId);
+        var (payload, basis) = TaxSchedule(seed);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            GroupFinancialStatementPackService.RequireIncomeTaxCashCounterpartEvidenceAsync(
+                context, seed.CompanyId, new DateTime(2026, 6, 1), new DateTime(2026, 6, 30),
+                payload, basis, CancellationToken.None));
+        Assert.Contains("cash-equivalent GL line", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+}
