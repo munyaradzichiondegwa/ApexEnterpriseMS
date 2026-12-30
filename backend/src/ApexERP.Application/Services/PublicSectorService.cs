@@ -5162,18 +5162,41 @@ namespace ApexERP.Application.Services
         public async Task<PublicSectorBudgetExecutionActual> SubmitBudgetExecutionActualAsync(
             Guid companyId, Guid actualId, Guid actorId, CancellationToken ct = default)
         {
-            var actual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
-                x.Id == actualId && x.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Budget execution actual not found.");
-            if (actual.Status != PublicSectorBudgetActualStatus.Draft)
-                throw new InvalidOperationException("Only a draft budget actual can be submitted for certification.");
-            actual.Status = PublicSectorBudgetActualStatus.PendingCertification;
-            _audit.Record(companyId, actorId, "PublicSectorBudgetExecutionActual.Submitted", "PublicSector",
-                nameof(PublicSectorBudgetExecutionActual), actual.Id,
-                new { Status = PublicSectorBudgetActualStatus.Draft },
-                new { Status = actual.Status, actual.SourceKind, actual.SourceRecordId });
-            await _db.SaveChangesAsync(ct);
-            return actual;
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var actual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
+                    x.Id == actualId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Budget execution actual not found.");
+                var sourceLockKeys = new List<string>
+                {
+                    $"public-sector-budget-actual-source:{companyId:N}:{actual.SourceKind}:{actual.SourceRecordId:N}"
+                };
+                if (actual.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                    actual.ReversalSourceRecordId.HasValue)
+                    sourceLockKeys.Add(
+                        $"public-sector-budget-actual-source:{companyId:N}:{PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction}:{actual.ReversalSourceRecordId.Value:N}");
+                foreach (var lockKey in sourceLockKeys.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
+                    await _db.AcquireTransactionLockAsync(lockKey, token);
+                if (actual.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+                {
+                    var cashbookRowIds = new[] { actual.SourceRecordId, actual.ReversalSourceRecordId }
+                        .Where(x => x.HasValue).Select(x => x!.Value).Distinct().OrderBy(x => x).ToArray();
+                    foreach (var rowId in cashbookRowIds)
+                        await _db.AcquireTransactionLockAsync(
+                            $"ipsas24-cashbook-transfer-row:{companyId:N}:{rowId:N}", token);
+                }
+                await _db.Entry(actual).ReloadAsync(token);
+                if (actual.Status != PublicSectorBudgetActualStatus.Draft)
+                    throw new InvalidOperationException("Only a draft budget actual can be submitted for certification.");
+                actual.Status = PublicSectorBudgetActualStatus.PendingCertification;
+                _audit.Record(companyId, actorId, "PublicSectorBudgetExecutionActual.Submitted", "PublicSector",
+                    nameof(PublicSectorBudgetExecutionActual), actual.Id,
+                    new { Status = PublicSectorBudgetActualStatus.Draft },
+                    new { Status = actual.Status, actual.SourceKind, actual.SourceRecordId });
+                await _db.SaveChangesAsync(token);
+                return actual;
+            }, ct);
         }
 
         private async Task ValidateExternalCashbookBudgetActualReversalAsync(
