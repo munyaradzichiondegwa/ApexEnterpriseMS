@@ -90,6 +90,11 @@ public sealed class JournalReversalEvidenceTests
         Assert.True(ReconciliationService.JournalReversesExactly(original, reversal));
         Assert.False(ReconciliationService.JournalReversesExactly(
             original, reversal, requireFxAllocationNarrative: true));
+
+        original.Lines.First().Narrative = null;
+        reversal.Lines.First().Narrative = "ApexERP-FX-INV:injected";
+        Assert.False(ReconciliationService.JournalReversesExactly(
+            original, reversal, requireFxAllocationNarrative: true));
     }
 
     [Fact]
