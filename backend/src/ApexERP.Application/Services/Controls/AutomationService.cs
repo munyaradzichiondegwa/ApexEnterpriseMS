@@ -479,6 +479,8 @@ namespace ApexERP.Application.Services
     }
 }
 
+namespace ApexERP.Application.Services
+{
     /// <summary>
     /// Resolves transaction currency into the company's functional currency using a dated,
     /// direct or inverse closing/transaction rate. Missing or stale rates fail closed.
@@ -514,3 +516,5 @@ namespace ApexERP.Application.Services
             return rate;
         }
     }
+
+}
