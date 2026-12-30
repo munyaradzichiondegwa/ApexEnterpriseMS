@@ -54,7 +54,8 @@ public sealed record GroupNoteConsolidatedAmount(
 public sealed record GroupSourceScheduleEvidence(Guid CompanyId, Guid RegisterId, Guid PolicyId, string Kind, string Currency, string SourceReference, string LedgerReference, object Result);
 internal sealed record IncomeTaxCashFlowMovement(
     Guid CompanyId, Guid JournalEntryId, DateTime EntryDate, Guid TaxControlLineId,
-    Guid CashLineId, Guid TaxControlAccountId, Guid CashAccountId, decimal CashMovement, string Caption);
+    Guid CashLineId, Guid TaxControlAccountId, Guid CashAccountId, decimal CashMovement,
+    CashFlowCategory ActivityCategory, string Caption);
 
 internal sealed record IncomeTaxCashFlowEvidence(
     IReadOnlyList<IncomeTaxCashFlowMovement> Movements, IReadOnlySet<Guid> TaxControlAccountIds);
@@ -546,6 +547,9 @@ public sealed class GroupFinancialStatementPackService
         {
             var mapping = mappings.SingleOrDefault(x => x.Caption == caption)
                 ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' requires an explicit movement ledger mapping.");
+            var activityCategory = mapping.CashFlowActivityCategory ?? CashFlowCategory.Operating;
+            if (activityCategory is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing))
+                throw new InvalidOperationException($"Income-tax cash movement '{caption}' must be classified as operating, investing or financing.");
             var lineIds = mapping.JournalLineIds.Distinct().ToArray();
             if (lineIds.Length == 0 || lineIds.Length != mapping.JournalLineIds.Count)
                 throw new InvalidOperationException($"Income-tax cash movement '{caption}' requires unique exact journal-line references.");
@@ -607,7 +611,7 @@ public sealed class GroupFinancialStatementPackService
                     if (journal.EntryDate >= start && journal.EntryDate < endExclusive)
                         resolved.Add(new IncomeTaxCashFlowMovement(companyId, journal.Id, journal.EntryDate.Date,
                             taxLine.Id, candidates[0].Id, taxLine.GlAccountId, candidates[0].GlAccountId,
-                            candidates[0].BaseDebit - candidates[0].BaseCredit, caption));
+                            candidates[0].BaseDebit - candidates[0].BaseCredit, activityCategory, caption));
                 }
 
                 if (original.Status == JournalStatus.Posted && reversals.Length == 0)

@@ -223,7 +223,7 @@ namespace ApexERP.Application.Services
             var cashAccountIds = cashAccounts.Select(a => a.Id).ToHashSet();
             var incomeTaxCashMovements = new List<IncomeTaxCashFlowMovement>();
             var taxControlAccountIds = new HashSet<Guid>();
-            var incomeTaxCashControlLineIds = new HashSet<Guid>();
+            var incomeTaxCashControlCategories = new Dictionary<Guid, CashFlowCategory>();
             string? incomeTaxEvidenceException = null;
             if (ifrs18Presentation != null || requireIfrs18Profile || requireIncomeTaxCashFlowEvidence)
             {
@@ -238,7 +238,8 @@ namespace ApexERP.Application.Services
                             expectedFrameworkCode: reportingFrameworkCode);
                         incomeTaxCashMovements.AddRange(evidence.Movements);
                         taxControlAccountIds.UnionWith(evidence.TaxControlAccountIds);
-                        incomeTaxCashControlLineIds.UnionWith(evidence.Movements.Select(x => x.TaxControlLineId));
+                        foreach (var movement in evidence.Movements)
+                            incomeTaxCashControlCategories.Add(movement.TaxControlLineId, movement.ActivityCategory);
                     }
                     catch (InvalidOperationException ex)
                     {
@@ -519,7 +520,9 @@ namespace ApexERP.Application.Services
             var nonCashFxAdjustment = -fxProfitLossEffect;
             if (nonCashFxAdjustment != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Remove non-cash foreign exchange gains / add back losses", nonCashFxAdjustment));
-            var incomeTaxCashMovement = incomeTaxCashMovements.Sum(x => x.CashMovement);
+            var incomeTaxCashMovement = incomeTaxCashMovements
+                .Where(x => x.ActivityCategory == CashFlowCategory.Operating)
+                .Sum(x => x.CashMovement);
             if (incomeTaxCashMovement != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Income taxes paid/(refunded)", incomeTaxCashMovement));
             var netCashFromOperating = ifrs18StartingPoint.Amount + depreciationCharge + impairmentExpenseEffect +
@@ -556,8 +559,8 @@ namespace ApexERP.Application.Services
                 line.JournalEntryId,
                 line.AccountId,
                 line.EntryDate,
-                CashFlowCategory = incomeTaxCashControlLineIds.Contains(line.Id)
-                    ? CashFlowCategory.Operating
+                CashFlowCategory = incomeTaxCashControlCategories.TryGetValue(line.Id, out var taxActivity)
+                    ? taxActivity
                     : ResolveCashFlowCategory(line.AccountId, line.EntryDate, line.CashFlowCategory),
                 line.BaseDebit,
                 line.BaseCredit,
@@ -674,7 +677,7 @@ namespace ApexERP.Application.Services
                         : string.Equals(reportingFrameworkCode, "IPSAS_ACCRUAL", StringComparison.OrdinalIgnoreCase)
                             ? "Surplus or deficit"
                             : "Profit or loss",
-                IncomeTaxCashMovement = incomeTaxCashMovement,
+                IncomeTaxCashMovement = incomeTaxCashMovements.Sum(x => x.CashMovement),
                 IncomeTaxCashFlowEvidenceComplete = incomeTaxEvidenceComplete,
                 IncomeTaxCashMovementEvidenceCount = incomeTaxCashMovements.Count
             };

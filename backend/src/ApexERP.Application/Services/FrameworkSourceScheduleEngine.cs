@@ -1,3 +1,5 @@
+using ApexERP.Domain.Common;
+
 namespace ApexERP.Application.Services;
 
 public sealed record ScheduleMovementRateEvidence(
@@ -22,6 +24,9 @@ public sealed record ScheduleMovementLedgerMapping(
 {
     // Period movements identify their exact posted journal lines; opening balances are cumulative.
     public IReadOnlyList<Guid> JournalLineIds { get; init; } = Array.Empty<Guid>();
+    // Income-tax cash flows default to operating; use another activity only when the
+    // related tax cash flow is specifically identifiable with investing or financing.
+    public CashFlowCategory? CashFlowActivityCategory { get; init; }
 }
 
 public sealed record EclAgeingBand(int FromDays, int ToDays, decimal LossRatePercent);

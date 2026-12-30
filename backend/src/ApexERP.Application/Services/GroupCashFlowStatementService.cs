@@ -102,7 +102,8 @@ public sealed class GroupCashFlowStatementService
     }
 
     private sealed record CashJournal(Guid Id, Guid CompanyId, DateTime Date, string EntryNo,
-        decimal LocalCash, decimal GroupCash, decimal IncomeTaxCashMovement,
+        decimal LocalCash, decimal GroupCash,
+        IReadOnlyDictionary<CashFlowCategory, decimal> IncomeTaxCashMovements,
         IReadOnlyDictionary<CashFlowCategory, decimal> ActivityAmounts,
         bool ClassificationValid, string? ClassificationException,
         IReadOnlyList<CashFlowCategory> NonCashCategories, decimal NonCashAmount);
@@ -175,7 +176,7 @@ public sealed class GroupCashFlowStatementService
             throw new InvalidOperationException("The group has no bank or cash-and-cash-equivalents GL accounts.");
 
         var incomeTaxMovementsByJournal = new Dictionary<(Guid CompanyId, Guid JournalId), List<IncomeTaxCashFlowMovement>>();
-        var incomeTaxControlLineIds = new HashSet<(Guid CompanyId, Guid LineId)>();
+        var incomeTaxControlLineCategories = new Dictionary<(Guid CompanyId, Guid LineId), CashFlowCategory>();
         if (_frameworkRules != null)
         {
             foreach (var companyId in companyIds)
@@ -191,7 +192,7 @@ public sealed class GroupCashFlowStatementService
                         if (!incomeTaxMovementsByJournal.TryGetValue(key, out var items))
                             incomeTaxMovementsByJournal[key] = items = new List<IncomeTaxCashFlowMovement>();
                         items.Add(movement);
-                        incomeTaxControlLineIds.Add((movement.CompanyId, movement.TaxControlLineId));
+                        incomeTaxControlLineCategories.Add((movement.CompanyId, movement.TaxControlLineId), movement.ActivityCategory);
                     }
                 }
                 catch (InvalidOperationException ex)
@@ -346,13 +347,14 @@ public sealed class GroupCashFlowStatementService
             var resolution = ResolveCashFlowCategories(journal.Key.CompanyId, journal.Key.EntryDate);
             var taxMovements = incomeTaxMovementsByJournal.GetValueOrDefault(
                 (journal.Key.CompanyId, journal.Key.JournalId)) ?? new List<IncomeTaxCashFlowMovement>();
-            var incomeTaxCashMovement = taxMovements.Sum(x => x.CashMovement);
+            var incomeTaxCashMovements = taxMovements.GroupBy(x => x.ActivityCategory)
+                .ToDictionary(grouping => grouping.Key, grouping => grouping.Sum(x => x.CashMovement));
             var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId))
                 .Select(x => new
                 {
                     Row = x,
-                    Category = incomeTaxControlLineIds.Contains((journal.Key.CompanyId, x.LineId))
-                        ? CashFlowCategory.Operating
+                    Category = incomeTaxControlLineCategories.TryGetValue((journal.Key.CompanyId, x.LineId), out var taxActivity)
+                        ? taxActivity
                         : resolution.Categories.TryGetValue(x.GlAccountId, out var category)
                             ? category : x.CashFlowCategory
                 }).ToList();
@@ -369,10 +371,10 @@ public sealed class GroupCashFlowStatementService
                 unclassifiedNonCashExceptions.Add(
                     $"Journal {journal.Key.EntryNo} contains non-cash balance-sheet movements without an explicit cash-flow classification or recognised non-cash source.");
             }
-            if (cash != 0m || nonCash != 0m || incomeTaxCashMovement != 0m)
+            if (cash != 0m || nonCash != 0m || incomeTaxCashMovements.Values.Any(amount => amount != 0m))
                 journals[journal.Key.JournalId] = new CashJournal(journal.Key.JournalId, journal.Key.CompanyId,
                     journal.Key.EntryDate, journal.Key.EntryNo, cash,
-                    cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate), incomeTaxCashMovement,
+                    cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate), incomeTaxCashMovements,
                     allocation.Amounts, allocation.IsValid, allocation.Exception,
                     counterpart.Select(x => x.Category).Distinct().ToArray(), nonCash);
         }
@@ -457,7 +459,7 @@ public sealed class GroupCashFlowStatementService
         decimal unclassified = 0m, allCashMovements = 0m;
         foreach (var item in journals.Values.Where(x => !eliminated.Contains(x.Id)))
         {
-            if (item.LocalCash == 0m && item.IncomeTaxCashMovement == 0m)
+            if (item.LocalCash == 0m && item.IncomeTaxCashMovements.Count == 0)
             {
                 if (item.NonCashAmount != 0m)
                 {
@@ -485,14 +487,16 @@ public sealed class GroupCashFlowStatementService
             }
 
             var activityAmounts = item.ActivityAmounts.ToDictionary(x => x.Key, x => x.Value);
-            if (item.IncomeTaxCashMovement != 0m)
+            foreach (var taxMovement in item.IncomeTaxCashMovements.Where(x => x.Value != 0m))
             {
-                var operatingRemainder = activityAmounts.GetValueOrDefault(CashFlowCategory.Operating) -
-                    item.IncomeTaxCashMovement;
-                activityAmounts[CashFlowCategory.Operating] = operatingRemainder;
-                operating.Add(new GroupCashFlowLine(
+                activityAmounts[taxMovement.Key] =
+                    activityAmounts.GetValueOrDefault(taxMovement.Key) - taxMovement.Value;
+                var taxLine = new GroupCashFlowLine(
                     $"Income taxes paid/(refunded) — {item.EntryNo}",
-                    item.IncomeTaxCashMovement * RateAt(item.CompanyId, item.Date), item.CompanyId));
+                    taxMovement.Value * RateAt(item.CompanyId, item.Date), item.CompanyId);
+                if (taxMovement.Key == CashFlowCategory.Operating) operating.Add(taxLine);
+                else if (taxMovement.Key == CashFlowCategory.Investing) investing.Add(taxLine);
+                else if (taxMovement.Key == CashFlowCategory.Financing) financing.Add(taxLine);
             }
             foreach (var activity in activityAmounts.Where(x => x.Value != 0m))
             {

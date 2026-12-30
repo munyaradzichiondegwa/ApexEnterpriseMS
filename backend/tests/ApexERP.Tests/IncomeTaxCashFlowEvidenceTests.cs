@@ -71,7 +71,8 @@ public sealed class IncomeTaxCashFlowEvidenceTests
         return new Seed(companyId, tenantId, periodId, journalId, taxAccountId, cashAccountId, taxLineId);
     }
 
-    private static (JsonElement Payload, SourceScheduleBasis Basis) TaxSchedule(Seed seed)
+    private static (JsonElement Payload, SourceScheduleBasis Basis) TaxSchedule(
+        Seed seed, CashFlowCategory? activityCategory = null)
     {
         var basis = new SourceScheduleBasis(Guid.NewGuid(), "USD",
             new[] { "tax-return-2026-06", "bank-confirmation-2026-06" },
@@ -82,7 +83,8 @@ public sealed class IncomeTaxCashFlowEvidenceTests
                 new ScheduleMovementLedgerMapping("Current tax paid",
                     new[] { seed.TaxAccountId }, true, -1)
                 {
-                    JournalLineIds = new[] { seed.TaxLineId }
+                    JournalLineIds = new[] { seed.TaxLineId },
+                    CashFlowActivityCategory = activityCategory
                 }
             }
         };
@@ -125,7 +127,29 @@ public sealed class IncomeTaxCashFlowEvidenceTests
         Assert.Equal(seed.TaxAccountId, movement.TaxControlAccountId);
         Assert.Equal(seed.CashAccountId, movement.CashAccountId);
         Assert.Equal(-100m, movement.CashMovement);
+        Assert.Equal(CashFlowCategory.Operating, movement.ActivityCategory);
         Assert.Equal("Current tax paid", movement.Caption);
+    }
+
+    [PostgresFact]
+    public async Task Income_tax_cash_flows_use_an_explicit_investing_or_financing_category_when_identifiable()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db, CashFlowCategory.CashAndCashEquivalents);
+        await using var context = db.NewContext(seed.CompanyId, tenantId: seed.TenantId);
+        var (payload, basis) = TaxSchedule(seed, CashFlowCategory.Investing);
+
+        var movement = Assert.Single(await GroupFinancialStatementPackService.ResolveIncomeTaxCashFlowMovementsAsync(
+            context, seed.CompanyId, new DateTime(2026, 6, 1), new DateTime(2026, 6, 30),
+            payload, basis, CancellationToken.None));
+        Assert.Equal(CashFlowCategory.Investing, movement.ActivityCategory);
+
+        var (invalidPayload, invalidBasis) = TaxSchedule(seed, CashFlowCategory.CashAndCashEquivalents);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            GroupFinancialStatementPackService.ResolveIncomeTaxCashFlowMovementsAsync(
+                context, seed.CompanyId, new DateTime(2026, 6, 1), new DateTime(2026, 6, 30),
+                invalidPayload, invalidBasis, CancellationToken.None));
+        Assert.Contains("operating, investing or financing", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [PostgresFact]
