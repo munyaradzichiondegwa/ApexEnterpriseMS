@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record RunPayrollRequest(int Month, int Year, Dictionary<Guid, decimal>? Allowances, string Currency = "USD");
+    public record RunPayrollRequest(int Month, int Year, Dictionary<Guid, decimal>? Allowances, string? Currency = null);
     public record ApprovePayrollRequest(Guid SalariesExpenseAccountId, Guid NssaEmployerExpenseAccountId,
         Guid PayeControlAccountId, Guid NssaControlAccountId, Guid AidsLevyControlAccountId, Guid NetPayControlAccountId);
     public record CreateLeaveRequest(Guid EmployeeId, DateTime StartDate, DateTime EndDate, string LeaveType = "Annual", string? Reason = null);
@@ -1079,20 +1079,18 @@ namespace ApexERP.API.Controllers
 
         /// <summary>Runs payroll using company-configured PAYE bands and approved, effective-dated statutory rates.</summary>
         [HttpPost("run")]
-        public async Task<IActionResult> RunPayroll(RunPayrollRequest req)
+        public async Task<IActionResult> RunPayroll(RunPayrollRequest req, CancellationToken ct)
         {
             try
             {
                 if (req.Month is < 1 or > 12 || req.Year is < 2000 or > 2200 ||
-                    string.IsNullOrWhiteSpace(req.Currency) ||
                     (req.Allowances?.Any(x => x.Value < 0m) ?? false))
-                    return BadRequest(new { error = "Select a valid payroll period, currency and non-negative employee allowances." });
-                var currency = req.Currency.Trim().ToUpperInvariant();
-                var result = await _db.InTransactionAsync(async token =>
-                {
-                    await _db.AcquireTransactionLockAsync($"payroll-run:{CompanyId:N}:{req.Year}:{req.Month}:{currency}", token);
-                    return await _payroll.RunAsync(CompanyId, req.Month, req.Year, req.Allowances, currency, token);
-                });
+                    return BadRequest(new { error = "Select a valid payroll period and non-negative employee allowances." });
+
+                // PayrollService resolves an omitted currency from the company functional currency
+                // inside the company-configuration transaction, before acquiring the period lock.
+                var result = await _payroll.RunAsync(
+                    CompanyId, req.Month, req.Year, req.Allowances, req.Currency, ct);
                 return Ok(new { run = result.Run, lines = result.Lines });
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
