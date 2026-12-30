@@ -1810,57 +1810,11 @@ namespace ApexERP.Application.Services
                             reversedAllocationIds.Contains(x.ReversalOfId.Value))
                         .ToListAsync(token);
 
-                    bool IsExactAllocationReversal(JournalEntry original, JournalEntry reversal)
-                    {
-                        if (original.CompanyId != reversal.CompanyId ||
-                            original.Status != JournalStatus.Reversed ||
-                            reversal.Status != JournalStatus.Posted ||
-                            reversal.ReversalOfId != original.Id ||
-                            original.Source != reversal.Source ||
-                            original.Reference != reversal.Reference ||
-                            reversal.EntryDate.Date < original.EntryDate.Date ||
-                            original.Lines.Count != reversal.Lines.Count)
-                            return false;
-
-                        var expected = original.Lines.GroupBy(line => new
-                        {
-                            line.GlAccountId,
-                            Debit = line.Credit,
-                            Credit = line.Debit,
-                            BaseDebit = line.BaseCredit,
-                            BaseCredit = line.BaseDebit,
-                            line.Currency,
-                            line.ExchangeRate,
-                            line.CostCentreId,
-                            line.FundCentreId,
-                            line.GrantId,
-                            line.TaxCodeId,
-                            line.ProjectId
-                        }).ToDictionary(group => group.Key, group => group.Count());
-                        var actual = reversal.Lines.GroupBy(line => new
-                        {
-                            line.GlAccountId,
-                            line.Debit,
-                            line.Credit,
-                            line.BaseDebit,
-                            line.BaseCredit,
-                            line.Currency,
-                            line.ExchangeRate,
-                            line.CostCentreId,
-                            line.FundCentreId,
-                            line.GrantId,
-                            line.TaxCodeId,
-                            line.ProjectId
-                        }).ToDictionary(group => group.Key, group => group.Count());
-
-                        return expected.Count == actual.Count &&
-                            expected.All(pair => actual.TryGetValue(pair.Key, out var count) && count == pair.Value);
-                    }
 
                     foreach (var original in priorAllocationsForTimesheet)
                     {
                         var reversals = priorReversals.Where(x => x.ReversalOfId == original.Id).ToList();
-                        if (reversals.Count != 1 || !IsExactAllocationReversal(original, reversals[0]))
+                        if (reversals.Count != 1 || !ReconciliationService.JournalReversesExactly(original, reversals[0]))
                             throw new InvalidOperationException("A prior project labour allocation is marked reversed without exactly one posted, dimension-preserving equal-and-opposite reversal; correction is blocked.");
                     }
                 }
