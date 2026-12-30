@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "pr146-customer-return-lifecycle-2026-12-24",
-  "branch": "engineering/crm-sales-lifecycle-20261224",
-  "sourceFileCount": 110,
-  "migrationIdCount": 111,
+  "generatedFrom": "pr184-finance-remediation-2026-12-30",
+  "branch": "engineering/application-wide-gap-remediation-184",
+  "sourceFileCount": 111,
+  "migrationIdCount": 112,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2623,6 +2623,21 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261225090000"
+    },
+    {
+      "migrationId": "20261230091500_RemovePayrollRunCurrencyUsdDefault",
+      "className": "RemovePayrollRunCurrencyUsdDefault",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261230091500_RemovePayrollRunCurrencyUsdDefault.cs",
+      "sourceSha": "2e88189db5e1936634cc9882aaccdb83b6d60b25",
+      "operations": {
+        "AlterColumn": 1
+      },
+      "referencedIdentifiers": [
+        "Currency",
+        "PayrollRuns"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261230091500"
     }
   ],
   "verificationBaseline": {
