@@ -3822,7 +3822,17 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         // Petty cash (spec 18)
         // ---------------------------------------------------------------------------------------------
-        public async Task<PettyCashFund> CreateFundAsync(Guid companyId, string name, Guid glAccountId, decimal imprest, Guid? custodian, Guid userId, CancellationToken ct = default)
+        public Task<PettyCashFund> CreateFundAsync(Guid companyId, string name, Guid glAccountId,
+            decimal imprest, Guid? custodian, Guid userId, CancellationToken ct = default)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateFundCoreAsync(companyId, name, glAccountId, imprest, custodian, userId, token);
+            }, ct);
+        }
+
+        private async Task<PettyCashFund> CreateFundCoreAsync(Guid companyId, string name, Guid glAccountId, decimal imprest, Guid? custodian, Guid userId, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(name) || imprest <= 0)
                 throw new InvalidOperationException("A petty-cash fund name and positive functional-currency imprest are required.");
