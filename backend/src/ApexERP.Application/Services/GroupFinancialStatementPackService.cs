@@ -579,8 +579,9 @@ public sealed class GroupFinancialStatementPackService
             {
                 if (!accounts.TryGetValue(selectedLine.GlAccountId, out var taxAccount) ||
                     taxAccount.Type is not (GlAccountType.Asset or GlAccountType.Liability) ||
-                    CashFlowStatementService.Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(taxAccount))
-                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' must map to a same-company current-tax Asset or Liability control account, not a cash-equivalent account.");
+                    taxAccount.IsBankAccount ||
+                    taxAccount.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' must map to a same-company current-tax Asset or Liability control account, not an account designated as cash.");
 
                 var selectedJournal = lifecycle.SingleOrDefault(x => x.Id == selectedLine.JournalEntryId)
                     ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' has no resolved journal lifecycle.");
