@@ -107,10 +107,10 @@ namespace ApexERP.Application.Services
                 foreach (var historical in historicalJournals)
                 {
                     var reversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
-                        .Where(x => x.CompanyId == companyId && x.ReversalOfId == historical.Id &&
-                            x.Status == JournalStatus.Posted).ToListAsync(ct);
-                    if (historical.Status != JournalStatus.Reversed || reversals.Count != 1 ||
-                        !JournalReversesExactly(historical, reversals[0]) ||
+                        .Where(x => x.CompanyId == companyId && x.ReversalOfId == historical.Id)
+                        .ToListAsync(ct);
+                    if (!HasExactJournalReversalLifecycle(historical, reversals) ||
+                        historical.Status != JournalStatus.Reversed ||
                         historical.Reference != $"PROJECT-LABOUR-{timesheet.Id:N}")
                         return "a prior project labour allocation was replaced without an exact posted reversal.";
                 }
@@ -187,12 +187,10 @@ namespace ApexERP.Application.Services
                 return "the posted payroll source journal does not reconcile to the immutable payroll run gross salary, employer NSSA and currency/rate evidence.";
 
             var allocationReversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
-                .Where(x => x.CompanyId == companyId && x.ReversalOfId == allocation.Id &&
-                    x.Status == JournalStatus.Posted).ToListAsync(ct);
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId == allocation.Id)
+                .ToListAsync(ct);
             var allocationLifecycleValid =
-                allocation.Status == JournalStatus.Posted && allocationReversals.Count == 0 ||
-                allocation.Status == JournalStatus.Reversed && allocationReversals.Count == 1 &&
-                    JournalReversesExactly(allocation, allocationReversals[0]);
+                HasExactJournalReversalLifecycle(allocation, allocationReversals);
             if (!allocationLifecycleValid)
                 return "the original project allocation does not have a valid, exact posted-reversal lifecycle.";
 
@@ -743,6 +741,18 @@ namespace ApexERP.Application.Services
             if (invalid > 0)
                 throw new InvalidOperationException(
                     $"{context} is blocked by {invalid} missing, duplicate, cross-company or non-exact journal reversal evidence issue(s).");
+        }
+
+        internal static bool HasExactJournalReversalLifecycle(
+            JournalEntry original, IReadOnlyCollection<JournalEntry> directReversals)
+        {
+            if (original.ReversalOfId.HasValue)
+                return false;
+            if (original.Status == JournalStatus.Posted)
+                return directReversals.Count == 0;
+            return original.Status == JournalStatus.Reversed &&
+                directReversals.Count == 1 &&
+                JournalReversesExactly(original, directReversals.Single());
         }
 
         public static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false, bool requireGrantDimension = false)
