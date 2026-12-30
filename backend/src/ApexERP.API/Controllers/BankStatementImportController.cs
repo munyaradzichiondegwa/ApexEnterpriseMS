@@ -475,7 +475,10 @@ public sealed class BankStatementImportController : ApiControllerBase
                         JournalReversesExactly(journal, sourceReversal) &&
                         (sourceReversal.EntryDate >= batch.PeriodEnd || reversalCashbookInPeriod);
                 var journalPosted = journal.Status == JournalStatus.Posted && journal.ReversalOfId.HasValue
-                    ? originalJournal != null && JournalReversesExactly(originalJournal, journal)
+                    ? originalJournal != null &&
+                        await _db.JournalEntries.CountAsync(x =>
+                            x.CompanyId == CompanyId && x.ReversalOfId == originalJournal.Id, token) == 1 &&
+                        JournalReversesExactly(originalJournal, journal)
                     : !journal.ReversalOfId.HasValue && originalJournalValidAtStatementEnd;
                 var account = await _db.BankAccounts.SingleAsync(x =>
                     x.Id == batch.BankAccountId && x.CompanyId == CompanyId, token);
