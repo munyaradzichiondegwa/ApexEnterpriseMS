@@ -68,7 +68,7 @@ public sealed class FxRevaluationService
         var priorFxJournals = await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
             .Where(j => j.CompanyId == companyId && j.Source == JournalSource.FxRevaluation &&
                 (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
-                j.EntryDate < asOfExclusive)
+                j.EntryDate < asOfExclusive && j.Lines.Any(line => accountIds.Contains(line.GlAccountId)))
             .ToListAsync(ct);
         var priorFxJournalIds = priorFxJournals.Select(j => j.Id).ToArray();
         var priorFxReversals = priorFxJournalIds.Length == 0
