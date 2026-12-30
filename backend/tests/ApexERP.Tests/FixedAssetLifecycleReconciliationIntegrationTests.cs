@@ -191,6 +191,24 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.True(afterDepreciation.Reconciled,
             string.Join("; ", afterDepreciation.Rows.Single().Exceptions));
 
+        var draftDepreciationReversal = new JournalEntry
+        {
+            CompanyId = companyId, PeriodId = periodId, EntryNo = "FA-DEP-DRAFT-REV",
+            Description = "Unposted depreciation reversal sibling",
+            EntryDate = today, Source = JournalSource.Assets,
+            Reference = depreciationJournal.Reference, Status = JournalStatus.Draft,
+            ReversalOfId = depreciationJournal.Id
+        };
+        ctx.JournalEntries.Add(draftDepreciationReversal);
+        await ctx.SaveChangesAsync();
+        var blockedByDraftReversal = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.False(blockedByDraftReversal.Rows.Single().JournalEvidenceComplete);
+        ctx.JournalEntries.Remove(draftDepreciationReversal);
+        await ctx.SaveChangesAsync();
+        var afterDraftReversalRemoval = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.True(afterDraftReversalRemoval.Rows.Single().JournalEvidenceComplete,
+            string.Join("; ", afterDraftReversalRemoval.Rows.Single().Exceptions));
+
         var assetBeforeRevaluation = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
         var fairValue = assetBeforeRevaluation.CurrentNbv + 20m;
         await service.RevalueAsync(companyId, assetId, today, fairValue, "Independent valuation");
