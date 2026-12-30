@@ -49,7 +49,7 @@ namespace ApexERP.Application.Services
         IReadOnlyList<ConsolidationRateEvidence> RateEvidence,
         IReadOnlyList<ConsolidationPeriodEvidence> PeriodEvidence)
     {
-        public string GroupPresentationCurrency { get; init; } = "USD";
+        public string GroupPresentationCurrency { get; init; } = string.Empty;
 
         /// <summary>
         /// Translation-reserve contribution by legal entity, calculated from each entity's
