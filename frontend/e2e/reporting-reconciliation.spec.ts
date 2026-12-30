@@ -69,6 +69,19 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
       reconciliationDifference: 0, fxEffectOnCash: 0,
       nonCashInvestingAndFinancing: [], classificationExceptions: []
     }});
+    if (path === "/reports/notes") return route.fulfill({ json: {
+      accountingPoliciesNote: "Accrual basis; framework policy evidence remains subject to review.",
+      propertyPlantEquipment: [], inventory: [], tradeReceivablesAgeing: [], tradePayablesAgeing: [],
+      shareCapital: [], relatedPartyTransactions: [], segmentReporting: [], otherDisclosures: [],
+      financingLiabilityMovementStatus: "Opening and closing balances reconcile to the general ledger. Other movements require preparer explanation.",
+      financingLiabilityMovements: [{
+        accountCode: "2500-LOAN", accountName: "Term loan",
+        openingBalance: 0, financingCashFlows: 100, foreignExchangeChanges: 10,
+        otherChanges: 5, closingBalance: 115, reconciliationDifference: 0,
+        requiresOtherChangeExplanation: true,
+        otherChangeSourceReferences: ["IAS7-NONCASH-001 | 2026-09-30 | Assets | LOAN-CAPITALISATION"]
+      }]
+    }});
     if (path === "/reports/operational-summary") return route.fulfill({ json: {
       asOfDate: "2026-12-18", generatedAtUtc: "2026-12-18T10:00:00Z", functionalCurrency: "USD",
       activeInventoryItems: 0, belowReorderItems: 0, outOfStockItems: 0, inventoryValuationExceptions: 0,
@@ -286,4 +299,16 @@ test("IFRS 18 cash-flow view uses operating profit or loss as the indirect-metho
   await expect(page.getByText("Operating profit or loss (IFRS 18 / IAS 7)", { exact: true })).toBeVisible();
   await expect(page.getByText("50.00", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("Net Profit", { exact: true })).toHaveCount(0);
+});
+
+
+test("financial statement notes expose the IAS 7 financing-liability rollforward and unresolved other-change evidence", async ({ page }) => {
+  await prepareReportingUser(page);
+  await page.goto("/reports");
+  await page.getByRole("button", { name: "5. Notes", exact: true }).click();
+
+  await expect(page.getByRole("heading", { name: "2b. Financing Liabilities — IAS 7.44A–44E" })).toBeVisible();
+  await expect(page.getByText("2500-LOAN — Term loan", { exact: true })).toBeVisible();
+  await expect(page.getByText("IAS7-NONCASH-001", { exact: false })).toBeVisible();
+  await expect(page.getByText("Other movements require preparer explanation.", { exact: false })).toBeVisible();
 });
