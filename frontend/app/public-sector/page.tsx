@@ -82,7 +82,7 @@ export default function PublicSectorPage() {
     milestoneReference: "",
     description: "",
     amount: 0,
-    currency: "USD",
+    currency: user?.functionalCurrency ?? "",
     dueDate: "",
     idempotencyKey: "",
   }, null, 2));
@@ -1031,7 +1031,7 @@ export default function PublicSectorPage() {
                               milestoneReference: "",
                               description: "",
                               amount: 0,
-                              currency: "USD",
+                              currency: user?.functionalCurrency ?? "",
                               dueDate: "",
                               idempotencyKey: "",
                             } : next === "review" ? {
