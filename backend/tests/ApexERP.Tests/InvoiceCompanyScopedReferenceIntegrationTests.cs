@@ -656,12 +656,12 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
         var liabilityId = Guid.NewGuid();
         await using (var seed = db.NewContext(null))
         {
+            var supplierBId = Guid.NewGuid();
             seed.Suppliers.Add(new Supplier
             {
-                Id = Guid.NewGuid(), CompanyId = f.CompanyB, Code = "AP-COMPANY-B",
+                Id = supplierBId, CompanyId = f.CompanyB, Code = "AP-COMPANY-B",
                 Name = "AP supplier B", Currency = "USD"
             });
-            var supplierB = await seed.Suppliers.SingleAsync(x => x.CompanyId == f.CompanyB);
             seed.ApInvoices.AddRange(
                 new ApInvoice
                 {
@@ -672,7 +672,7 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
                 },
                 new ApInvoice
                 {
-                    Id = invoiceBId, CompanyId = f.CompanyB, SupplierId = supplierB.Id,
+                    Id = invoiceBId, CompanyId = f.CompanyB, SupplierId = supplierBId,
                     InvoiceNo = "SF-AP-B-001", InvoiceDate = new DateTime(2026, 10, 1),
                     DueDate = new DateTime(2026, 10, 31), Currency = "USD", ExchangeRate = 1m,
                     Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted
@@ -729,7 +729,7 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
             excessive.SupplierFinanceProviderPayments.Add(new SupplierFinanceProviderPayment
             {
                 CompanyId = f.CompanyA, SupplierFinanceLiabilityId = liabilityId,
-                Amount = 40m, PaymentDate = new DateTime(2026, 10, 9), ProviderReference = "PROVIDER-A-003"
+                Amount = 41m, PaymentDate = new DateTime(2026, 10, 9), ProviderReference = "PROVIDER-A-003"
             });
             await Assert.ThrowsAsync<DbUpdateException>(() => excessive.SaveChangesAsync());
         }
