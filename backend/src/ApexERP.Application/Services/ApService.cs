@@ -637,6 +637,17 @@ namespace ApexERP.Application.Services
                 if (hasActiveSupplierCreditApplications)
                     throw new InvalidOperationException(
                         "An AP invoice with active supplier credit applications cannot be reversed. Reverse the credit applications first.");
+                // A reversed credit application still has a dated source effect on its target
+                // invoice. Do not backdate the target invoice reversal before that application
+                // reversal, or the later application reversal would restore AP on a cancelled invoice.
+                var latestCreditApplicationReversalDate = await _db.ApSupplierCreditApplications
+                    .Where(x => x.CompanyId == companyId && x.ApInvoiceId == invoice.Id && x.ReversedAtUtc.HasValue)
+                    .Select(x => x.ReversedAtUtc)
+                    .MaxAsync(token);
+                if (latestCreditApplicationReversalDate.HasValue &&
+                    reversalDate.Date < latestCreditApplicationReversalDate.Value.Date)
+                    throw new InvalidOperationException(
+                        "An AP invoice reversal cannot precede the reversal date of a linked supplier credit application.");
                 var reversal = await _gl.ReverseAsync(companyId, invoice.JournalEntryId.Value, reversalDate,
                     $"AP invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
                 if (invoice.CommitmentId.HasValue)
