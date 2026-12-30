@@ -620,6 +620,17 @@ namespace ApexERP.Application.Services
                 if (hasActiveSupplierCreditNotes)
                     throw new InvalidOperationException(
                         "An AP invoice with an active supplier credit note cannot be reversed. Reverse or cancel the supplier credit note first.");
+                // Reversed credit notes still form part of the invoice's dated source history.
+                // Do not allow the invoice reversal to be backdated before a credit-note reversal,
+                // otherwise the later credit-note reversal would recreate AP against a cancelled invoice.
+                var latestSupplierCreditReversalDate = await _db.ApSupplierCreditNotes
+                    .Where(x => x.CompanyId == companyId && x.ApInvoiceId == invoice.Id && x.ReversedAtUtc.HasValue)
+                    .Select(x => x.ReversedAtUtc)
+                    .MaxAsync(token);
+                if (latestSupplierCreditReversalDate.HasValue &&
+                    reversalDate.Date < latestSupplierCreditReversalDate.Value.Date)
+                    throw new InvalidOperationException(
+                        "An AP invoice reversal cannot precede the reversal date of a linked supplier credit note.");
                 var hasActiveSupplierCreditApplications = await _db.ApSupplierCreditApplications.AnyAsync(x =>
                     x.CompanyId == companyId && x.ApInvoiceId == invoice.Id &&
                     !x.ReversedAtUtc.HasValue, token);
