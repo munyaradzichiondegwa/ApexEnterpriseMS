@@ -814,6 +814,41 @@ namespace ApexERP.Application.Services
                     $"{context} is blocked by {invalid.Count} selected journal(s) with missing, duplicate, non-exact or invalid reversal evidence.");
         }
 
+        internal static async Task EnsureCashJournalReversalEvidenceAsync(
+            IQueryable<JournalEntry> journalQuery,
+            IQueryable<JournalLine> journalLineQuery,
+            IQueryable<GlAccount> accountQuery,
+            Guid companyId,
+            IReadOnlyCollection<Guid> cashAccountIds,
+            DateTime asOfExclusive,
+            CancellationToken ct,
+            string context)
+        {
+            if (companyId == Guid.Empty || asOfExclusive == default)
+                throw new ArgumentException("A valid company and cash-flow reporting boundary are required.");
+            var accountIds = cashAccountIds.Distinct().ToArray();
+            if (accountIds.Any(id => id == Guid.Empty))
+                throw new ArgumentException("Cash-equivalent account identifiers must be valid.");
+            if (accountIds.Length == 0) return;
+
+            // Validate every historical journal that contributes to opening or closing cash,
+            // not only the current-period movements. A Draft/Pending/duplicate reversal sibling
+            // invalidates an otherwise Posted cash journal and must not be silently netted.
+            var selectedJournalIds = await (
+                from line in journalLineQuery.AsNoTracking()
+                join journal in journalQuery.AsNoTracking() on line.JournalEntryId equals journal.Id
+                join account in accountQuery.AsNoTracking() on line.GlAccountId equals account.Id
+                where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                    accountIds.Contains(account.Id) &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate < asOfExclusive
+                select journal.Id
+            ).Distinct().ToArrayAsync(ct);
+
+            await EnsureSelectedJournalReversalEvidenceAsync(
+                journalQuery, companyId, selectedJournalIds, ct, context);
+        }
+
         internal static bool HasExactJournalReversalLifecycle(
             JournalEntry original, IReadOnlyCollection<JournalEntry> directReversals)
         {
