@@ -26,7 +26,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
 
         await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
-            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId, TenantId = companyId, Name = "Financial source configuration-lock company",
@@ -138,7 +138,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
 
         await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
-            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId, TenantId = companyId, Name = "Functional-currency schedule defaults",
@@ -216,7 +216,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
 
         await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
-            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId, TenantId = companyId, Name = "Foreign-currency schedules company",
