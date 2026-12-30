@@ -1095,4 +1095,89 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal(link.Id, (await service.CreateMirrorPostingAsync(group.CompanyAId, invoiceId)).Id);
     }
 
+    [PostgresFact]
+    public async Task Group_cash_flow_rejects_historical_cash_journal_with_a_draft_reversal_sibling()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        var cashId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var currentPeriod = await seed.AccountingPeriods.SingleAsync(x => x.CompanyId == group.CompanyAId);
+            var priorPeriod = new AccountingPeriod
+            {
+                CompanyId = group.CompanyAId, Year = 2025, PeriodNo = 12,
+                StartDate = new DateTime(2025, 12, 1), EndDate = new DateTime(2025, 12, 31)
+            };
+            seed.AccountingPeriods.Add(priorPeriod);
+            seed.GlAccounts.Add(new GlAccount
+            {
+                Id = cashId, CompanyId = group.CompanyAId, Code = "IAS7-REVERSAL-BANK",
+                Name = "Group bank", Type = GlAccountType.Asset, Currency = "USD",
+                IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
+            });
+            seed.TenantJurisdictions.Add(new TenantJurisdiction
+            {
+                TenantId = group.TenantId, CompanyId = group.ParentId, CountryCode = "ZW",
+                FunctionalCurrency = "USD", ReportingFramework = "IFRS", IsPrimary = true,
+                ConfigurationStatus = "Verified"
+            });
+
+            var opening = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, PeriodId = priorPeriod.Id,
+                EntryNo = "IAS7-REVERSAL-OPEN", EntryDate = new DateTime(2025, 12, 31),
+                Source = JournalSource.Manual, Reference = "IAS7-REVERSAL-OPEN",
+                Status = JournalStatus.Posted
+            };
+            var draftReversal = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, PeriodId = currentPeriod.Id,
+                EntryNo = "IAS7-REVERSAL-DRAFT", EntryDate = new DateTime(2026, 1, 5),
+                Source = JournalSource.Manual, Reference = "IAS7-REVERSAL-OPEN",
+                Status = JournalStatus.Draft, ReversalOfId = opening.Id
+            };
+            seed.JournalEntries.AddRange(opening, draftReversal);
+            seed.JournalLines.Add(new JournalLine
+            {
+                JournalEntryId = opening.Id, GlAccountId = cashId,
+                Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m
+            });
+            // The cash account's opening counterpart is deliberately non-cash and remains in
+            // the same legal entity; the reversal sibling itself is the malformed evidence.
+            var equity = await seed.GlAccounts.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.CompanyId == group.CompanyAId && x.Type == GlAccountType.Equity);
+            if (equity == null)
+            {
+                equity = new GlAccount
+                {
+                    CompanyId = group.CompanyAId, Code = "IAS7-REVERSAL-EQUITY",
+                    Name = "Opening equity", Type = GlAccountType.Equity,
+                    Currency = "USD", CashFlowCategory = CashFlowCategory.Financing
+                };
+                seed.GlAccounts.Add(equity);
+            }
+            seed.JournalLines.Add(new JournalLine
+            {
+                JournalEntryId = opening.Id, GlAccountId = equity.Id,
+                Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(
+            context, new ReportingService(context), new GroupScopeService(context));
+        var frameworkRules = new FrameworkAccountingRuleService(context, new AuditService(context));
+        var service = new GroupCashFlowStatementService(
+            context, consolidation, frameworkRules: frameworkRules);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetStatementAsync(group.ParentId,
+                new DateTime(2026, 1, 1), new DateTime(2026, 1, 31)));
+
+        Assert.Contains("invalid reversal evidence", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
 }
