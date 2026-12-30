@@ -190,39 +190,8 @@ public static class FxSettlementPosting
             throw new InvalidOperationException("A prior settlement journal is missing from the company's posted ledger.");
     }
 
-    private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
-    {
-        if (original.CompanyId != reversal.CompanyId ||
-            original.Status != JournalStatus.Reversed ||
-            reversal.Status != JournalStatus.Posted ||
-            reversal.ReversalOfId != original.Id ||
-            original.Source != reversal.Source || original.Reference != reversal.Reference ||
-            original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count ||
-            reversal.EntryDate.Date < original.EntryDate.Date)
-            return false;
-        var remaining = reversal.Lines.ToList();
-        foreach (var source in original.Lines)
-        {
-            var matches = remaining.Where(candidate =>
-                candidate.GlAccountId == source.GlAccountId &&
-                candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
-                candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
-                candidate.Currency == source.Currency && candidate.ExchangeRate == source.ExchangeRate &&
-                candidate.CostCentreId == source.CostCentreId &&
-                candidate.FundCentreId == source.FundCentreId &&
-                candidate.GrantId == source.GrantId &&
-                candidate.ProjectId == source.ProjectId &&
-                candidate.TaxCodeId == source.TaxCodeId &&
-                // FX invoice-allocation narratives are immutable attribution evidence and
-                // must match exactly. Other lines are compared as an accounting multiset:
-                // identical debit/credit lines are valid duplicates, not ambiguous reversals.
-                (!source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true ||
-                    string.Equals(candidate.Narrative, source.Narrative, StringComparison.Ordinal))).ToList();
-            if (matches.Count == 0) return false;
-            remaining.Remove(matches[0]);
-        }
-        return remaining.Count == 0;
-    }
+    private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal) =>
+        ReconciliationService.JournalReversesExactly(original, reversal, requireFxAllocationNarrative: true);
 
     private sealed record RevaluationAllocationRow(string? Narrative, decimal Amount);
     private sealed record RevaluationReversalRow(Guid OriginalId, decimal Amount);
