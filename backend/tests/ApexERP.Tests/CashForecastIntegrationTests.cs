@@ -83,6 +83,16 @@ public sealed class CashForecastIntegrationTests
                 new JournalLine { JournalEntryId = late.Id, GlAccountId = incomeGlId, Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = nextDay.Id, GlAccountId = usdBankGlId, Debit = 50m, BaseDebit = 50m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = nextDay.Id, GlAccountId = incomeGlId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m });
+            var customer = new Customer { CompanyId = companyId, Code = "FC-C", Name = "Forecast customer" };
+            var supplier = new Supplier { CompanyId = companyId, Code = "FC-S", Name = "Forecast supplier" };
+            seed.Customers.Add(customer);
+            seed.Suppliers.Add(supplier);
+            seed.ArInvoices.Add(new ArInvoice { CompanyId = companyId, CustomerId = customer.Id,
+                InvoiceNo = "FUTURE-AR", InvoiceDate = new DateTime(2026, 12, 10), DueDate = new DateTime(2026, 12, 15),
+                Outstanding = 100m, Total = 100m, Status = InvoiceStatus.Posted });
+            seed.ApInvoices.Add(new ApInvoice { CompanyId = companyId, SupplierId = supplier.Id,
+                InvoiceNo = "FUTURE-AP", InvoiceDate = new DateTime(2026, 12, 10), DueDate = new DateTime(2026, 12, 15),
+                Outstanding = 200m, Total = 200m, Status = InvoiceStatus.Posted });
             await seed.SaveChangesAsync();
         }
 
@@ -98,5 +108,10 @@ public sealed class CashForecastIntegrationTests
 
         Assert.Equal("USD", json.RootElement.GetProperty("Currency").GetString());
         Assert.Equal(425m, json.RootElement.GetProperty("OpeningCash").GetDecimal());
+        foreach (var week in json.RootElement.GetProperty("Weeks").EnumerateArray())
+        {
+            Assert.Equal(0m, week.GetProperty("Inflow").GetDecimal());
+            Assert.Equal(0m, week.GetProperty("Outflow").GetDecimal());
+        }
     }
 }
