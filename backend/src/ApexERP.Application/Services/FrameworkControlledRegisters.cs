@@ -229,6 +229,18 @@ public sealed partial class FrameworkAccountingRuleService
                 throw new InvalidOperationException("Independent actors are required.");
             await RequireRegisterPolicyAsync(company, item.Draft, token);
             ValidateRegisterPayload(item.Draft);
+            var movementBasis = item.Draft.Kind switch
+            {
+                "credit-loss" => item.Draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.Basis,
+                "leases" => item.Draft.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!.Basis,
+                "income-tax" => item.Draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!.Basis,
+                "employee-benefits" => item.Draft.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!.Basis,
+                "fair-value" => item.Draft.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!.Basis,
+                _ => throw new InvalidOperationException("Unsupported source register kind.")
+            };
+            await GroupFinancialStatementPackService.RequireScheduleMovementLedgerBalancesAsync(
+                _db, company, item.Draft.Start, item.Draft.End, item.Draft.Kind,
+                item.Draft.Payload, movementBasis, token);
             var updated = (item.Status, next) switch
             {
                 ("Draft", "Reviewed") => item with { Status = next, ReviewedBy = actor },
