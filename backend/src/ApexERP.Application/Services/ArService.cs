@@ -105,11 +105,10 @@ namespace ApexERP.Application.Services
                 });
             }
 
-            var invoiceNo = await GenerateNoAsync(companyId, "INV", ct);
             var invoice = new ArInvoice
             {
                 CompanyId = companyId,
-                InvoiceNo = invoiceNo,
+                InvoiceNo = string.Empty,
                 CustomerId = customerId,
                 InvoiceDate = invoiceDate,
                 DueDate = invoiceDate.AddDays(customer.PaymentTermsDays),
@@ -124,8 +123,14 @@ namespace ApexERP.Application.Services
                 FundCentreId = fundCentreId,
                 Lines = lines
             };
-            _db.ArInvoices.Add(invoice);
-            await _db.SaveChangesAsync(ct);
+            await _db.InTransactionAsync(async token =>
+            {
+                // Generate the document number under a transaction-scoped lock and commit
+                // the invoice in the same transaction, avoiding duplicate numbers under load.
+                invoice.InvoiceNo = await GenerateNoAsync(companyId, "INV", token);
+                _db.ArInvoices.Add(invoice);
+                await _db.SaveChangesAsync(token);
+            }, ct);
             return invoice;
         }
 
