@@ -229,6 +229,24 @@ public sealed class ProjectPayrollAttributionIntegrationTests
                 companyId, timesheetId, payrollRunId, 100m, allocatorId));
 
         Assert.Contains("already attributed to project", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        var draftReversal = new JournalEntry
+        {
+            CompanyId = companyId, PeriodId = periodId,
+            EntryNo = "JE-PRJATTR-DRAFT-REV", EntryDate = new DateTime(2026, 12, 31),
+            Source = JournalSource.Payroll, Reference = "PAYROLL-202612-USD",
+            Status = JournalStatus.Draft, ReversalOfId = payrollJournalId
+        };
+        context.JournalEntries.Add(draftReversal);
+        await context.SaveChangesAsync();
+        var draftSiblingError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateApprovedTimesheetLabourAsync(
+                companyId, timesheetId, payrollRunId, 100m, allocatorId));
+        Assert.Contains("payroll journal is missing or invalid", draftSiblingError.Message,
+            StringComparison.OrdinalIgnoreCase);
+        context.JournalEntries.Remove(draftReversal);
+        await context.SaveChangesAsync();
+
         Assert.Empty(await context.JournalEntries.Where(x =>
             x.CompanyId == companyId && x.Reference == $"PROJECT-LABOUR-{timesheetId:N}").ToListAsync());
     }
