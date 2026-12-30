@@ -1110,6 +1110,17 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal("Reconciled", reversedCreditReconciliation.Status);
             Assert.Equal(0m, reversedCreditReconciliation.Difference);
 
+            var exactNoteReversedAt = note.ReversedAtUtc!.Value;
+            note.ReversedAtUtc = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
+            await ctx.SaveChangesAsync();
+            var mismatchedReversalDateVat = await taxCompliance.GenerateVatReturnAsync(
+                f.CompanyId, new DateTime(2026, 12, 13), new DateTime(2026, 12, 13));
+            Assert.Equal(0m, mismatchedReversalDateVat.InputVat);
+            Assert.Contains(mismatchedReversalDateVat.Exceptions ?? Array.Empty<string>(),
+                x => x.Contains(note.CreditNoteNo, StringComparison.Ordinal));
+            note.ReversedAtUtc = exactNoteReversedAt;
+            await ctx.SaveChangesAsync();
+
             var reversalDateVat = await taxCompliance.GenerateVatReturnAsync(
                 f.CompanyId, new DateTime(2026, 12, 13), new DateTime(2026, 12, 13));
             Assert.Equal(3.3m, reversalDateVat.InputVat);
