@@ -183,4 +183,24 @@ public sealed class GroupCashFlowStatementServiceTests
         };
         Assert.Equal(expected, Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(account));
     }
+
+    [Theory]
+    [InlineData(true, GlAccountType.Asset, CashFlowCategory.NotApplicable, true)]
+    [InlineData(false, GlAccountType.Asset, CashFlowCategory.CashAndCashEquivalents, false)]
+    [InlineData(false, GlAccountType.Liability, CashFlowCategory.CashAndCashEquivalents, true)]
+    [InlineData(true, GlAccountType.Liability, CashFlowCategory.CashAndCashEquivalents, true)]
+    [InlineData(true, GlAccountType.Asset, CashFlowCategory.Operating, true)]
+    [InlineData(false, GlAccountType.Asset, CashFlowCategory.Operating, false)]
+    public void Entity_and_group_cash_reports_share_invalid_cash_classification_detection(
+        bool isBankAccount, GlAccountType accountType, CashFlowCategory category, bool expected)
+    {
+        var account = new GlAccount
+        {
+            IsBankAccount = isBankAccount,
+            Type = accountType,
+            CashFlowCategory = category
+        };
+        Assert.Equal(expected,
+            Ias7CashFlowCategoryResolver.IsInvalidCashAndCashEquivalentAccount(account));
+    }
 }
