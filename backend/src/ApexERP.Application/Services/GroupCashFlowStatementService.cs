@@ -171,7 +171,7 @@ public sealed class GroupCashFlowStatementService
                 try
                 {
                     var evidence = await GroupFinancialStatementPackService.ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
-                        _db, _frameworkRules, companyId, periodStart.Date, periodEnd.Date, ct);
+                        _db, _frameworkRules, companyId, periodStart.Date, periodEnd.Date, ct, parentCompanyId);
                     foreach (var movement in evidence.Movements)
                     {
                         var key = (movement.CompanyId, movement.JournalEntryId);
