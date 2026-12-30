@@ -367,6 +367,7 @@ namespace ApexERP.Application.Services
             var fxRates = await _db.ExchangeRates.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive)
                 .ToListAsync(ct);
+            var fxRateEvidence = new List<string>();
             var exposures = new List<EclReceivable>();
             foreach (var invoice in invoices)
             {
@@ -409,6 +410,11 @@ namespace ApexERP.Application.Services
                     if (selected == null)
                         throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no effective {fromCurrency}/{toCurrency} closing rate at the ECL reporting date.");
                     closingRate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                    fxRateEvidence.Add(
+                        $"AR-CLOSING-FX-RATE:{invoice.InvoiceNo}:{selected.Rate.Id:N}:{fromCurrency}/{toCurrency}:" +
+                        $"{closingRate.ToString(System.Globalization.CultureInfo.InvariantCulture)}:" +
+                        $"{selected.Rate.RateDate:yyyy-MM-dd}:{selected.Rate.RateSource}:{selected.Rate.SourceReference}:" +
+                        $"{(selected.IsInverse ? "Inverse" : "Direct")}");
                 }
                 var functionalExposure = JournalValidator.Round(outstandingAtDate * closingRate);
                 var daysPastDue = Math.Max(0, (asOfDate.Date - invoice.DueDate.Date).Days);
@@ -427,7 +433,7 @@ namespace ApexERP.Application.Services
                     $"AR-CREDIT-NOTE-IDS:{string.Join(",", creditNoteRows.Select(x => x.CreditNoteId.ToString("N")))}",
                     $"AR-CREDIT-NOTE-JOURNAL-IDS:{string.Join(",", creditNoteRows.Select(x => x.JournalId.ToString("N")).Distinct())}",
                     $"AR-CLOSING-FX-RATE-IDS:{string.Join(",", fxRates.Select(x => x.Id.ToString("N")))}"
-                },
+                }.Concat(fxRateEvidence).ToArray(),
                 "IFRS 9 simplified-approach lifetime ECL provision matrix; invoice, receipt, credit-note and reversal history effective at the reporting date, reconciled to current outstanding balances and translated at reporting-date closing rates.");
             return (basis, exposures);
         }
