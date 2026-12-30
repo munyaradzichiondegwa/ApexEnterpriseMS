@@ -147,5 +147,30 @@ public sealed class FxRevaluationCarryingValueIntegrationTests
             Assert.Equal(130m, line.RevaluedFunctionalBalance);
             Assert.Equal(30m, line.Adjustment);
         }
+
+        Guid reversalJournalId;
+        await using (var verifyContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var original = await verifyContext.JournalEntries.SingleAsync(x => x.Id == priorRevaluationId);
+            var reversal = await verifyContext.JournalEntries.SingleAsync(x => x.ReversalOfId == original.Id);
+            reversalJournalId = reversal.Id;
+        }
+
+        await using (var tamperContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var reversalLine = await tamperContext.JournalLines.FirstAsync(x =>
+                x.JournalEntryId == reversalJournalId);
+            reversalLine.Debit += 1m;
+            reversalLine.BaseDebit += 1m;
+            await tamperContext.SaveChangesAsync();
+        }
+
+        await using (var invalidEvidenceContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var service = new FxRevaluationService(invalidEvidenceContext,
+                new GlPostingService(invalidEvidenceContext,
+                    new AuditService(invalidEvidenceContext), new JournalControlOptions()));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(companyId, asOfDate));
+        }
     }
 }
