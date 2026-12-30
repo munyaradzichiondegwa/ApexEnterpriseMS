@@ -430,6 +430,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             {
                 // Match and reversal must share the same company-configuration serialization point.
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{CompanyId:N}:{PublicSectorBudgetActualSourceKind.BankTransaction}:{req.BankTransactionId:N}", token);
                 await AcquireCashbookRowLocksAsync(transactionId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"bank-transaction:{CompanyId:N}:{req.BankTransactionId:N}", token);
@@ -525,6 +527,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             {
                 // Match and reversal must share the same company-configuration serialization point.
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{CompanyId:N}:{PublicSectorBudgetActualSourceKind.ArReceipt}:{req.SourceRecordId:N}", token);
                 await AcquireCashbookRowLocksAsync(transactionId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"ipsas24-ar-receipt:{CompanyId:N}:{req.SourceRecordId:N}", token);
@@ -585,6 +589,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             {
                 // Match and reversal must share the same company-configuration serialization point.
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{CompanyId:N}:{PublicSectorBudgetActualSourceKind.ApPayment}:{req.SourceRecordId:N}", token);
                 await AcquireCashbookRowLocksAsync(transactionId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"ipsas24-ap-payment:{CompanyId:N}:{req.SourceRecordId:N}", token);
@@ -711,7 +717,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         var alreadyCaptured = await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
             x.CompanyId == CompanyId &&
             x.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
-            x.SourceRecordId == transactionId &&
+            (x.SourceRecordId == transactionId || x.ReversalSourceRecordId == transactionId) &&
             x.Status != PublicSectorBudgetActualStatus.Rejected &&
             x.Status != PublicSectorBudgetActualStatus.Reversed, ct);
         if (alreadyCaptured)
