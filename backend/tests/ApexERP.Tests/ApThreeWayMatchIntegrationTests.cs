@@ -548,5 +548,34 @@ namespace ApexERP.Tests
                 (await posting.ApInvoices.SingleAsync(x => x.Id == invoiceId)).Status);
         }
 
+        [PostgresFact]
+        public async Task AP_same_supplier_amount_and_date_in_different_currencies_are_not_duplicate_invoices()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            var invoiceDate = new DateTime(2026, 12, 20);
+
+            async Task<ApInvoice> Create(string currency, string supplierInvoiceNo)
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                return await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId, invoiceDate,
+                    currency, 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 45m, null, f.ExpenseAccountId) },
+                    supplierInvoiceNo: supplierInvoiceNo);
+            }
+
+            var usd = await Create("USD", "SUP-USD-100");
+            var zwg = await Create("ZWG", "SUP-ZWG-100");
+            Assert.NotEqual(usd.Id, zwg.Id);
+
+            await using var verify = db.NewContext(f.CompanyId);
+            var persisted = await verify.ApInvoices.Where(x =>
+                x.CompanyId == f.CompanyId && x.SupplierId == f.SupplierId).ToListAsync();
+            Assert.Equal(2, persisted.Count);
+            Assert.Contains(persisted, x => x.Currency == "USD");
+            Assert.Contains(persisted, x => x.Currency == "ZWG");
+        }
+
     }
 }
