@@ -19,7 +19,7 @@ export default function GrantsPage() {
   const [closeout, setCloseout] = useState<any>(null);
   const [donorReport, setDonorReport] = useState<any>(null);
   const [budgetForm, setBudgetForm] = useState({ glAccountId: "", costCentreId: "", year: new Date().getFullYear(), month: "", amount: 0 });
-  const [subAwardForm, setSubAwardForm] = useState({ subAwardeeName: "", vendorId: "", amount: 0, currency: "USD", startDate: "", endDate: "", reportingRequirements: "" });
+  const [subAwardForm, setSubAwardForm] = useState({ subAwardeeName: "", vendorId: "", amount: 0, currency: "", startDate: "", endDate: "", reportingRequirements: "" });
   const [disbursementAmount, setDisbursementAmount] = useState(0);
   const [disbursementDate, setDisbursementDate] = useState(new Date().toISOString().slice(0,10));
   const [distributionForm, setDistributionForm] = useState({ beneficiaryId: "", distributionDate: new Date().toISOString().slice(0,10), itemsOrServices: "", quantity: 1 });
@@ -97,7 +97,7 @@ export default function GrantsPage() {
     e.preventDefault(); if(!selectedGrant) return;
     try {
       await api.post(`/grants/${selectedGrant.id}/sub-awards`, {...subAwardForm,vendorId:subAwardForm.vendorId||null});
-      setSubAwardForm({subAwardeeName:"",vendorId:"",amount:0,currency:"USD",startDate:"",endDate:"",reportingRequirements:""});
+      setSubAwardForm({subAwardeeName:"",vendorId:"",amount:0,currency:"",startDate:"",endDate:"",reportingRequirements:""});
       await viewGrant(selectedGrant); setMsg("Sub-award created.");
     } catch(err) { setError(extractErrorMessage(err)); }
   }
