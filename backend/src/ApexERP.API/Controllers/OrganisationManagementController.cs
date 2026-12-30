@@ -189,8 +189,8 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var currentCompany = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == CompanyId && x.TenantId == TenantId && x.IsActive, ct)
             ?? throw new UnauthorizedAccessException("The active legal-entity context is unavailable.");
-        var baseCurrency = requestedBaseCurrency ?? currentCompany.BaseCurrency.Trim().ToUpperInvariant();
-        var functionalCurrency = requestedFunctionalCurrency ?? currentCompany.FunctionalCurrency.Trim().ToUpperInvariant();
+        var baseCurrency = requestedBaseCurrency ?? requestedFunctionalCurrency ?? currentCompany.BaseCurrency.Trim().ToUpperInvariant();
+        var functionalCurrency = requestedFunctionalCurrency ?? requestedBaseCurrency ?? currentCompany.FunctionalCurrency.Trim().ToUpperInvariant();
         if (!IsThreeLetterCurrencyCode(baseCurrency) || !IsThreeLetterCurrencyCode(functionalCurrency))
             return BadRequest(new { error = "The active legal entity must have valid base and functional currencies, or valid currency overrides must be supplied." });
         var sourceRoles = await _db.Roles.IgnoreQueryFilters().Where(x => x.CompanyId == CompanyId).AsNoTracking().ToListAsync(ct);
