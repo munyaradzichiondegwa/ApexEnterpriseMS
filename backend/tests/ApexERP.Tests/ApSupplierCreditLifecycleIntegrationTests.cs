@@ -1050,22 +1050,22 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var ap = Ap(ctx);
 
         var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
-            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10)));
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)));
         await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
         await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
-            new DateTime(2026, 12, 13), Guid.NewGuid(), "Reverse supplier credit note before invoice correction");
+            new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(), "Reverse supplier credit note before invoice correction");
 
         var chronologyError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ap.ReverseInvoiceAsync(f.CompanyId, f.ApInvoiceId, new DateTime(2026, 12, 12),
+            ap.ReverseInvoiceAsync(f.CompanyId, f.ApInvoiceId, new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc),
                 "Backdated source invoice reversal", Guid.NewGuid()));
         Assert.Contains("cannot precede the reversal date", chronologyError.Message, StringComparison.OrdinalIgnoreCase);
 
         var reversedInvoice = await ap.ReverseInvoiceAsync(f.CompanyId, f.ApInvoiceId,
-            new DateTime(2026, 12, 14), "Reverse source invoice after credit note reversal", Guid.NewGuid());
+            new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc), "Reverse source invoice after credit note reversal", Guid.NewGuid());
         Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
         var invoiceReversalJournal = await ctx.JournalEntries.SingleAsync(x =>
             x.Id == reversedInvoice.ReversalJournalEntryId);
-        Assert.Equal(new DateTime(2026, 12, 14), invoiceReversalJournal.EntryDate.Date);
+        Assert.Equal(new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc), invoiceReversalJournal.EntryDate.Date);
     }
 
     [PostgresFact]
