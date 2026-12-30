@@ -566,7 +566,7 @@ namespace ApexERP.Application.Services
                         arrangementExceptions.Add($"Supplier-finance liability {liability.Id} references a missing or cross-company AP invoice.");
                         continue;
                     }
-                    if (!liability.EvidenceReference?.Trim().Any() ?? true)
+                    if (string.IsNullOrWhiteSpace(liability.EvidenceReference))
                         arrangementExceptions.Add($"AP invoice {invoice.InvoiceNo} has no supplier-finance linkage evidence reference.");
                     if (string.IsNullOrWhiteSpace(liability.StatementOfFinancialPositionLineItem))
                         arrangementExceptions.Add($"AP invoice {invoice.InvoiceNo} has no statement-of-financial-position line-item classification.");
@@ -617,13 +617,21 @@ namespace ApexERP.Application.Services
                             lineItem, StringComparison.OrdinalIgnoreCase)).ToList();
                     var selectedInvoiceNumbers = selected.Where(x => invoiceById.ContainsKey(x.ApInvoiceId))
                         .Select(x => invoiceById[x.ApInvoiceId].InvoiceNo).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    var openingDates = selected.Where(x => openingOutstanding.ContainsKey(
-                            invoiceById.GetValueOrDefault(x.ApInvoiceId)?.InvoiceNo ?? string.Empty))
-                        .Select(x => x.EntityPaymentDueDate.Date).ToArray();
-                    var closingDates = selected.Where(x => closingOutstanding.ContainsKey(
-                            invoiceById.GetValueOrDefault(x.ApInvoiceId)?.InvoiceNo ?? string.Empty))
-                        .Select(x => x.EntityPaymentDueDate.Date).ToArray();
                     var selectedPayments = paymentsByLiability.Where(x => selected.Any(l => l.Id == x.SupplierFinanceLiabilityId)).ToList();
+                    var openingAsOfExclusive = ReportingDates.EndExclusive(periodStart.Date.AddDays(-1));
+                    var closingAsOfExclusive = ReportingDates.EndExclusive(periodEnd.Date);
+                    var openingDates = selected.Where(x =>
+                        invoiceById.TryGetValue(x.ApInvoiceId, out var invoice) &&
+                        (openingOutstanding.ContainsKey(invoice.InvoiceNo) ||
+                         selectedPayments.Any(payment => payment.SupplierFinanceLiabilityId == x.Id &&
+                             payment.PaymentDate < openingAsOfExclusive)))
+                        .Select(x => x.EntityPaymentDueDate.Date).ToArray();
+                    var closingDates = selected.Where(x =>
+                        invoiceById.TryGetValue(x.ApInvoiceId, out var invoice) &&
+                        (closingOutstanding.ContainsKey(invoice.InvoiceNo) ||
+                         selectedPayments.Any(payment => payment.SupplierFinanceLiabilityId == x.Id &&
+                             payment.PaymentDate < closingAsOfExclusive)))
+                        .Select(x => x.EntityPaymentDueDate.Date).ToArray();
                     decimal Outstanding(Dictionary<string, decimal> balances) =>
                         selected.Sum(x => invoiceById.TryGetValue(x.ApInvoiceId, out var invoice)
                             ? balances.GetValueOrDefault(invoice.InvoiceNo) : 0m);
