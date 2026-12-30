@@ -278,7 +278,19 @@ namespace ApexERP.Application.Services
     {
         public InventoryValuationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
-        public async Task<InventoryNrvAssessment> AssessAsync(Guid companyId, Guid itemId, DateTime date, decimal estimatedSellingPrice, decimal costsToSell,
+        public Task<InventoryNrvAssessment> AssessAsync(Guid companyId, Guid itemId, DateTime date,
+            decimal estimatedSellingPrice, decimal costsToSell, string kind, decimal? writeOffQuantity,
+            string reason, Guid writeDownExpenseAccountId, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await AssessCoreAsync(companyId, itemId, date, estimatedSellingPrice, costsToSell,
+                    kind, writeOffQuantity, reason, writeDownExpenseAccountId, userId, token);
+            }, ct);
+        }
+
+        private async Task<InventoryNrvAssessment> AssessCoreAsync(Guid companyId, Guid itemId, DateTime date, decimal estimatedSellingPrice, decimal costsToSell,
             string kind, decimal? writeOffQuantity, string reason, Guid writeDownExpenseAccountId, Guid userId, CancellationToken ct = default)
         {
             if (kind is not ("NrvWriteDown" or "Obsolescence" or "WriteOff")) throw new InvalidOperationException("Kind must be NrvWriteDown, Obsolescence or WriteOff.");
@@ -332,12 +344,19 @@ namespace ApexERP.Application.Services
                 var item = await Db.InventoryItems.FirstAsync(i => i.Id == a.InventoryItemId && i.CompanyId == companyId, token);
                 if (a.WriteDownAmount <= 0) { a.Status = "Posted"; await Db.SaveChangesAsync(token); return a; }
                 if (item.QuantityOnHand < a.Quantity) throw new InvalidOperationException("Stock on hand has fallen below the assessed quantity; reassess.");
+                var functionalCurrency = await Db.Companies.Where(c => c.Id == companyId)
+                    .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+                    functionalCurrency.Trim().Length != 3 ||
+                    functionalCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z'))
+                    throw new InvalidOperationException("A valid company functional currency is required for inventory valuation posting.");
+                functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
 
                 var je = await Gl.PostAsync(companyId, a.AssessmentDate, JournalSource.Inventory, $"{a.Kind}: {item.Name}", $"INV-{a.Kind}-{a.Id.ToString("N")[..8]}",
                     new[]
                     {
-                        new GlLineRequest(a.WriteDownExpenseAccountId!.Value, a.WriteDownAmount, 0, "USD", 1m, null, a.Reason),
-                        new GlLineRequest(item.AssetAccountId, 0, a.WriteDownAmount, "USD", 1m, null, "Inventory written down")
+                        new GlLineRequest(a.WriteDownExpenseAccountId!.Value, a.WriteDownAmount, 0, functionalCurrency, 1m, null, a.Reason),
+                        new GlLineRequest(item.AssetAccountId, 0, a.WriteDownAmount, functionalCurrency, 1m, null, "Inventory written down")
                     }, token, userId);
 
                 var layers = await Db.InventoryCostLayers.Where(l => l.CompanyId == companyId && l.InventoryItemId == item.Id && l.RemainingQuantity > 0).OrderBy(l => l.ReceiptDate).ToListAsync(token);
@@ -391,10 +410,22 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException($"This sale would take {c.Name} to {(open + newAmount):N2}, above the credit limit of {Math.Max(c.CreditLimit, over ?? 0m):N2}. Request an approved credit-limit override first.");
         }
 
-        public async Task<CreditLimitOverride> RequestOverrideAsync(Guid companyId, Guid customerId, decimal limit, string reason, DateTime expiresAt, Guid userId, CancellationToken ct = default)
+        public Task<CreditLimitOverride> RequestOverrideAsync(Guid companyId, Guid customerId,
+            decimal limit, string reason, DateTime expiresAt, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await RequestOverrideCoreAsync(companyId, customerId, limit, reason, expiresAt, userId, token);
+            }, ct);
+        }
+
+        private async Task<CreditLimitOverride> RequestOverrideCoreAsync(Guid companyId, Guid customerId, decimal limit, string reason, DateTime expiresAt, Guid userId, CancellationToken ct = default)
         {
             if (limit <= 0 || expiresAt <= DateTime.UtcNow) throw new InvalidOperationException("Provide a positive limit and a future expiry.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
+            if (!await Db.Customers.AnyAsync(x => x.Id == customerId && x.CompanyId == companyId, ct))
+                throw new InvalidOperationException("The credit-limit override customer must belong to this company.");
             var o = new CreditLimitOverride { CompanyId = companyId, CustomerId = customerId, TemporaryLimit = limit, Reason = reason, ExpiresAt = expiresAt, CreatedBy = userId };
             Db.CreditLimitOverrides.Add(o);
             Audit.Record(companyId, userId, "CreditLimit.OverrideRequested", "AR", nameof(CreditLimitOverride), o.Id, null, new { limit, expiresAt });
@@ -726,7 +757,18 @@ namespace ApexERP.Application.Services
             await Db.SaveChangesAsync(ct); return rows;
         }
 
-        public async Task<EclProvisionRun> CalculateAsync(Guid companyId, DateTime asOf, Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
+        public Task<EclProvisionRun> CalculateAsync(Guid companyId, DateTime asOf,
+            Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CalculateCoreAsync(companyId, asOf, badDebtExpenseAccountId,
+                    allowanceAccountId, userId, token);
+            }, ct);
+        }
+
+        private async Task<EclProvisionRun> CalculateCoreAsync(Guid companyId, DateTime asOf, Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
         {
             var rates = await Db.EclLossRates.Where(r => r.CompanyId == companyId && r.IsActive).OrderBy(r => r.FromDays).ToListAsync(ct);
             if (rates.Count == 0) throw new InvalidOperationException("Configure the loss-rate matrix first.");
