@@ -790,7 +790,13 @@ namespace ApexERP.Application.Services
                     Math.Abs(x.BaseDebit - Math.Round(x.Debit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance &&
                     Math.Abs(x.BaseCredit - Math.Round(x.Credit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
                 if (!validLines || currencies.Any(x => string.IsNullOrWhiteSpace(x))) return false;
-                if (currencies.Count <= 1) return IsBalancedPostedSourceJournal(journal);
+                if (currencies.Count <= 1)
+                    return Math.Abs(journal.Lines.Sum(x => x.Debit) - journal.Lines.Sum(x => x.Credit)) <= Tolerance &&
+                        Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) <= Tolerance;
+
+                // The original journal is Reversed, not Posted, by definition. Validate
+                // its line evidence directly rather than calling a helper that requires
+                // JournalStatus.Posted; the reversal journal's status was checked above.
                 return Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) <= Tolerance;
             }
             return remaining.Count == 0 &&
