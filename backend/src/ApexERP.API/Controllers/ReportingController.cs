@@ -699,8 +699,12 @@ namespace ApexERP.API.Controllers
         {
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
-            var ifrs18Presentation = await GetIfrs18CashFlowPresentationAsync(from, to, ct);
-            var result = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct, ifrs18Presentation);
+            var requireIfrs18Profile = await UsesIfrs18CashFlowStartAsync(from, ct);
+            var ifrs18Presentation = requireIfrs18Profile
+                ? await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct)
+                : null;
+            var result = await _cashFlow.GetStatementAsync(
+                CompanyId, from, to, ct, ifrs18Presentation, requireIfrs18Profile);
             return Ok(result);
         }
 
@@ -1442,13 +1446,6 @@ namespace ApexERP.API.Controllers
             return (pack, context, snapshot, null);
         }
 
-        private async Task<Ifrs18ProfitOrLossPresentation?> GetIfrs18CashFlowPresentationAsync(
-            DateTime from, DateTime to, CancellationToken ct)
-        {
-            if (!await UsesIfrs18CashFlowStartAsync(from, ct)) return null;
-            return await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
-        }
-
         private async Task<bool> UsesIfrs18CashFlowStartAsync(DateTime from, CancellationToken ct)
         {
             // IFRS 18's consequential IAS 7 amendment applies to annual periods beginning
@@ -1483,7 +1480,8 @@ namespace ApexERP.API.Controllers
             var ifrs18ProfitOrLossPresentation = await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
             var usesIfrs18CashFlowStart = await UsesIfrs18CashFlowStartAsync(from, ct);
             var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct,
-                usesIfrs18CashFlowStart ? ifrs18ProfitOrLossPresentation : null);
+                usesIfrs18CashFlowStart ? ifrs18ProfitOrLossPresentation : null,
+                usesIfrs18CashFlowStart);
             var ifrs18OperatingExpensePresentation = await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct);
             var trialBalance = await _reports.GetTrialBalanceAsync(CompanyId, to, ct);
             var reconciliation = FinancialStatementReconciliationService.Evaluate(
