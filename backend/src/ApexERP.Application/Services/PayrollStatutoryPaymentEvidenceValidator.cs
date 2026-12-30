@@ -77,11 +77,17 @@ public static class PayrollStatutoryPaymentEvidenceValidator
             .ToDictionaryAsync(x => x.Id, ct);
         if (sourceJournals.Count != sourceJournalIds.Length)
             return Invalid("A statutory filing payroll source journal is missing from the active company.");
+        if (sourceJournals.Values.Any(x => x.ReversalOfId.HasValue) ||
+            await db.JournalEntries.AsNoTracking().AnyAsync(x =>
+                x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                sourceJournalIds.Contains(x.ReversalOfId.Value), ct))
+            return Invalid("A payroll liability source journal has a direct reversal sibling and cannot support statutory payment evidence.");
         foreach (var run in runs)
         {
             var journal = sourceJournals[run.JournalEntryId!.Value];
             var expectedReference = $"PAYROLL-{run.PeriodYear}{run.PeriodMonth:D2}-{run.Currency}";
             if (journal.Source != JournalSource.Payroll || journal.Status != JournalStatus.Posted ||
+                journal.ReversalOfId.HasValue ||
                 journal.EntryDate.Year != run.PeriodYear || journal.EntryDate.Month != run.PeriodMonth ||
                 !string.Equals(journal.Reference, expectedReference, StringComparison.Ordinal) ||
                 !PayrollJournalMatchesRun(run, journal))
