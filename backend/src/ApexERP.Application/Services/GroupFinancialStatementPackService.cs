@@ -313,7 +313,7 @@ public sealed class GroupFinancialStatementPackService
                         }
                     }
                     await RequireScheduleLedgerBalancesAsync(entity.CompanyId, end, basis, amounts, ct);
-                    await RequireScheduleMovementLedgerBalancesAsync(entity.CompanyId, start, end,
+                    await RequireScheduleMovementLedgerBalancesAsync(_db, entity.CompanyId, start, end,
                         d.Kind, d.Payload, basis, ct);
                     evidence.Add(new(entity.CompanyId, register.Id, policy.RuleId, d.Kind, basis.Currency,
                         d.SourceReference, d.LedgerReference, result));
@@ -407,18 +407,20 @@ public sealed class GroupFinancialStatementPackService
             throw new InvalidOperationException("Every non-zero opening balance and period movement requires an explicit company GL account mapping and ledger sign.");
     }
 
-    private async Task RequireScheduleMovementLedgerBalancesAsync(Guid companyId, DateTime periodStart,
-        DateTime periodEnd, string kind, JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
+    internal static async Task RequireScheduleMovementLedgerBalancesAsync(ApexErpDbContext db,
+        Guid companyId, DateTime periodStart, DateTime periodEnd, string kind, JsonElement payload,
+        SourceScheduleBasis basis, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(db);
         RequireScheduleMovementLedgerMappings(kind, payload, basis);
         var amounts = ResolveScheduleMovementAmounts(kind, payload)
             .Where(x => x.Amount != 0m).ToDictionary(x => x.Caption, x => x.Amount, StringComparer.Ordinal);
         var mappings = basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>();
-        using var crossTenant = _db.CrossTenantScope();
+        using var crossTenant = db.CrossTenantScope();
         foreach (var mapping in mappings)
         {
             var accountIds = mapping.AccountIds.Distinct().ToArray();
-            var ownedCount = await _db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
+            var ownedCount = await db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
                 .CountAsync(x => x.CompanyId == companyId && accountIds.Contains(x.Id), ct);
             if (ownedCount != accountIds.Length)
                 throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' contains a missing or foreign-company GL account.");
@@ -428,7 +430,7 @@ public sealed class GroupFinancialStatementPackService
             List<(Guid JournalEntryId, decimal BaseDebit, decimal BaseCredit)> lines;
             if (opening)
             {
-                var openingRows = await _db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+                var openingRows = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
                     .Where(line => accountIds.Contains(line.GlAccountId) &&
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
@@ -440,7 +442,7 @@ public sealed class GroupFinancialStatementPackService
             else
             {
                 var lineIds = mapping.JournalLineIds.ToArray();
-                var selected = await _db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+                var selected = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
                     .Where(line => lineIds.Contains(line.Id) && accountIds.Contains(line.GlAccountId) &&
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
@@ -452,7 +454,7 @@ public sealed class GroupFinancialStatementPackService
                 lines = selected.Select(x => (x.JournalEntryId, x.BaseDebit, x.BaseCredit)).ToList();
             }
             await ReconciliationService.EnsureSelectedJournalReversalEvidenceAsync(
-                _db.JournalEntries, companyId,
+                db.JournalEntries, companyId,
                 lines.Select(line => line.JournalEntryId).Distinct().ToArray(), ct,
                 $"Framework source schedule movement '{mapping.Caption}'");
             var ledgerBalance = lines.Sum(line => mapping.CreditBalance
