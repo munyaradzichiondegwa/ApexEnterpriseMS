@@ -127,7 +127,8 @@ namespace ApexERP.API.Controllers
             {
                 return await _db.InTransactionAsync<IActionResult>(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"gl-account-cash-flow:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                    await _db.AcquireTransactionLockAsync($"gl-account-settings:{CompanyId:N}:{id:N}", token);
                     var account = await _db.GlAccounts.FirstOrDefaultAsync(a =>
                         a.Id == id && a.CompanyId == CompanyId, token);
                     if (account == null) return NotFound();
@@ -170,30 +171,65 @@ namespace ApexERP.API.Controllers
 
         [HttpPut("accounts/{id}/monetary")]
         [HasPermission(Permissions.GlAccountsManage)]
-        public async Task<IActionResult> SetAccountMonetary(Guid id, SetAccountMonetaryRequest req)
+        public async Task<IActionResult> SetAccountMonetary(Guid id, SetAccountMonetaryRequest req, CancellationToken ct)
         {
-            var account = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == id && a.CompanyId == CompanyId);
-            if (account == null) return NotFound();
-            if (req.IsMonetary && account.Type is not (GlAccountType.Asset or GlAccountType.Liability))
-                return BadRequest(new { error = "Only balance-sheet asset or liability accounts can be classified as monetary items." });
-            account.IsMonetary = req.IsMonetary;
-            await _db.SaveChangesAsync();
-            return Ok(account);
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync($"gl-account-settings:{CompanyId:N}:{id:N}", token);
+                var account = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                    a.Id == id && a.CompanyId == CompanyId, token);
+                if (account == null) return NotFound();
+                if (req.IsMonetary && account.Type is not (GlAccountType.Asset or GlAccountType.Liability))
+                    return BadRequest(new { error = "Only balance-sheet asset or liability accounts can be classified as monetary items." });
+                if (account.IsMonetary == req.IsMonetary) return Ok(account);
+
+                var hasPostedHistory = await (from line in _db.JournalLines
+                    join entry in _db.JournalEntries on line.JournalEntryId equals entry.Id
+                    where line.GlAccountId == id && entry.CompanyId == CompanyId &&
+                        (entry.Status == JournalStatus.Posted || entry.Status == JournalStatus.Reversed)
+                    select line.Id).AnyAsync(token);
+                if (hasPostedHistory)
+                    return Conflict(new { error = "Monetary-item classification is immutable after posted activity; this endpoint cannot overwrite historical IAS 21 FX treatment." });
+
+                var before = account.IsMonetary;
+                account.IsMonetary = req.IsMonetary;
+                _audit.Record(CompanyId, UserId, "GlAccount.MonetaryClassificationChanged", "GlAccount",
+                    nameof(GlAccount), account.Id,
+                    new { IsMonetary = before }, new { IsMonetary = account.IsMonetary });
+                await _db.SaveChangesAsync(token);
+                return Ok(account);
+            }, ct);
         }
 
         [HttpPut("accounts/{id}/active")]
         [HasPermission(Permissions.GlAccountsManage)]
-        public async Task<IActionResult> SetAccountActive(Guid id, SetAccountActiveRequest req)
+        public async Task<IActionResult> SetAccountActive(Guid id, SetAccountActiveRequest req, CancellationToken ct)
         {
-            var account = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == id && a.CompanyId == CompanyId);
-            if (account == null) return NotFound();
-            if (!req.IsActive && await _db.CompanySettings.AnyAsync(s => s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting && s.Value == id.ToString()))
-                return BadRequest(new { error = "The configured retained-earnings account cannot be deactivated until a different active Equity account is configured." });
-            if (!req.IsActive && await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.ParentId == id && a.IsActive))
-                return BadRequest(new { error = "An account with active child accounts cannot be deactivated. Reassign or deactivate its children first." });
-            account.IsActive = req.IsActive;
-            await _db.SaveChangesAsync();
-            return Ok(account);
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync($"gl-account-settings:{CompanyId:N}:{id:N}", token);
+                var account = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                    a.Id == id && a.CompanyId == CompanyId, token);
+                if (account == null) return NotFound();
+                if (!req.IsActive && await _db.CompanySettings.AnyAsync(s =>
+                    s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting &&
+                    s.Value == id.ToString(), token))
+                    return BadRequest(new { error = "The configured retained-earnings account cannot be deactivated until a different active Equity account is configured." });
+                if (!req.IsActive && await _db.GlAccounts.AnyAsync(a =>
+                    a.CompanyId == CompanyId && a.ParentId == id && a.IsActive, token))
+                    return BadRequest(new { error = "An account with active child accounts cannot be deactivated. Reassign or deactivate its children first." });
+                if (account.IsActive == req.IsActive) return Ok(account);
+
+                var before = account.IsActive;
+                account.IsActive = req.IsActive;
+                _audit.Record(CompanyId, UserId, "GlAccount.ActiveStatusChanged", "GlAccount",
+                    nameof(GlAccount), account.Id,
+                    new { IsActive = before }, new { IsActive = account.IsActive });
+                await _db.SaveChangesAsync(token);
+                return Ok(account);
+            }, ct);
         }
 
         // ---------------------------------------------------------------------------------------------
