@@ -1125,10 +1125,9 @@ namespace ApexERP.Application.Services
             var paymentJournalsById = paymentJournals.ToDictionary(x => x.Id);
             var paymentReversals = paymentJournalIds.Length == 0
                 ? new List<JournalEntry>()
-                : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
                     x.CompanyId == companyId && x.ReversalOfId.HasValue &&
-                    paymentJournalIds.Contains(x.ReversalOfId.Value) &&
-                    x.Status == JournalStatus.Posted).ToListAsync(ct);
+                    paymentJournalIds.Contains(x.ReversalOfId.Value)).ToListAsync(ct);
             var paymentReversalsByOriginal = paymentReversals
                 .GroupBy(x => x.ReversalOfId!.Value).ToDictionary(x => x.Key, x => x.ToList());
             var activePaymentIds = new HashSet<Guid>();
