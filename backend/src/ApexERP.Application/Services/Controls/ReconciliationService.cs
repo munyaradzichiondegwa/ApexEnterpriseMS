@@ -707,7 +707,7 @@ namespace ApexERP.Application.Services
                     Math.Abs(line.BaseCredit - Math.Round(line.Credit * exchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
         }
 
-        internal static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
+        internal static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false)
         {
             if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
                 reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
@@ -728,7 +728,10 @@ namespace ApexERP.Application.Services
                     candidate.FundCentreId == source.FundCentreId &&
                     candidate.GrantId == source.GrantId &&
                     candidate.TaxCodeId == source.TaxCodeId &&
-                    candidate.ProjectId == source.ProjectId).ToList();
+                    candidate.ProjectId == source.ProjectId &&
+                    (!requireFxAllocationNarrative ||
+                        !source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true ||
+                        string.Equals(candidate.Narrative, source.Narrative, StringComparison.Ordinal))).ToList();
                 if (matches.Count == 0) return false;
                 remaining.Remove(matches[0]);
             }
