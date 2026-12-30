@@ -20,11 +20,12 @@ public class DividendFxIntegrationTests
         var userId = Guid.NewGuid();
         var declarationDate = new DateTime(2026, 12, 20);
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Dividend FX company",
+                Id = companyId, TenantId = companyId, Name = "Dividend FX company",
                 BaseCurrency = "ZWG", FunctionalCurrency = "ZWG"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
@@ -56,7 +57,7 @@ public class DividendFxIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var context = db.NewContext(companyId, userId);
+        await using var context = db.NewContext(companyId, userId, companyId);
         var audit = new AuditService(context);
         var gl = new GlPostingService(context, audit, new JournalControlOptions());
         var dividends = new DividendService(context, gl, audit);
