@@ -302,7 +302,8 @@ public sealed class GroupFinancialStatementPackService
                     else if (result is TaxScheduleResult tax)
                     {
                         amounts.Add(("Current tax payable closing", tax.CurrentTaxPayableClosing));
-                        amounts.Add(("Current tax receivable closing", tax.CurrentTaxReceivableClosing));
+                        if (tax.CurrentTaxReceivableClosing != 0m)
+                            amounts.Add(("Current tax receivable closing", tax.CurrentTaxReceivableClosing));
                         foreach (var t in tax.DeferredTax)
                         {
                             if (!t.Currency.Equals(basis.Currency, StringComparison.OrdinalIgnoreCase))
