@@ -130,6 +130,9 @@ public sealed class BankStatementImportController : ApiControllerBase
 
             var batch = await _db.InTransactionAsync(async token =>
             {
+                // The company configuration lock must precede every document/source lock.
+                // This import creates currency-bearing evidence included in the configuration guard.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                 await _db.AcquireTransactionLockAsync(
                     $"ipsas24-bank-statement:{CompanyId:N}:{req.BankAccountId:N}", token);
                 var bankAccount = await _db.BankAccounts.SingleOrDefaultAsync(x =>
