@@ -208,4 +208,70 @@ public sealed class JournalReversalEvidenceTests
         Assert.False(ReconciliationService.HasExactJournalReversalLifecycle(
             original, new[] { reversal, draftSibling }));
     }
+
+    [Fact]
+    public void Selected_posted_journal_rejects_any_direct_reversal_sibling()
+    {
+        var (original, reversal) = Pair(false);
+        original.Status = JournalStatus.Posted;
+        reversal.Status = JournalStatus.Draft;
+        reversal.ReversalOfId = original.Id;
+
+        Assert.Empty(ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+            new[] { original }, new[] { original.Id }));
+        Assert.Equal(new[] { original.Id },
+            ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+                new[] { original, reversal }, new[] { original.Id }));
+    }
+
+    [Fact]
+    public void Selected_reversed_journal_requires_one_exact_direct_posted_reversal()
+    {
+        var (original, reversal) = Pair(false);
+        Assert.Empty(ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+            new[] { original, reversal }, new[] { original.Id, reversal.Id }));
+
+        var draftSibling = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = original.CompanyId, Source = original.Source,
+            Reference = original.Reference, EntryDate = original.EntryDate.AddDays(2),
+            Status = JournalStatus.Draft, ReversalOfId = original.Id
+        };
+        Assert.Contains(original.Id, ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+            new[] { original, reversal, draftSibling }, new[] { original.Id }));
+        Assert.Contains(reversal.Id, ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+            new[] { original, reversal, draftSibling }, new[] { reversal.Id }));
+    }
+
+    [Fact]
+    public void Selected_reversal_requires_its_original_and_cannot_be_non_exact()
+    {
+        var (original, reversal) = Pair(false);
+        Assert.Empty(ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+            new[] { original, reversal }, new[] { reversal.Id }));
+
+        var altered = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = original.CompanyId, Source = original.Source,
+            Reference = original.Reference, EntryDate = reversal.EntryDate,
+            Status = JournalStatus.Posted, ReversalOfId = original.Id,
+            Lines = reversal.Lines.Select(line => new JournalLine
+            {
+                GlAccountId = line.GlAccountId, Debit = line.Debit, Credit = line.Credit,
+                BaseDebit = line.BaseDebit + 1m, BaseCredit = line.BaseCredit,
+                Currency = line.Currency, ExchangeRate = line.ExchangeRate
+            }).ToList()
+        };
+        Assert.Contains(altered.Id, ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+            new[] { original, reversal, altered }, new[] { altered.Id }));
+    }
+
+    [Fact]
+    public void Selected_journal_missing_from_company_population_is_invalid()
+    {
+        var missing = Guid.NewGuid();
+        Assert.Equal(new[] { missing },
+            ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+                Array.Empty<JournalEntry>(), new[] { missing }));
+    }
 }
