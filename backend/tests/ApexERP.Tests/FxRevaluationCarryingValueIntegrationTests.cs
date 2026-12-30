@@ -1,4 +1,5 @@
 using ApexERP.Application.Services;
+using Microsoft.EntityFrameworkCore;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Controls;
 using ApexERP.Domain.Entities;
