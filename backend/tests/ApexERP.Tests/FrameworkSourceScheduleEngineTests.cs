@@ -181,6 +181,45 @@ public sealed class FrameworkSourceScheduleEngineTests
     }
 
     [Fact]
+    public void Tax_schedule_accepts_no_temporary_differences_only_with_explicit_evidenced_nil_assessment()
+    {
+        var basis = Basis();
+        var input = new TaxScheduleInput(basis, 1000m, 0m, 0m, 0m, 0m, 0m, 25m, 0m,
+            new CurrentTaxRollForward(0m, 250m, 0m, 100m, 0m, 150m),
+            Array.Empty<TaxTemporaryDifference>());
+
+        var unconfirmed = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
+        Assert.False(unconfirmed.DeferredTaxEvidenceComplete);
+
+        var confirmed = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input with
+        {
+            NoTemporaryDifferencesConfirmed = true,
+            NoTemporaryDifferencesEvidenceReference = "GL-TRIAL-BALANCE-2026"
+        });
+        Assert.True(confirmed.DeferredTaxEvidenceComplete);
+        Assert.Empty(confirmed.DeferredTax);
+
+        var unsupportedReference = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input with
+        {
+            NoTemporaryDifferencesConfirmed = true,
+            NoTemporaryDifferencesEvidenceReference = "UNLINKED-NIL-ASSESSMENT"
+        });
+        Assert.False(unsupportedReference.DeferredTaxEvidenceComplete);
+
+        var contradictory = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input with
+        {
+            NoTemporaryDifferencesConfirmed = true,
+            NoTemporaryDifferencesEvidenceReference = "GL-TRIAL-BALANCE-2026",
+            TemporaryDifferences = new[]
+            {
+                new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Taxable temporary difference",
+                    100m, 25m, false, 0m, 25m, 0m) { SourceReference = "GL-TRIAL-BALANCE-2026" }
+            }
+        });
+        Assert.False(contradictory.DeferredTaxEvidenceComplete);
+    }
+
+    [Fact]
     public void Actuarial_schedule_reconciles_obligation_and_plan_assets_and_requires_actuary_sensitivity_evidence()
     {
         var basis = Basis();
