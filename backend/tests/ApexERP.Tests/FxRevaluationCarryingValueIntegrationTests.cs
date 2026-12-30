@@ -163,15 +163,19 @@ public sealed class FxRevaluationCarryingValueIntegrationTests
                 x.JournalEntryId == reversalJournalId);
             reversalLine.Debit += 1m;
             reversalLine.BaseDebit += 1m;
-            await tamperContext.SaveChangesAsync();
+            var immutabilityError = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => tamperContext.SaveChangesAsync());
+            Assert.Contains("immutable", immutabilityError.Message, StringComparison.OrdinalIgnoreCase);
         }
 
-        await using (var invalidEvidenceContext = db.NewContext(companyId, tenantId: tenantId))
+        await using (var verificationContext = db.NewContext(companyId, tenantId: tenantId))
         {
-            var service = new FxRevaluationService(invalidEvidenceContext,
-                new GlPostingService(invalidEvidenceContext,
-                    new AuditService(invalidEvidenceContext), new JournalControlOptions()));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => service.PreviewAsync(companyId, asOfDate));
+            var service = new FxRevaluationService(verificationContext,
+                new GlPostingService(verificationContext,
+                    new AuditService(verificationContext), new JournalControlOptions()));
+            var protectedPreview = await service.PreviewAsync(companyId, asOfDate);
+            var protectedLine = Assert.Single(protectedPreview.Lines);
+            Assert.Equal(30m, protectedLine.Adjustment);
         }
     }
 }
