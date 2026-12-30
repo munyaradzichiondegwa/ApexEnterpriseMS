@@ -319,6 +319,13 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         var original = await context.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.CompanyId == scenario.CompanyId &&
                 x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-"));
+        // The reconciliation compares the complete GL balance of each affected account.
+        // Attribute the originating salary expense to this single-project fixture too;
+        // otherwise the shared, unallocated payroll debit is correctly reported as a difference.
+        var payroll = await context.PayrollRuns.SingleAsync(x => x.CompanyId == scenario.CompanyId);
+        var payrollJournal = await context.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == payroll.JournalEntryId);
+        payrollJournal.Lines.Single(x => x.Debit > 0m).ProjectId = original.Lines.Single(x => x.Debit > 0m).ProjectId;
         original.Status = JournalStatus.Reversed;
         var periodId = original.PeriodId;
         var timesheet = await context.Timesheets.SingleAsync(x => x.CompanyId == scenario.CompanyId);
