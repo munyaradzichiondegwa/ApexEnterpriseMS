@@ -946,4 +946,75 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             x => x.Contains("same-company posted source/mirror journal pair"));
     }
 
+    [PostgresFact]
+    public async Task Group_cash_flow_statement_applies_IAS7_interest_and_dividend_natures_across_members()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        var cashId = Guid.NewGuid();
+        var interestPaidId = Guid.NewGuid();
+        var interestReceivedId = Guid.NewGuid();
+        var dividendsPaidId = Guid.NewGuid();
+        var dividendsReceivedId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var period = await seed.AccountingPeriods.SingleAsync(x => x.CompanyId == group.CompanyAId);
+            var priorPeriod = new AccountingPeriod
+            {
+                CompanyId = group.CompanyAId, Year = 2025, PeriodNo = 12,
+                StartDate = new DateTime(2025, 12, 1), EndDate = new DateTime(2025, 12, 31)
+            };
+            seed.AccountingPeriods.Add(priorPeriod);
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-BANK", Name = "Group bank", Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = interestPaidId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-INT-P", Name = "Interest paid", Type = GlAccountType.Expense, Currency = "USD", CashFlowCategory = CashFlowCategory.InterestPaid },
+                new GlAccount { Id = interestReceivedId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-INT-R", Name = "Interest received", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.InterestReceived },
+                new GlAccount { Id = dividendsPaidId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-DIV-P", Name = "Dividends paid", Type = GlAccountType.Equity, Currency = "USD", CashFlowCategory = CashFlowCategory.DividendsPaid },
+                new GlAccount { Id = dividendsReceivedId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-DIV-R", Name = "Dividends received", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.DividendsReceived });
+            seed.BankAccounts.Add(new BankAccount
+            {
+                CompanyId = group.CompanyAId, Name = "Group test bank", AccountNo = "IAS7-GROUP-001",
+                BankName = "Test Bank", Currency = "USD", GlAccountId = cashId, CurrentBalance = 1010m
+            });
+
+            var entries = new[]
+            {
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = priorPeriod.Id, EntryNo = "IAS7-GROUP-OPEN", EntryDate = new DateTime(2025, 12, 31), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = period.Id, EntryNo = "IAS7-GROUP-INT-P", EntryDate = new DateTime(2026, 1, 5), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = period.Id, EntryNo = "IAS7-GROUP-INT-R", EntryDate = new DateTime(2026, 1, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = period.Id, EntryNo = "IAS7-GROUP-DIV-P", EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = period.Id, EntryNo = "IAS7-GROUP-DIV-R", EntryDate = new DateTime(2026, 1, 20), Source = JournalSource.Manual, Status = JournalStatus.Posted }
+            };
+            seed.JournalEntries.AddRange(entries);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = entries[0].Id, GlAccountId = cashId, Debit = 1000m, BaseDebit = 1000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[0].Id, GlAccountId = dividendsPaidId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[1].Id, GlAccountId = interestPaidId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[1].Id, GlAccountId = cashId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[2].Id, GlAccountId = cashId, Debit = 15m, BaseDebit = 15m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[2].Id, GlAccountId = interestReceivedId, Credit = 15m, BaseCredit = 15m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[3].Id, GlAccountId = dividendsPaidId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[3].Id, GlAccountId = cashId, Credit = 20m, BaseCredit = 20m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[4].Id, GlAccountId = cashId, Debit = 25m, BaseDebit = 25m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[4].Id, GlAccountId = dividendsReceivedId, Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var reporting = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(reporting, new ReportingService(reporting), new GroupScopeService(reporting));
+        var service = new GroupCashFlowStatementService(reporting, consolidation);
+        var result = await service.GetStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        Assert.Equal(0m, result.NetCashFromOperating);
+        Assert.Equal(40m, result.NetCashFromInvesting);
+        Assert.Equal(-30m, result.NetCashFromFinancing);
+        Assert.Equal(10m, result.NetIncreaseInCash);
+        Assert.Equal(1000m, result.CashAtStart);
+        Assert.Equal(1010m, result.CashAtEnd);
+        Assert.Equal(0m, result.ReconciliationDifference);
+        Assert.Empty(result.ClassificationExceptions);
+    }
+
 }
