@@ -99,7 +99,11 @@ public sealed partial class FrameworkAccountingRuleService
     {
         var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(
             draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!);
-        return new[] { ("Current tax payable closing", result.CurrentTaxPayableClosing) }
+        return new[]
+            {
+                ("Current tax payable closing", result.CurrentTaxPayableClosing),
+                ("Current tax receivable closing", result.CurrentTaxReceivableClosing)
+            }
             .Concat(result.DeferredTax.SelectMany(t => new[]
             {
                 ($"Deferred tax asset {t.Jurisdiction}/{t.TaxAuthority}", t.NetDeferredTaxAsset),
