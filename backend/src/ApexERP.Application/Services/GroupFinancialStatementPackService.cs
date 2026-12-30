@@ -2121,7 +2121,7 @@ public sealed class GroupFinancialStatementPackService
                 TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate,
                     transfer.AllocatedCost, "PPE component cost transfers in", componentName,
                     "Component transfer date; historical non-cash reallocation");
-                TryTranslate(company.Id, company.Name, functionalCurrency, -transfer.AllocatedCost,
+                TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate, -transfer.AllocatedCost,
                     "PPE component cost transfers out", parentName,
                     "Component transfer date; historical non-cash reallocation");
                 if (transfer.AllocatedAccumulatedDepreciation != 0m)
@@ -2129,16 +2129,16 @@ public sealed class GroupFinancialStatementPackService
                     TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate,
                         transfer.AllocatedAccumulatedDepreciation, "PPE component accumulated depreciation transfers in",
                         componentName, "Component transfer date; historical non-cash reallocation");
-                    TryTranslate(company.Id, company.Name, functionalCurrency, -transfer.AllocatedAccumulatedDepreciation,
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate, -transfer.AllocatedAccumulatedDepreciation,
                         "PPE component accumulated depreciation transfers out", parentName,
                         "Component transfer date; historical non-cash reallocation");
                 }
                 if (transfer.AllocatedRevaluationSurplus != 0m)
                 {
-                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocatedRevaluationSurplus,
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate, transfer.AllocatedRevaluationSurplus,
                         "PPE component revaluation surplus transfers in", componentName,
                         "Component transfer date; historical non-cash reallocation");
-                    TryTranslate(company.Id, company.Name, functionalCurrency, -transfer.AllocatedRevaluationSurplus,
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate, -transfer.AllocatedRevaluationSurplus,
                         "PPE component revaluation surplus transfers out", parentName,
                         "Component transfer date; historical non-cash reallocation");
                 }
