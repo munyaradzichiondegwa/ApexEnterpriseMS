@@ -637,4 +637,29 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         await context.SaveChangesAsync();
     }
 
+    [PostgresFact]
+    public async Task Payroll_currency_defaults_to_company_functional_currency_not_usd()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Functional-currency payroll default company",
+                BaseCurrency = "USD", FunctionalCurrency = "ZWG", IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var payroll = new PayrollService(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.RunAsync(companyId, 3, 2026));
+
+        Assert.Contains("ZWG", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await context.PayrollRuns.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
 }
