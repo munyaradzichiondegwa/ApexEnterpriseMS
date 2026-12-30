@@ -81,7 +81,12 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var vatCodeId = Guid.NewGuid();
         var vatMappingId = Guid.NewGuid();
         var whtMappingId = Guid.NewGuid();
-        var sourceOutstanding = sourceStatus == InvoiceStatus.Paid ? 0m : 40m;
+        var sourceOutstanding = sourceStatus switch
+        {
+            InvoiceStatus.Paid => 0m,
+            InvoiceStatus.Partial => 40m,
+            _ => 121m // 131 gross invoice less 10 WHT; a Posted invoice has no settlement.
+        };
         var sourceInvoiceNo = "AP-SOURCE-" + companyId.ToString("N")[..8];
 
         await using var seed = db.NewContext(companyId);
