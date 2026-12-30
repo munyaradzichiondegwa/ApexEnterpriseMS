@@ -43,6 +43,11 @@ public sealed class CashFlowStatementIntegrationTests
                 StartDate = new DateTime(2026, 3, 1),
                 EndDate = new DateTime(2026, 3, 31)
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31)
+            });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
                 new GlAccount { Id = ppeId, CompanyId = companyId, Code = "1600", Name = "Property, plant and equipment", Type = GlAccountType.Asset, CashFlowCategory = CashFlowCategory.Investing },
@@ -744,6 +749,7 @@ public sealed class CashFlowStatementIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
         var clearingId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
@@ -769,13 +775,13 @@ public sealed class CashFlowStatementIntegrationTests
                 });
             var original = new JournalEntry
             {
-                Id = journalId, CompanyId = companyId, EntryNo = "CASH-001",
+                Id = journalId, CompanyId = companyId, PeriodId = periodId, EntryNo = "CASH-001",
                 EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual,
                 Reference = "CASH-001", Status = JournalStatus.Posted
             };
             var draftReversal = new JournalEntry
             {
-                CompanyId = companyId, EntryNo = "CASH-001-DRAFT-REV",
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "CASH-001-DRAFT-REV",
                 EntryDate = new DateTime(2026, 1, 16), Source = JournalSource.Manual,
                 Reference = "CASH-001", Status = JournalStatus.Draft, ReversalOfId = journalId
             };
