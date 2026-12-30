@@ -872,6 +872,9 @@ namespace ApexERP.Application.Services
                 {
                     if (journalStatus != "Posted")
                         exceptions.Add($"AP invoice {invoice.InvoiceNo} is in a posted state without a posted source journal.");
+                    else if (invoice.JournalEntryId.HasValue &&
+                        reversalsByOriginal.ContainsKey(invoice.JournalEntryId.Value))
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} remains Posted but has a direct reversal sibling; the source is excluded from active payables evidence.");
                     else
                         postedInvoices.Add(invoice);
                 }
@@ -944,6 +947,7 @@ namespace ApexERP.Application.Services
                 if (note.Status == ApSupplierCreditNoteStatus.Posted)
                 {
                     if (noteJournalStatus != "Posted" || !note.JournalEntryId.HasValue ||
+                        reversalsByOriginal.ContainsKey(note.JournalEntryId.Value) ||
                         !journalById.TryGetValue(note.JournalEntryId.Value, out var creditJournal) ||
                         Math.Abs(creditJournal.Lines.Sum(x => x.Debit) - creditJournal.Lines.Sum(x => x.Credit)) > tolerance ||
                         Math.Abs(creditJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).Sum(x => x.Debit) -
@@ -1058,7 +1062,9 @@ namespace ApexERP.Application.Services
                 var allocationTotal = payment.Allocations.Sum(x => x.AmountApplied);
                 if (Math.Abs(allocationTotal - payment.Amount) > tolerance)
                     exceptions.Add($"AP payment {payment.PaymentNo} allocations do not equal the payment amount.");
-                if (paymentJournalStatus == "Posted")
+                if (paymentJournalStatus == "Posted" &&
+                    (!payment.JournalEntryId.HasValue ||
+                     !reversalsByOriginal.ContainsKey(payment.JournalEntryId.Value)))
                 {
                     foreach (var allocation in payment.Allocations.Where(x => invoiceIds.Contains(x.ApInvoiceId)))
                     {
@@ -1074,6 +1080,8 @@ namespace ApexERP.Application.Services
                     reversedPaymentAppliedAmount += payment.Allocations
                         .Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AmountApplied);
                 }
+                else if (paymentJournalStatus == "Posted")
+                    exceptions.Add($"AP payment {payment.PaymentNo} remains Posted but has a direct reversal sibling; its allocations are excluded from active settlement evidence.");
                 else
                     exceptions.Add($"AP payment {payment.PaymentNo} has no posted or reversed source journal.");
             }
