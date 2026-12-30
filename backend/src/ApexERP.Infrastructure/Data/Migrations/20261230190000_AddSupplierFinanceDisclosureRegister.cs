@@ -80,14 +80,11 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     
                 });
 
-            migrationBuilder.CreateIndex("IX_SupplierFinanceArrangements_CompanyId", "SupplierFinanceArrangements", "CompanyId");
             migrationBuilder.CreateIndex("IX_SupplierFinanceArrangements_CompanyId_ArrangementReference", "SupplierFinanceArrangements", new[] { "CompanyId", "ArrangementReference" }, unique: true);
             migrationBuilder.CreateIndex("IX_SupplierFinanceLiabilities_ArrangementId", "SupplierFinanceLiabilities", "ArrangementId");
             migrationBuilder.CreateIndex("IX_SupplierFinanceLiabilities_ApInvoiceId", "SupplierFinanceLiabilities", "ApInvoiceId");
-            migrationBuilder.CreateIndex("IX_SupplierFinanceLiabilities_CompanyId", "SupplierFinanceLiabilities", "CompanyId");
             migrationBuilder.CreateIndex("IX_SupplierFinanceLiabilities_CompanyId_ApInvoiceId", "SupplierFinanceLiabilities", new[] { "CompanyId", "ApInvoiceId" }, unique: true);
             migrationBuilder.CreateIndex("IX_SupplierFinanceLiabilities_CompanyId_ArrangementId", "SupplierFinanceLiabilities", new[] { "CompanyId", "ArrangementId" });
-            migrationBuilder.CreateIndex("IX_SupplierFinanceProviderPayments_CompanyId", "SupplierFinanceProviderPayments", "CompanyId");
             migrationBuilder.CreateIndex("IX_SupplierFinanceProviderPayments_SupplierFinanceLiabilityId", "SupplierFinanceProviderPayments", "SupplierFinanceLiabilityId");
             migrationBuilder.CreateIndex("IX_SupplierFinanceProviderPayments_CompanyId_SupplierFinanceLiabilityId_ProviderReference", "SupplierFinanceProviderPayments", new[] { "CompanyId", "SupplierFinanceLiabilityId", "ProviderReference" }, unique: true);
 

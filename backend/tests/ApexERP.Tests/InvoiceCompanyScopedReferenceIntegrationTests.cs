@@ -644,4 +644,94 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
         Assert.Equal(150m, Assert.Single(afterPayment).Total);
     }
 
+
+    [PostgresFact]
+    public async Task Supplier_finance_register_preserves_provider_payment_events_and_blocks_cross_company_or_excess_amounts()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        var invoiceAId = Guid.NewGuid();
+        var invoiceBId = Guid.NewGuid();
+        var arrangementId = Guid.NewGuid();
+        var liabilityId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Suppliers.Add(new Supplier
+            {
+                Id = Guid.NewGuid(), CompanyId = f.CompanyB, Code = "AP-COMPANY-B",
+                Name = "AP supplier B", Currency = "USD"
+            });
+            var supplierB = await seed.Suppliers.SingleAsync(x => x.CompanyId == f.CompanyB);
+            seed.ApInvoices.AddRange(
+                new ApInvoice
+                {
+                    Id = invoiceAId, CompanyId = f.CompanyA, SupplierId = f.SupplierA,
+                    InvoiceNo = "SF-AP-A-001", InvoiceDate = new DateTime(2026, 10, 1),
+                    DueDate = new DateTime(2026, 10, 31), Currency = "USD", ExchangeRate = 1m,
+                    Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted
+                },
+                new ApInvoice
+                {
+                    Id = invoiceBId, CompanyId = f.CompanyB, SupplierId = supplierB.Id,
+                    InvoiceNo = "SF-AP-B-001", InvoiceDate = new DateTime(2026, 10, 1),
+                    DueDate = new DateTime(2026, 10, 31), Currency = "USD", ExchangeRate = 1m,
+                    Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted
+                });
+            seed.SupplierFinanceArrangements.Add(new SupplierFinanceArrangement
+            {
+                Id = arrangementId, CompanyId = f.CompanyA, ArrangementReference = "SF-2026-001",
+                FinanceProviderName = "Finance Provider A", TermsAndConditions = "Provider pays approved suppliers; company settles on extended due date.",
+                EffectiveFrom = new DateTime(2026, 1, 1), IsActive = true
+            });
+            await seed.SaveChangesAsync();
+            seed.SupplierFinanceLiabilities.Add(new SupplierFinanceLiability
+            {
+                Id = liabilityId, CompanyId = f.CompanyA, ArrangementId = arrangementId,
+                ApInvoiceId = invoiceAId, EntityPaymentDueDate = new DateTime(2026, 11, 30),
+                StatementOfFinancialPositionLineItem = "Trade and other payables"
+            });
+            await seed.SaveChangesAsync();
+            seed.SupplierFinanceProviderPayments.AddRange(
+                new SupplierFinanceProviderPayment
+                {
+                    CompanyId = f.CompanyA, SupplierFinanceLiabilityId = liabilityId,
+                    Amount = 35m, PaymentDate = new DateTime(2026, 10, 5), ProviderReference = "PROVIDER-A-001"
+                },
+                new SupplierFinanceProviderPayment
+                {
+                    CompanyId = f.CompanyA, SupplierFinanceLiabilityId = liabilityId,
+                    Amount = 25m, PaymentDate = new DateTime(2026, 10, 8), ProviderReference = "PROVIDER-A-002"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var verify = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var payments = await verify.SupplierFinanceProviderPayments
+                .Where(x => x.SupplierFinanceLiabilityId == liabilityId).OrderBy(x => x.PaymentDate).ToListAsync();
+            Assert.Equal(2, payments.Count);
+            Assert.Equal(60m, payments.Sum(x => x.Amount));
+        }
+
+        await using (var crossCompany = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            crossCompany.SupplierFinanceLiabilities.Add(new SupplierFinanceLiability
+            {
+                CompanyId = f.CompanyA, ArrangementId = arrangementId, ApInvoiceId = invoiceBId,
+                EntityPaymentDueDate = new DateTime(2026, 11, 30),
+                StatementOfFinancialPositionLineItem = "Trade and other payables"
+            });
+            await Assert.ThrowsAsync<DbUpdateException>(() => crossCompany.SaveChangesAsync());
+        }
+
+        await using (var excessive = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            excessive.SupplierFinanceProviderPayments.Add(new SupplierFinanceProviderPayment
+            {
+                CompanyId = f.CompanyA, SupplierFinanceLiabilityId = liabilityId,
+                Amount = 40m, PaymentDate = new DateTime(2026, 10, 9), ProviderReference = "PROVIDER-A-003"
+            });
+            await Assert.ThrowsAsync<DbUpdateException>(() => excessive.SaveChangesAsync());
+        }
+    }
 }
