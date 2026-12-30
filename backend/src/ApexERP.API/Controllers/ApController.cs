@@ -248,6 +248,17 @@ namespace ApexERP.API.Controllers
             var comparableDays = unlinkedInvoices.Where(x => closing.ContainsKey(x.InvoiceNo))
                 .Select(x => (x.DueDate.Date - x.InvoiceDate.Date).Days).ToArray();
 
+            // Ageing is expressed in functional currency, whereas provider payments
+            // are recorded in invoice currency. Do not compare unlike units or
+            // silently cap a foreign amount against a functional carrying amount.
+            // Until dated provider-payment FX evidence is available, fail closed.
+            if (rows.Any(x => !string.Equals(x.Invoice.Currency, companyCurrency, StringComparison.OrdinalIgnoreCase) &&
+                providerPayments.Any(p => p.SupplierFinanceLiabilityId == x.Liability.Id)))
+                return Conflict(new { error = "Supplier-finance disclosures require functional-currency provider-payment evidence for foreign-currency invoices." });
+
+            if (rows.GroupBy(x => x.Invoice.InvoiceNo, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+                return Conflict(new { error = "Supplier-finance disclosures require unique invoice references within the company." });
+
             var result = rows.GroupBy(x => x.Arrangement.Id).Select(group =>
             {
                 var first = group.First();
