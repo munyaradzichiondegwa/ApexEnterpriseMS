@@ -264,17 +264,17 @@ namespace ApexERP.Application.Services
 
             var classificationExceptions = cashFlowCategoryExceptions;
             var unclassifiedBankAccountIds = accounts
-                .Where(a => a.IsBankAccount && a.CashFlowCategory != CashFlowCategory.CashAndCashEquivalents)
+                .Where(a => a.IsBankAccount && !Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(a))
                 .Select(a => a.Id).ToHashSet();
             foreach (var account in accounts.Where(a => unclassifiedBankAccountIds.Contains(a.Id)))
                 classificationExceptions.Add(
-                    $"Bank GL account {account.Code} — {account.Name} is not explicitly classified as cash and cash equivalents; its balance is excluded pending accounting-policy review.");
+                    $"Bank GL account {account.Code} — {account.Name} is not an Asset account explicitly classified as cash and cash equivalents; its balance is excluded pending accounting-policy review.");
 
             // A bank flag identifies the operational bank account; it is not, by itself,
             // evidence that the balance qualifies as cash and cash equivalents for IAS 7.
             // Use only explicit chart-of-accounts classification in the statement totals.
             var cashAccounts = accounts
-                .Where(a => a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
                 .ToList();
             var cashAccountIds = cashAccounts.Select(a => a.Id).ToHashSet();
 
@@ -632,6 +632,14 @@ namespace ApexERP.Application.Services
     /// </summary>
     internal static class Ias7CashFlowCategoryResolver
     {
+        /// <summary>
+        /// A bank-register flag identifies an operational account, not IAS 7 cash-equivalent eligibility.
+        /// Financial statements use only asset accounts explicitly classified as cash and cash equivalents.
+        /// </summary>
+        public static bool IsCashAndCashEquivalentAccount(GlAccount account) =>
+            account.Type == GlAccountType.Asset &&
+            account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents;
+
         public static CashFlowCategoryResolution Resolve(
             IReadOnlyCollection<GlAccount> accounts,
             DateTime asOfDate,
