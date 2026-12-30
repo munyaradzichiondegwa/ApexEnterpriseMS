@@ -520,7 +520,7 @@ namespace ApexERP.Application.Services
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     candidateJournalIds.Contains(x.ReversalOfId.Value))
                 .ToListAsync(ct);
-            var invoiceReversalsByOriginal = invoiceReversals.GroupBy(x => x.OriginalId)
+            var invoiceReversalsByOriginal = invoiceReversals.GroupBy(x => x.ReversalOfId!.Value)
                 .ToDictionary(x => x.Key, x => x.ToList());
             if (invoiceReversalsByOriginal.Any(x => x.Value.Count != 1))
                 throw new InvalidOperationException("AR ageing is blocked by duplicate invoice reversal journals.");
@@ -589,7 +589,7 @@ namespace ApexERP.Application.Services
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     receiptJournalIds.Contains(x.ReversalOfId.Value))
                 .ToListAsync(ct);
-            var receiptReversalsByOriginal = receiptReversals.GroupBy(x => x.OriginalId)
+            var receiptReversalsByOriginal = receiptReversals.GroupBy(x => x.ReversalOfId!.Value)
                 .ToDictionary(x => x.Key, x => x.ToList());
             if (receiptReversalsByOriginal.Any(x => x.Value.Count != 1) ||
                 rawAllocationRows.Any(x =>
@@ -645,7 +645,7 @@ namespace ApexERP.Application.Services
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     creditNoteJournalIds.Contains(x.ReversalOfId.Value))
                 .ToListAsync(ct);
-            var creditNoteReversalsByOriginal = creditNoteReversals.GroupBy(x => x.OriginalId)
+            var creditNoteReversalsByOriginal = creditNoteReversals.GroupBy(x => x.ReversalOfId!.Value)
                 .ToDictionary(x => x.Key, x => x.ToList());
             if (creditNoteReversalsByOriginal.Any(x => x.Value.Count != 1) ||
                 rawCreditNoteRows.Any(x =>
