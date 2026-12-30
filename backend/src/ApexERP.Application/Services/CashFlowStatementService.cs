@@ -701,7 +701,7 @@ namespace ApexERP.Application.Services
                     (profile.EffectiveTo.HasValue && asOfDate.Date > profile.EffectiveTo.Value.Date))
                 {
                     AddException(groupAccounts,
-                        "requires one independently approved, effective IFRS 18 main-business-activity profile covering the cash-flow date");
+                        "requires an approved IFRS 18 main-business-activity profile covering the cash-flow date");
                     continue;
                 }
 
