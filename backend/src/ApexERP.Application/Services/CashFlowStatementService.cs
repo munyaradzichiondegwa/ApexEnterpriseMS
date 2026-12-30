@@ -24,6 +24,9 @@ namespace ApexERP.Application.Services
         public decimal FxEffectOnCash { get; init; }
         public decimal OperatingProfitStartingPoint { get; init; } = NetProfit;
         public string OperatingProfitStartingPointLabel { get; init; } = "Profit or loss";
+        public decimal IncomeTaxCashMovement { get; init; }
+        public bool IncomeTaxCashFlowEvidenceComplete { get; init; } = true;
+        public int IncomeTaxCashMovementEvidenceCount { get; init; }
     }
 
     /// <summary>
@@ -87,7 +90,8 @@ namespace ApexERP.Application.Services
             decimal netProfit, bool isApplicable, bool mappingComplete,
             decimal operatingProfitOrLoss, decimal profitOrLossBeforeIncomeTaxes,
             decimal profitOrLossFromContinuingOperations, decimal discontinuedOperations,
-            decimal presentedProfitOrLoss, decimal totalTaxAccountEffect)
+            decimal presentedProfitOrLoss, decimal totalTaxAccountEffect,
+            bool incomeTaxCashFlowEvidenceComplete = false)
         {
             if (!isApplicable)
                 return new Ifrs18CashFlowStartingPoint(netProfit, false, true, null);
@@ -104,7 +108,7 @@ namespace ApexERP.Application.Services
             if (Math.Abs(expectedTaxExpense + totalTaxAccountEffect) > 0.01m)
                 return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "IFRS 18 income-tax account movements do not reconcile to the presented tax expense.");
-            if (Math.Abs(expectedTaxExpense) > 0.01m)
+            if (Math.Abs(expectedTaxExpense) > 0.01m && !incomeTaxCashFlowEvidenceComplete)
                 return new Ifrs18CashFlowStartingPoint(netProfit, true, false,
                     "Income-tax cash flows are not yet linked to approved tax control-account evidence; the IFRS 18 indirect-method report cannot be approved.");
             return new Ifrs18CashFlowStartingPoint(
@@ -186,11 +190,14 @@ namespace ApexERP.Application.Services
 
         private readonly ApexErpDbContext _db;
         private readonly ReportingService _reporting;
+        private readonly FrameworkAccountingRuleService? _frameworkRules;
 
-        public CashFlowStatementService(ApexErpDbContext db, ReportingService reporting)
+        public CashFlowStatementService(ApexErpDbContext db, ReportingService reporting,
+            FrameworkAccountingRuleService? frameworkRules = null)
         {
             _db = db;
             _reporting = reporting;
+            _frameworkRules = frameworkRules;
         }
 
         public async Task<CashFlowStatementResult> GetStatementAsync(
@@ -206,8 +213,39 @@ namespace ApexERP.Application.Services
             var incomeStatement = await _reporting.GetIncomeStatementAsync(companyId, start, periodEnd.Date, ct);
             var netProfit = incomeStatement.NetProfit;
             var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId).ToListAsync(ct);
+            var cashAccounts = accounts
+                .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
+                .ToList();
+            var cashAccountIds = cashAccounts.Select(a => a.Id).ToHashSet();
+            var incomeTaxCashMovements = new List<IncomeTaxCashFlowMovement>();
+            var taxControlAccountIds = new HashSet<Guid>();
+            var incomeTaxCashControlLineIds = new HashSet<Guid>();
+            string? incomeTaxEvidenceException = null;
+            if (ifrs18Presentation != null || requireIfrs18Profile)
+            {
+                if (_frameworkRules == null)
+                    incomeTaxEvidenceException = "Framework accounting source-register access is not configured.";
+                else
+                {
+                    try
+                    {
+                        var evidence = await GroupFinancialStatementPackService.ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
+                            _db, _frameworkRules, companyId, periodStart.Date, periodEnd.Date, ct);
+                        incomeTaxCashMovements.AddRange(evidence.Movements);
+                        taxControlAccountIds.UnionWith(evidence.TaxControlAccountIds);
+                        incomeTaxCashControlLineIds.UnionWith(evidence.Movements.Select(x => x.TaxControlLineId));
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        incomeTaxEvidenceException = ex.Message;
+                    }
+                }
+            }
+            var incomeTaxEvidenceComplete = incomeTaxEvidenceException == null;
             var cashFlowCategoryResolutions = new Dictionary<DateTime, CashFlowCategoryResolution>();
             var cashFlowCategoryExceptions = new List<string>();
+            if (incomeTaxEvidenceException != null)
+                cashFlowCategoryExceptions.Add("Income-tax cash-flow evidence: " + incomeTaxEvidenceException);
             CashFlowCategoryResolution ResolveCashFlowCategories(DateTime date)
             {
                 var key = date.Date;
@@ -260,7 +298,7 @@ namespace ApexERP.Application.Services
                     ifrs18Presentation.ProfitOrLossBeforeIncomeTaxes,
                     ifrs18Presentation.ProfitOrLossFromContinuingOperations,
                     ifrs18Presentation.DiscontinuedOperations, ifrs18Presentation.ProfitOrLoss,
-                    totalTaxAccountEffect);
+                    totalTaxAccountEffect, incomeTaxEvidenceComplete);
 
             var classificationExceptions = cashFlowCategoryExceptions;
             var unclassifiedBankAccountIds = accounts
@@ -273,11 +311,6 @@ namespace ApexERP.Application.Services
             // A bank flag identifies the operational bank account; it is not, by itself,
             // evidence that the balance qualifies as cash and cash equivalents for IAS 7.
             // Use only explicit chart-of-accounts classification in the statement totals.
-            var cashAccounts = accounts
-                .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
-                .ToList();
-            var cashAccountIds = cashAccounts.Select(a => a.Id).ToHashSet();
-
             var openingTb = (await _reporting.GetTrialBalanceAsync(companyId, startAsOf, ct))
                 .ToDictionary(l => l.Code, l => l.Debit - l.Credit);
             var closingTb = (await _reporting.GetTrialBalanceAsync(companyId, periodEnd.Date, ct))
@@ -405,6 +438,7 @@ namespace ApexERP.Application.Services
                     journal.EntryDate >= start && journal.EntryDate < endExclusive &&
                     !knownNonCashJournalIds.Contains(journal.Id) &&
                     !cashAccountIds.Contains(account.Id) &&
+                    !taxControlAccountIds.Contains(account.Id) &&
                     !unclassifiedBankAccountIds.Contains(account.Id) &&
                     (account.Type == GlAccountType.Asset || account.Type == GlAccountType.Liability ||
                      account.Type == GlAccountType.Equity) &&
@@ -456,7 +490,9 @@ namespace ApexERP.Application.Services
                 : fxProfitLossLines.Sum(line => line.BaseCredit - line.BaseDebit);
 
             decimal workingCapitalMovement = 0m;
-            foreach (var account in accounts.Where(a => (a.Type == GlAccountType.Asset || a.Type == GlAccountType.Liability) && a.CashFlowCategory == CashFlowCategory.Operating && !cashAccountIds.Contains(a.Id)))
+            foreach (var account in accounts.Where(a => (a.Type == GlAccountType.Asset || a.Type == GlAccountType.Liability) &&
+                a.CashFlowCategory == CashFlowCategory.Operating && !cashAccountIds.Contains(a.Id) &&
+                !taxControlAccountIds.Contains(a.Id)))
             {
                 var change = operatingMovements.GetValueOrDefault(account.Id);
                 var cashImpact = -change;
@@ -472,7 +508,11 @@ namespace ApexERP.Application.Services
             var nonCashFxAdjustment = -fxProfitLossEffect;
             if (nonCashFxAdjustment != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Remove non-cash foreign exchange gains / add back losses", nonCashFxAdjustment));
-            var netCashFromOperating = ifrs18StartingPoint.Amount + depreciationCharge + impairmentExpenseEffect + nonOperatingProfitLossAdjustment + workingCapitalMovement + nonCashFxAdjustment;
+            var incomeTaxCashMovement = incomeTaxCashMovements.Sum(x => x.CashMovement);
+            if (incomeTaxCashMovement != 0m)
+                operatingAdjustments.Add(new CashFlowLine("Income taxes paid/(refunded)", incomeTaxCashMovement));
+            var netCashFromOperating = ifrs18StartingPoint.Amount + depreciationCharge + impairmentExpenseEffect +
+                nonOperatingProfitLossAdjustment + workingCapitalMovement + nonCashFxAdjustment + incomeTaxCashMovement;
 
             // ---- Investing and financing activities ----
             // A register event is not proof of cash paid/received. Pair activity-classified
@@ -489,6 +529,7 @@ namespace ApexERP.Application.Services
                     && !cashAccountIds.Contains(account.Id)
                 select new
                 {
+                    line.Id,
                     line.JournalEntryId,
                     AccountId = account.Id,
                     EntryDate = journal.EntryDate,
@@ -504,7 +545,9 @@ namespace ApexERP.Application.Services
                 line.JournalEntryId,
                 line.AccountId,
                 line.EntryDate,
-                CashFlowCategory = ResolveCashFlowCategory(line.AccountId, line.EntryDate, line.CashFlowCategory),
+                CashFlowCategory = incomeTaxCashControlLineIds.Contains(line.Id)
+                    ? CashFlowCategory.Operating
+                    : ResolveCashFlowCategory(line.AccountId, line.EntryDate, line.CashFlowCategory),
                 line.BaseDebit,
                 line.BaseCredit,
                 line.EntryNo,
@@ -615,7 +658,10 @@ namespace ApexERP.Application.Services
                     ? ifrs18StartingPoint.IsComplete
                         ? "Operating profit or loss (IFRS 18 / IAS 7)"
                         : "IFRS 18 operating profit or loss (required; mapping incomplete)"
-                    : "Profit or loss"
+                    : "Profit or loss",
+                IncomeTaxCashMovement = incomeTaxCashMovement,
+                IncomeTaxCashFlowEvidenceComplete = incomeTaxEvidenceComplete,
+                IncomeTaxCashMovementEvidenceCount = incomeTaxCashMovements.Count
             };
         }
     }
