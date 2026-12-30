@@ -387,7 +387,7 @@ public sealed class CashFlowStatementIntegrationTests
         var interestReceived = new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived };
         var noProfile = CreateIfrs18CashFlowPresentation(null);
         var noProfileResult = Ias7CashFlowCategoryResolver.Resolve(
-            new[] { interestReceived }, new DateTime(2027, 1, 1), noProfile);
+            new[] { interestReceived }, new DateTime(2027, 1, 1), noProfile, requireIfrs18Profile: true);
         Assert.Equal(CashFlowCategory.NotApplicable, noProfileResult.Categories[interestReceived.Id]);
         Assert.Contains(noProfileResult.Exceptions, x => x.Contains("approved IFRS 18 main-business-activity profile", StringComparison.OrdinalIgnoreCase));
 
@@ -396,7 +396,7 @@ public sealed class CashFlowStatementIntegrationTests
         var missingMappingResult = Ias7CashFlowCategoryResolver.Resolve(
             new[] { interestReceived }, new DateTime(2027, 1, 1), missingMapping);
         Assert.Equal(CashFlowCategory.NotApplicable, missingMappingResult.Categories[interestReceived.Id]);
-        Assert.Contains(missingMappingResult.Exceptions, x => x.Contains("no approved IFRS 18 profit-or-loss category", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(missingMappingResult.Exceptions, x => x.Contains("missing or ambiguous approved IFRS 18 profit-or-loss categories", StringComparison.OrdinalIgnoreCase));
     }
 
     private static Ifrs18BusinessActivityProfileRecord ApprovedIfrs18BusinessActivityProfile(
