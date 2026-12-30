@@ -44,7 +44,30 @@ namespace ApexERP.Application.Services
             if (!bands.Any())
                 throw new InvalidOperationException("No PAYE tax bands configured for this company/period. Configure ZW Tax Compliance > PAYE Tables first.");
 
-            var band = bands.LastOrDefault(b => monthlyGross >= b.LowerBound) ?? bands.First();
+            var scheduleVersions = bands.Select(b => (From: b.EffectiveFrom.Date, To: b.EffectiveTo?.Date))
+                .Distinct().ToList();
+            if (scheduleVersions.Count != 1)
+                throw new InvalidOperationException(
+                    $"Multiple approved PAYE band schedules overlap for {currency} on {asOf:yyyy-MM-dd}. Correct the effective-dated tax table before calculating payroll.");
+
+            var orderedBands = bands.OrderBy(b => b.LowerBound).ToList();
+            if (orderedBands[0].LowerBound != 0m ||
+                orderedBands.Any(b => b.Rate is < 0m or > 1m || b.Deduct < 0m ||
+                    (b.UpperBound.HasValue && b.UpperBound.Value <= b.LowerBound)) ||
+                orderedBands[^1].UpperBound.HasValue)
+                throw new InvalidOperationException(
+                    $"The active {currency} PAYE band schedule is incomplete or invalid. It must start at zero, contain valid non-overlapping bands and end with an open upper bound.");
+
+            for (var index = 1; index < orderedBands.Count; index++)
+            {
+                var previous = orderedBands[index - 1];
+                if (!previous.UpperBound.HasValue ||
+                    orderedBands[index].LowerBound != previous.UpperBound.Value + 0.01m)
+                    throw new InvalidOperationException(
+                        $"The active {currency} PAYE band schedule has a gap or overlap between {previous.LowerBound} and {orderedBands[index].LowerBound}.");
+            }
+
+            var band = orderedBands.LastOrDefault(b => monthlyGross >= b.LowerBound) ?? orderedBands.First();
             var paye = (monthlyGross * band.Rate) - band.Deduct;
             return Math.Max(0m, Math.Round(paye, 6));
         }
