@@ -48,12 +48,13 @@ namespace ApexERP.API.Controllers
             var code = request.Code?.Trim().ToUpperInvariant();
             var name = request.Name?.Trim();
             if (code is null || code.Length is < 2 or > 50 || name is null || name.Length is < 2 or > 150 ||
-                request.Rate is < 0m or > 1m || !Enum.IsDefined(request.Type) ||
+                request.Rate is < 0m or > 1m || !Enum.IsDefined(request.Type) || request.EffectiveFrom == default ||
                 (request.EffectiveTo.HasValue && request.EffectiveTo.Value.Date < request.EffectiveFrom.Date))
                 return BadRequest(new { error = "Tax code, name, rate, type or effective-date range is invalid." });
 
             return await _db.InTransactionAsync<IActionResult>(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                 await _db.AcquireTransactionLockAsync($"tax-code:{CompanyId:N}:{code}", token);
                 if (await _db.TaxCodes.AnyAsync(x => x.CompanyId == CompanyId && x.Code == code, token))
                     return Conflict(new { error = "A tax code with this code already exists in the company." });
