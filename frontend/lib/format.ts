@@ -1,20 +1,33 @@
 // Display helpers shared by the finance screens. Pure functions so they can be tested.
 
+function isKnownCurrencyCode(code: string): boolean {
+  if (!/^[A-Z]{3}$/.test(code)) return false;
+  const intl = Intl as typeof Intl & { supportedValuesOf?: (key: "currency") => string[] };
+  const supported = intl.supportedValuesOf?.("currency");
+  // ZWG is the current Zimbabwe Gold code and may be absent from older ICU data.
+  if (code === "ZWG" || code === "ZWL") return true;
+  if (supported) return supported.includes(code);
+  return new Set([
+    "USD", "ZAR", "GBP", "EUR", "BWP", "NAD", "AUD", "CAD", "JPY", "CNY",
+    "INR", "KES", "TZS", "ZMW", "UGX", "AED", "CHF", "NZD", "SGD", "MUR",
+  ]).has(code);
+}
+
 export function fmtMoney(value: number | null | undefined, currency?: string): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "-";
   const code = typeof currency === "string" ? currency.trim().toUpperCase() : "";
+  const number = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2, maximumFractionDigits: 2,
+  });
+  // Never silently label an amount USD when the active legal entity currency is unknown
+  // or invalid. Callers pass the transaction currency or the selected company's currency.
+  if (!isKnownCurrencyCode(code)) return number.format(value);
   try {
-    // Never silently label an amount USD when the active legal entity currency is unknown.
-    // Callers should pass the transaction currency or the authenticated company's functional currency.
-    return /^[A-Z]{3}$/.test(code)
-      ? new Intl.NumberFormat("en-US", {
-          style: "currency", currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2,
-        }).format(value)
-      : new Intl.NumberFormat("en-US", {
-          minimumFractionDigits: 2, maximumFractionDigits: 2,
-        }).format(value);
+    return new Intl.NumberFormat("en-US", {
+      style: "currency", currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2,
+    }).format(value);
   } catch {
-    return value.toFixed(2);
+    return number.format(value);
   }
 }
 
