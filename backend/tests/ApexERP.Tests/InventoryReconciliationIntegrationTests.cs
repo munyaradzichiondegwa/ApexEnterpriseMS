@@ -446,4 +446,80 @@ public sealed class InventoryReconciliationIntegrationTests
         Assert.Equal(50m, protectedReconciliation.GlTotal);
     }
 
+    [PostgresFact]
+    public async Task Inventory_nrv_write_down_uses_the_company_functional_currency_not_usd()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 15);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "ZWL inventory valuation company",
+                BaseCurrency = "ZWL", FunctionalCurrency = "ZWL"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2027, 1, 1),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = assetAccountId, CompanyId = companyId, Code = "1300",
+                    Name = "Inventory asset", Type = GlAccountType.Asset, Currency = "ZWL",
+                    IsActive = true, IsPostable = true
+                },
+                new GlAccount
+                {
+                    Id = expenseAccountId, CompanyId = companyId, Code = "5100",
+                    Name = "Inventory write-down expense", Type = GlAccountType.Expense, Currency = "ZWL",
+                    IsActive = true, IsPostable = true
+                });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "NRV-ZWL-001",
+                Name = "ZWL inventory", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId,
+                ValuationMethod = ValuationMethod.AVCO, QuantityOnHand = 10m, AverageCost = 5m, IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, userId);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var governance = new GovernanceService(context, audit, settings);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new InventoryValuationService(context, gl, governance, audit);
+
+        var assessment = await service.AssessAsync(companyId, itemId, date,
+            estimatedSellingPrice: 4m, costsToSell: 0m, kind: "NrvWriteDown",
+            writeOffQuantity: null, reason: "NRV is below cost",
+            writeDownExpenseAccountId: expenseAccountId, userId);
+        assessment.Status = "Approved";
+        assessment.ApprovedBy = Guid.NewGuid();
+        await context.SaveChangesAsync();
+
+        var posted = await service.PostAsync(companyId, assessment.Id, userId);
+        var journal = await context.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == posted.JournalEntryId);
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(2, journal.Lines.Count);
+        Assert.All(journal.Lines, line =>
+        {
+            Assert.Equal("ZWL", line.Currency);
+            Assert.Equal(1m, line.ExchangeRate);
+        });
+        Assert.Equal(10m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(10m, journal.Lines.Sum(x => x.Credit));
+    }
+
 }
