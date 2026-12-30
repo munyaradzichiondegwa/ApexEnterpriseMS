@@ -13,16 +13,18 @@ public sealed class DividendPaymentBankCashbookIntegrationTests
     {
         await using var database = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         var retainedEarningsId = Guid.NewGuid();
         var dividendsPayableId = Guid.NewGuid();
         var bankGlAccountId = Guid.NewGuid();
         var bankAccountId = Guid.NewGuid();
         var paymentDate = new DateTime(2026, 12, 29, 0, 0, 0, DateTimeKind.Utc);
 
-        await using var context = database.NewContext(companyId);
+        await using var context = database.NewContext(companyId, tenantId: tenantId);
+        context.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Test tenant" });
         context.Companies.Add(new Company
         {
-            Id = companyId,
+            Id = companyId, TenantId = tenantId,
             Name = "Dividend cashbook test company",
             BaseCurrency = "USD",
             FunctionalCurrency = "USD"
@@ -84,15 +86,17 @@ public sealed class DividendPaymentBankCashbookIntegrationTests
     {
         await using var database = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         var retainedEarningsId = Guid.NewGuid();
         var dividendsPayableId = Guid.NewGuid();
         var bankGlAccountId = Guid.NewGuid();
         var paymentDate = new DateTime(2026, 12, 29, 0, 0, 0, DateTimeKind.Utc);
 
-        await using var context = database.NewContext(companyId);
+        await using var context = database.NewContext(companyId, tenantId: tenantId);
+        context.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Test tenant" });
         context.Companies.Add(new Company
         {
-            Id = companyId,
+            Id = companyId, TenantId = tenantId,
             Name = "Dividend cashbook missing mapping test",
             BaseCurrency = "USD",
             FunctionalCurrency = "USD"
