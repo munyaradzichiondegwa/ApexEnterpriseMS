@@ -24,7 +24,7 @@ namespace ApexERP.API.Controllers
     public record SetEmployeeActiveRequest(bool IsActive);
     public record EmployeeLifecycleRequest(string EventType, DateTime EffectiveDate, string Reason, Guid? DepartmentId = null, string? Position = null, decimal? BasicSalary = null, string? Currency = null);
     public record CancelLeaveRequest(string Reason);
-    public record PreparePayrollStatutoryReturnRequest(int Year, int Month, string Currency);
+    public record PreparePayrollStatutoryReturnRequest(int Year, int Month, string? Currency = null);
     public record SubmitPayrollStatutoryReturnRequest(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference, string Agency = "ZIMRA");
     public record AcknowledgePayrollStatutoryReturnRequest(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference, string Agency = "ZIMRA");
     public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, Guid BankTransactionId, string Agency = "ZIMRA");
@@ -167,23 +167,34 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> CreateEmployee([FromBody] Employee e, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(e.EmployeeNo) || string.IsNullOrWhiteSpace(e.FirstName) ||
-                string.IsNullOrWhiteSpace(e.LastName) || e.StartDate == default || e.BasicSalary < 0m ||
-                string.IsNullOrWhiteSpace(e.Currency))
-                return BadRequest(new { error = "Employee number, names, start date, currency and a non-negative salary are required." });
-            var employeeNo = e.EmployeeNo.Trim();
-            var currency = e.Currency.Trim().ToUpperInvariant();
-            if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeNo == employeeNo, ct))
-                return Conflict(new { error = "The employee number already exists in this company." });
-            if (e.DepartmentId.HasValue && !await _db.Departments.AnyAsync(x => x.Id == e.DepartmentId && x.CompanyId == CompanyId && x.IsActive, ct))
-                return BadRequest(new { error = "The department must be active and belong to this company." });
-            e.Id = Guid.NewGuid(); e.CompanyId = CompanyId; e.EmployeeNo = employeeNo; e.Currency = currency;
-            e.FirstName = e.FirstName.Trim(); e.LastName = e.LastName.Trim(); e.Position = e.Position?.Trim();
-            e.StartDate = DateTime.SpecifyKind(e.StartDate.Date, DateTimeKind.Utc);
-            _db.Employees.Add(e);
-            _audit.Record(CompanyId, UserId, "Payroll.EmployeeLifecycle.Hired", "Payroll", "Employee", e.Id, null,
-                new { EventType = "Hire", EffectiveDate = e.StartDate, Reason = "Initial employee record created", e.EmployeeNo, e.DepartmentId, e.Position, e.BasicSalary, e.Currency, e.IsActive });
-            await _db.SaveChangesAsync(ct);
-            return Ok(e);
+                string.IsNullOrWhiteSpace(e.LastName) || e.StartDate == default || e.BasicSalary < 0m)
+                return BadRequest(new { error = "Employee number, names, start date and a non-negative salary are required." });
+
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
+                    .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var currency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(e.Currency) ? companyCurrency : e.Currency)
+                    ?? throw new InvalidOperationException("A valid employee or company functional currency is required.");
+                var employeeNo = e.EmployeeNo.Trim();
+                if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeNo == employeeNo, token))
+                    return Conflict(new { error = "The employee number already exists in this company." });
+                if (e.DepartmentId.HasValue && !await _db.Departments.AnyAsync(x =>
+                    x.Id == e.DepartmentId && x.CompanyId == CompanyId && x.IsActive, token))
+                    return BadRequest(new { error = "The department must be active and belong to this company." });
+
+                e.Id = Guid.NewGuid(); e.CompanyId = CompanyId; e.EmployeeNo = employeeNo; e.Currency = currency;
+                e.FirstName = e.FirstName.Trim(); e.LastName = e.LastName.Trim(); e.Position = e.Position?.Trim();
+                e.StartDate = DateTime.SpecifyKind(e.StartDate.Date, DateTimeKind.Utc);
+                _db.Employees.Add(e);
+                _audit.Record(CompanyId, UserId, "Payroll.EmployeeLifecycle.Hired", "Payroll", "Employee", e.Id, null,
+                    new { EventType = "Hire", EffectiveDate = e.StartDate, Reason = "Initial employee record created",
+                        e.EmployeeNo, e.DepartmentId, e.Position, e.BasicSalary, e.Currency, e.IsActive });
+                await _db.SaveChangesAsync(token);
+                return Ok(e);
+            }, ct);
         }
 
         [HttpPut("employees/{id:guid}")]
@@ -587,18 +598,21 @@ namespace ApexERP.API.Controllers
         [HttpPost("statutory-returns/prepare")]
         public async Task<IActionResult> PrepareStatutoryReturn([FromBody] PreparePayrollStatutoryReturnRequest request, CancellationToken ct)
         {
-            if (request.Year is < 2000 or > 2200 || request.Month is < 1 or > 12 ||
-                string.IsNullOrWhiteSpace(request.Currency) || request.Currency.Trim().Length != 3)
-                return BadRequest(new { error = "A valid payroll tax period and three-letter currency are required." });
-            var currency = request.Currency.Trim().ToUpperInvariant();
+            if (request.Year is < 2000 or > 2200 || request.Month is < 1 or > 12)
+                return BadRequest(new { error = "A valid payroll tax period is required." });
             try
             {
                 var snapshot = await _db.InTransactionAsync(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"payroll-statutory-period:{CompanyId:N}:{request.Year}:{request.Month}:{currency}", token);
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                     var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, token);
                     if (company == null || string.IsNullOrWhiteSpace(company.ZimbabweTaxpayerTin))
                         throw new InvalidOperationException("Configure the company's Zimbabwe taxpayer TIN before preparing a payroll statutory return.");
+                    var currency = JournalValidator.NormaliseCurrency(
+                        string.IsNullOrWhiteSpace(request.Currency) ? company.FunctionalCurrency : request.Currency)
+                        ?? throw new InvalidOperationException("A valid company functional or requested payroll filing currency is required.");
+                    await _db.AcquireTransactionLockAsync(
+                        $"payroll-statutory-period:{CompanyId:N}:{request.Year}:{request.Month}:{currency}", token);
                     var runs = await _db.PayrollRuns.Include(x => x.Lines)
                         .Where(x => x.CompanyId == CompanyId && x.PeriodYear == request.Year && x.PeriodMonth == request.Month &&
                             x.Currency == currency && x.Status == PayrollRunStatus.Posted)
