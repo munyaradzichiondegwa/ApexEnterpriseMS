@@ -241,6 +241,7 @@ namespace ApexERP.API.Controllers
         private readonly AssetVerificationService _assetVerification;
         private readonly ApprovalChainService _approvalChains;
         private readonly CashFlowStatementService _cashFlow;
+        private readonly Ifrs18PresentationService? _ifrs18Presentation;
         private readonly AuditService _audit;
 
         public PublicSectorController(ApexErpDbContext db, PublicSectorService publicSector, TenderService tender,
@@ -248,7 +249,8 @@ namespace ApexERP.API.Controllers
             ProcurementLifecycleService procurementLifecycle,
             CashFlowStatementService cashFlow, AuditService audit,
             ZimbabweProcurementCalendarService? procurementCalendar = null,
-            ProcurementMethodCatalogueService? procurementMethodCatalogue = null)
+            ProcurementMethodCatalogueService? procurementMethodCatalogue = null,
+            Ifrs18PresentationService? ifrs18Presentation = null)
         {
             _db = db;
             _publicSector = publicSector;
@@ -259,6 +261,7 @@ namespace ApexERP.API.Controllers
             _assetVerification = assetVerification;
             _approvalChains = approvalChains;
             _cashFlow = cashFlow;
+            _ifrs18Presentation = ifrs18Presentation;
             _audit = audit;
         }
 
@@ -2446,10 +2449,32 @@ namespace ApexERP.API.Controllers
             decimal Actual(CashFlowCategory section) => certified.Where(x => x.CashFlowSection == section)
                 .Sum(x => x.EventKind == PublicSectorBudgetActualEventKind.CashReceipt ? x.Amount : -x.Amount);
 
-            // CashFlowStatementService currently uses an inclusive period end; pass the final
-            // representable instant before the budget's exclusive end to preserve the budget cut-off.
+            // The budget-to-cash-flow bridge must use the legal entity's selected framework;
+            // never inherit the CashFlowStatementService's legacy IFRS default in a sector report.
+            var selectedFramework = await _db.TenantJurisdictions
+                .Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.IsPrimary)
+                .ThenBy(x => x.CountryCode)
+                .Select(x => x.ReportingFramework)
+                .FirstOrDefaultAsync(ct);
+            var reportingFrameworkCode = string.IsNullOrWhiteSpace(selectedFramework)
+                ? null : selectedFramework.Trim().ToUpperInvariant();
+            var requiresIfrs18 = reportingFrameworkCode == "IFRS" &&
+                version.PeriodStart.Date >= new DateTime(2027, 1, 1);
+            var ifrs18Presentation = requiresIfrs18 && _ifrs18Presentation != null
+                ? await _ifrs18Presentation.GetPresentationAsync(
+                    CompanyId, version.PeriodStart.Date, version.PeriodEnd.AddTicks(-1), ct)
+                : null;
+            var ias7Policies = _ifrs18Presentation != null && !requiresIfrs18 &&
+                reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL"
+                ? await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct)
+                : Array.Empty<Ias7CashFlowPolicyRecord>();
+            // CashFlowStatementService uses an inclusive period end; pass the final
+            // representable instant before the budget's exclusive end to preserve the cut-off.
             var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, version.PeriodStart,
-                version.PeriodEnd.AddTicks(-1), ct);
+                version.PeriodEnd.AddTicks(-1), ct, ifrs18Presentation, requiresIfrs18,
+                ias7Policies, reportingFrameworkCode,
+                requireIncomeTaxCashFlowEvidence: reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" or "IPSAS_ACCRUAL");
             // Reconciliation rows are tied to the registered financial-statement entity,
             // not an arbitrary entity label supplied by a client.
             var statementEntityName = await _db.Companies.IgnoreQueryFilters()
@@ -2581,7 +2606,10 @@ namespace ApexERP.API.Controllers
             // The budget-to-cash-flow bridge is not complete if the underlying Statement of Cash
             // Flows itself fails to reconcile opening cash plus net movement to closing cash.
             // Keep this independent from the three section bridges: both controls must pass.
-            var cashFlowStatementReconciled = cashFlow.ReconciliationDifference == 0m;
+            var cashFlowStatementReconciled = reportingFrameworkCode != null &&
+                cashFlow.ReconciliationDifference == 0m &&
+                cashFlow.ClassificationExceptions.Count == 0 &&
+                cashFlow.IncomeTaxCashFlowEvidenceComplete;
             var reconciled = sourceCoverageComplete && cashFlowStatementReconciled &&
                 invalidApprovedAdjustments == 0 &&
                 operatingBridgeDifference == 0m && investingBridgeDifference == 0m &&
