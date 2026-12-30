@@ -455,11 +455,11 @@ public sealed class BankStatementImportController : ApiControllerBase
                     throw new InvalidOperationException("The bank transaction lacks a posted journal.");
                 var journal = await _db.JournalEntries.Include(x => x.Lines).SingleAsync(x =>
                     x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId, token);
-                var sourceReversal = !journal.ReversalOfId.HasValue
-                    ? await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
-                        x.CompanyId == CompanyId && x.ReversalOfId == journal.Id &&
-                        x.Status == JournalStatus.Posted, token)
-                    : null;
+                var sourceReversalRows = !journal.ReversalOfId.HasValue
+                    ? await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                        x.CompanyId == CompanyId && x.ReversalOfId == journal.Id).ToListAsync(token)
+                    : new List<JournalEntry>();
+                var sourceReversal = sourceReversalRows.Count == 1 ? sourceReversalRows[0] : null;
                 var originalJournal = journal.ReversalOfId.HasValue
                     ? await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
                         x.CompanyId == CompanyId && x.Id == journal.ReversalOfId.Value, token)
@@ -468,9 +468,10 @@ public sealed class BankStatementImportController : ApiControllerBase
                     await _db.BankTransactions.AnyAsync(x => x.CompanyId == CompanyId &&
                         x.BankAccountId == batch.BankAccountId && x.JournalEntryId == sourceReversal.Id &&
                         x.TransactionDate >= batch.PeriodStart && x.TransactionDate < batch.PeriodEnd, token);
-                var originalJournalValidAtStatementEnd = sourceReversal == null
+                var originalJournalValidAtStatementEnd = sourceReversalRows.Count == 0
                     ? journal.Status == JournalStatus.Posted
-                    : journal.Status == JournalStatus.Reversed &&
+                    : sourceReversalRows.Count == 1 && sourceReversal != null &&
+                        journal.Status == JournalStatus.Reversed &&
                         JournalReversesExactly(journal, sourceReversal) &&
                         (sourceReversal.EntryDate >= batch.PeriodEnd || reversalCashbookInPeriod);
                 var journalPosted = journal.Status == JournalStatus.Posted && journal.ReversalOfId.HasValue
