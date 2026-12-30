@@ -1368,6 +1368,36 @@ namespace ApexERP.Application.Services
                     .Where(x => projectCostJournals.Any(p => p.Status == "Reversed" &&
                         p.JournalEntryId == x.ReversalOfId && p.ReversalJournalEntryId == x.Id))
                     .Select(x => x.Id).ToHashSet();
+            // Apply the same exact source and reversal checks used by the reconciliation
+            // workspace before allowing a timesheet cost to satisfy project closeout.
+            var timesheetCostRecords = await _db.ProjectCostJournals.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.ProjectId == projectId && x.SourceType == "Timesheet")
+                .ToListAsync(ct);
+            var timesheetEvidenceIds = timesheetCostRecords
+                .SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId })
+                .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+            var timesheetEvidence = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && timesheetEvidenceIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            foreach (var record in timesheetCostRecords)
+            {
+                var expected = record.Status == "Reversed" ? JournalStatus.Reversed : JournalStatus.Posted;
+                var exact = record.JournalEntryId.HasValue &&
+                    timesheetEvidence.TryGetValue(record.JournalEntryId.Value, out var original) &&
+                    ReconciliationService.IsExactProjectCostJournalSource(record, original, expected);
+                if (exact && record.Status == "Reversed")
+                {
+                    exact = record.ReversalJournalEntryId.HasValue &&
+                        timesheetEvidence.TryGetValue(record.ReversalJournalEntryId.Value, out var reversal) &&
+                        ReconciliationService.JournalReversesExactly(
+                            timesheetEvidence[record.JournalEntryId!.Value], reversal);
+                }
+                if (!exact)
+                {
+                    if (record.JournalEntryId.HasValue) verifiedPostedJournalIds.Remove(record.JournalEntryId.Value);
+                    if (record.ReversalJournalEntryId.HasValue) verifiedReversalIds.Remove(record.ReversalJournalEntryId.Value);
+                }
+            }
             var unreconciledCostJournals = projectCostJournals
                 .Where(x => x.Status == "Reversed"
                     ? !x.JournalEntryId.HasValue || !x.ReversalJournalEntryId.HasValue ||
