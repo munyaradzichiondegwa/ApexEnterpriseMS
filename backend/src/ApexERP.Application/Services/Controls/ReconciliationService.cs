@@ -4009,12 +4009,12 @@ namespace ApexERP.Application.Services
                         && line.JournalEntry.EntryDate < endExclusive)
                     .SumAsync(line => (decimal?)(line.BaseDebit - line.BaseCredit), ct) ?? 0m;
 
-            var rec = (await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
-            var pay = (await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
+            var rec = (await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
+            var pay = (await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
             var rows = ValuationRules.CashForecast(opening, asOf, rec, pay, weeks);
             return new
             {
-                AsOf = asOf.Date, Currency = company.Currency, OpeningCash = opening, Basis = "Posted bank-control GL balances and open receivables/payables converted to company functional currency by invoice exchange rate; overdue items fall in week 1; invoice balances are current outstanding amounts, not reconstructed historical balances; excludes payroll, tax and other unscheduled flows.",
+                AsOf = asOf.Date, Currency = company.Currency, OpeningCash = opening, Basis = "Posted bank-control GL balances and open receivables/payables converted to company functional currency by invoice exchange rate; overdue items fall in week 1; only invoices dated on or before the forecast date are included; invoice balances are current outstanding amounts, not reconstructed historical balances; excludes payroll, tax and other unscheduled flows.",
                 Weeks = rows.Select(r => new { r.Week, r.Inflow, r.Outflow, r.Net, r.Closing }), LowestClosing = rows.Min(r => r.Closing)
             };
         }
