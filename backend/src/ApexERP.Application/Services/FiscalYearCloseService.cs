@@ -266,6 +266,9 @@ public sealed class FiscalYearCloseService
             journal.Reference != reference || journal.EntryDate.Date != end.Date ||
             journal.ReversalOfId.HasValue)
             throw new InvalidOperationException("The existing year-end journal does not match the exact company, fiscal-year reference, date and original-posting identity.");
+        if (await _db.JournalEntries.AsNoTracking().AnyAsync(x =>
+            x.CompanyId == companyId && x.ReversalOfId == journal.Id, ct))
+            throw new InvalidOperationException("The existing year-end journal has a direct reversal sibling and cannot be treated as the active idempotent close result.");
 
         var finalPeriod = await _db.AccountingPeriods.FirstOrDefaultAsync(p =>
             p.CompanyId == companyId && p.StartDate.Date == end.AddDays(1).AddMonths(-1).Date &&
