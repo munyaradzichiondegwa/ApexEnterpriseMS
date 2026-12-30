@@ -653,6 +653,7 @@ public sealed class GroupFinancialStatementPackService
         ApexErpDbContext db, Guid companyId, DateTime periodStart, DateTime periodEnd,
         JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
     {
+        using var crossTenant = db.CrossTenantScope();
         await ResolveIncomeTaxCashFlowMovementsAsync(
             db, companyId, periodStart, periodEnd, payload, basis, ct);
     }
@@ -664,6 +665,9 @@ public sealed class GroupFinancialStatementPackService
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(frameworkRules);
+        if (!rootCompanyId.HasValue && db.CurrentCompanyId != companyId)
+            throw new InvalidOperationException("Entity income-tax evidence must be resolved inside the authenticated company scope.");
+        using var crossTenant = db.CrossTenantScope();
         IReadOnlyList<FrameworkSourceRegister> registers;
         if (rootCompanyId.HasValue)
         {
