@@ -77,6 +77,10 @@ public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal Account
 {
     public IReadOnlyList<DeferredTaxRollForward> DeferredTaxRollForwards { get; init; } =
         Array.Empty<DeferredTaxRollForward>();
+    /// <summary>Explicitly confirms that the entity assessed and found no temporary differences for the period.</summary>
+    public bool NoTemporaryDifferencesConfirmed { get; init; }
+    /// <summary>Evidence reference supporting the documented nil temporary-difference assessment.</summary>
+    public string? NoTemporaryDifferencesEvidenceReference { get; init; }
 }
 public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string TaxAuthority, string Currency,
     decimal GrossDeferredTaxAsset, decimal UnrecognisedAmount, decimal NetDeferredTaxAsset,
@@ -262,7 +266,16 @@ public static class FrameworkSourceScheduleEngine
             roll.TaxPaid - roll.WithholdingCredits;
         var currentDifference = Math.Round(currentClosing - roll.ClosingPayableReported, 2, MidpointRounding.ToEven);
         var deferred = new List<DeferredTaxJurisdictionResult>();
-        var complete = input.TemporaryDifferences.Count > 0;
+        var hasTemporaryDifferences = input.TemporaryDifferences.Count > 0;
+        var nilAssessmentEvidenceValid = !hasTemporaryDifferences &&
+            input.NoTemporaryDifferencesConfirmed &&
+            !string.IsNullOrWhiteSpace(input.NoTemporaryDifferencesEvidenceReference) &&
+            input.Basis.SourceEvidenceReferences.Contains(
+                input.NoTemporaryDifferencesEvidenceReference, StringComparer.Ordinal) &&
+            input.DeferredTaxRollForwards.Count == 0;
+        var complete = hasTemporaryDifferences || nilAssessmentEvidenceValid;
+        if (hasTemporaryDifferences && input.NoTemporaryDifferencesConfirmed)
+            complete = false;
         foreach (var group in input.TemporaryDifferences.GroupBy(x =>
             (x.Jurisdiction, x.TaxAuthority, x.Currency)))
         {
