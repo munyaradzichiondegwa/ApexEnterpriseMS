@@ -220,6 +220,42 @@ public sealed class FrameworkSourceScheduleEngineTests
     }
 
     [Fact]
+    public void Current_tax_overpayments_are_reconciled_as_a_separate_current_tax_asset()
+    {
+        var basis = Basis();
+        var input = new TaxScheduleInput(basis, 800m, 0m, 0m, 0m, 0m, 0m, 25m, 0m,
+            new CurrentTaxRollForward(100m, 200m, 0m, 250m, 10m, 40m),
+            Array.Empty<TaxTemporaryDifference>())
+        {
+            CurrentTaxReceivable = new CurrentTaxReceivableRollForward(10m, 40m, 5m, 10m, 35m),
+            NoTemporaryDifferencesConfirmed = true,
+            NoTemporaryDifferencesEvidenceReference = "GL-TRIAL-BALANCE-2026"
+        };
+
+        var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
+        Assert.True(result.CurrentTaxReconciled);
+        Assert.True(result.CurrentTaxReceivableReconciled);
+        Assert.Equal(40m, result.CurrentTaxPayableClosing);
+        Assert.Equal(35m, result.CurrentTaxReceivableClosing);
+        Assert.Equal(0m, result.CurrentTaxReceivableDifference);
+
+        var mismatch = input with
+        {
+            CurrentTaxReceivable = input.CurrentTaxReceivable with { ClosingReceivableReported = 36m }
+        };
+        var mismatchResult = FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch);
+        Assert.False(mismatchResult.CurrentTaxReceivableReconciled);
+        Assert.False(mismatchResult.CurrentTaxReconciled);
+
+        var unsupportedOffset = input with
+        {
+            CurrentTaxReceivable = input.CurrentTaxReceivable with { AppliedAgainstPayable = 11m }
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateTaxSchedule(unsupportedOffset));
+    }
+
+    [Fact]
     public void Actuarial_schedule_reconciles_obligation_and_plan_assets_and_requires_actuary_sensitivity_evidence()
     {
         var basis = Basis();
