@@ -474,10 +474,10 @@ public sealed class GroupFinancialStatementPackService
                     var counterpartJournal = selectedJournal.Id == original.Id ? reversal : original;
                     var counterparts = counterpartJournal.Lines.Where(line =>
                         line.GlAccountId == selectedLine.GlAccountId &&
-                        line.Debit == (selectedJournal.Id == original.Id ? selectedLine.Credit : selectedLine.Debit) &&
-                        line.Credit == (selectedJournal.Id == original.Id ? selectedLine.Debit : selectedLine.Credit) &&
-                        line.BaseDebit == (selectedJournal.Id == original.Id ? selectedLine.BaseCredit : selectedLine.BaseDebit) &&
-                        line.BaseCredit == (selectedJournal.Id == original.Id ? selectedLine.BaseDebit : selectedLine.BaseCredit) &&
+                        line.Debit == selectedLine.Credit &&
+                        line.Credit == selectedLine.Debit &&
+                        line.BaseDebit == selectedLine.BaseCredit &&
+                        line.BaseCredit == selectedLine.BaseDebit &&
                         string.Equals(line.Currency, selectedLine.Currency, StringComparison.OrdinalIgnoreCase) &&
                         line.ExchangeRate == selectedLine.ExchangeRate &&
                         line.CostCentreId == selectedLine.CostCentreId &&
