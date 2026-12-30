@@ -62,6 +62,8 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "An account code and name are required." });
             if (!Enum.IsDefined(typeof(GlAccountType), req.Type))
                 return BadRequest(new { error = "Select a valid chart-of-accounts type." });
+            if (req.IsBankAccount && req.Type != GlAccountType.Asset)
+                return BadRequest(new { error = "A bank-designated GL account must be an Asset account." });
             if (!Enum.IsDefined(typeof(CashFlowCategory), req.CashFlowCategory))
                 return BadRequest(new { error = "Select a valid cash-flow classification." });
             if (req.IsBankAccount && req.CashFlowCategory is not (CashFlowCategory.NotApplicable or CashFlowCategory.CashAndCashEquivalents))
