@@ -128,7 +128,7 @@ public sealed class DividendPaymentBankCashbookIntegrationTests
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.PayAsync(companyId, declaration.Id, paymentDate, dividendsPayableId, bankGlAccountId));
-        Assert.Contains("exactly one registered bank account", error.Message);
+        Assert.Contains("registered bank account in the active company", error.Message);
 
         var persisted = await context.DividendDeclarations.SingleAsync(x => x.Id == declaration.Id);
         Assert.False(persisted.IsPaid);
