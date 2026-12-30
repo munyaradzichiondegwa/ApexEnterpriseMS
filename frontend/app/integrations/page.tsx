@@ -76,6 +76,7 @@ function Messages() {
 }
 
 function Recon() {
+  const { user } = useAuth();
   const [from, setFrom] = useState(`${new Date().getUTCFullYear()}-${String(new Date().getUTCMonth() + 1).padStart(2, "0")}-01`); const [to, setTo] = useState(today());
   const { data, loading, error } = useLoad<Row | null>(`/integrations/reconciliation?from=${from}&to=${to}T23:59:59Z`, null);
   return (
@@ -85,7 +86,7 @@ function Recon() {
       {loading || !data ? <Loading what="reconciliation" /> : (
         <>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
-            <Stat label="Messages" value={data.messages} /><Stat label="Posted as receipts" value={data.processed} tone="good" hint={fmtMoney(data.postedTotal)} />
+            <Stat label="Messages" value={data.messages} /><Stat label="Posted as receipts" value={data.processed} tone="good" hint={fmtMoney(data.postedTotal, data.currency ?? user?.functionalCurrency)} />
             <Stat label="Failed" value={data.failed} tone={data.failed ? "warn" : "good"} /><Stat label="Dead letters" value={data.deadLetter} tone={data.deadLetter ? "bad" : "good"} />
           </div>
           <DataTable caption="Needs attention" rowKey={(r) => r.id} rows={(data.needsAttention ?? []) as Row[]} empty="Nothing needs attention." columns={[{ header: "Provider", cell: (r) => r.provider }, { header: "Reference", cell: (r) => r.externalRef }, { header: "Status", cell: (r) => <Badge text={r.status} /> }, { header: "Problem", cell: (r) => r.lastError }]} />
