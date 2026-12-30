@@ -134,6 +134,14 @@ public sealed class Ifrs18PresentationService
     /// Returns the company's effective-dated IFRS 18 main-business-activity declarations.
     /// Draft declarations are visible for governance but are never used in a statement.
     /// </summary>
+    public async Task<IReadOnlyList<Ifrs18BusinessActivityProfileRecord>> GetBusinessActivityProfilesAsync(
+        Guid companyId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty) throw new InvalidOperationException("A company is required.");
+        return await ReadBusinessActivityProfiles(companyId, ct);
+    }
+
+    /// <summary>Returns the company's draft and approved effective-dated IAS 7 cash-flow policies.</summary>
     public async Task<IReadOnlyList<Ias7CashFlowPolicyRecord>> GetIas7CashFlowPoliciesAsync(Guid companyId, CancellationToken ct = default)
     {
         if (companyId == Guid.Empty) throw new InvalidOperationException("A company is required.");
