@@ -27,6 +27,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         var partialId = Guid.NewGuid(); var partialJournalId = Guid.NewGuid();
         var paidId = Guid.NewGuid(); var paidJournalId = Guid.NewGuid();
         var receiptReversalId = Guid.NewGuid(); var receiptReversalJournalId = Guid.NewGuid();
+        var reversedReceiptReversalJournalId = Guid.NewGuid();
         var creditReversalId = Guid.NewGuid(); var creditReversalJournalId = Guid.NewGuid();
         var cancelledAfterId = Guid.NewGuid(); var cancelledAfterJournalId = Guid.NewGuid();
         var cancelledBeforeId = Guid.NewGuid(); var cancelledBeforeJournalId = Guid.NewGuid();
@@ -92,7 +93,6 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             var partialReceiptId = Guid.NewGuid(); var partialReceiptJournalId = Guid.NewGuid();
             var paidReceiptId = Guid.NewGuid(); var paidReceiptJournalId = Guid.NewGuid();
             var reversedReceiptId = Guid.NewGuid(); var reversedReceiptJournalId = Guid.NewGuid();
-            var reversedReceiptReversalJournalId = Guid.NewGuid();
             journals.Add(MakeJournal(partialReceiptJournalId, "ECL-R-01", "ECL-RCPT-PARTIAL", beforeCutoff,
                 JournalStatus.Posted, null, bankId, arControlId, 60m));
             journals.Add(MakeJournal(paidReceiptJournalId, "ECL-R-02", "ECL-RCPT-PAID", afterCutoff,
