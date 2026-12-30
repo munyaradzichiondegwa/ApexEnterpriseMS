@@ -14,6 +14,8 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var configuredCompanyId = Guid.NewGuid();
         var emptyCompanyId = Guid.NewGuid();
+        var budgetedProjectCompanyId = Guid.NewGuid();
+        var zeroBudgetProjectCompanyId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -33,6 +35,22 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
                     FunctionalCurrency = "USD",
                     BaseCurrency = "USD",
                     IsActive = true
+                },
+                new Company
+                {
+                    Id = budgetedProjectCompanyId,
+                    Name = "Budgeted project company",
+                    FunctionalCurrency = "USD",
+                    BaseCurrency = "USD",
+                    IsActive = true
+                },
+                new Company
+                {
+                    Id = zeroBudgetProjectCompanyId,
+                    Name = "Zero-budget project company",
+                    FunctionalCurrency = "USD",
+                    BaseCurrency = "USD",
+                    IsActive = true
                 });
             seed.MaterialityConfigurations.Add(new MaterialityConfiguration
             {
@@ -45,6 +63,20 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
                 EffectiveFrom = new DateTime(2026, 1, 1),
                 IsActive = true
             });
+            seed.Projects.AddRange(
+                new Project
+                {
+                    CompanyId = budgetedProjectCompanyId, ProjectNo = "CFG-BUDGETED",
+                    Name = "Budgeted project", StartDate = new DateTime(2026, 1, 1),
+                    Budget = 1000m, Status = ProjectStatus.Active
+                },
+                new Project
+                {
+                    CompanyId = zeroBudgetProjectCompanyId, ProjectNo = "CFG-ZERO",
+                    Name = "Zero-budget project", StartDate = new DateTime(2026, 1, 1),
+                    Budget = 0m, Status = ProjectStatus.Active
+                });
+
             await seed.SaveChangesAsync();
         }
 
@@ -54,6 +86,10 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
 
         Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
             verify, configuredCompanyId));
+        Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
+            verify, budgetedProjectCompanyId));
+        Assert.False(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
+            verify, zeroBudgetProjectCompanyId));
         Assert.False(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
             verify, emptyCompanyId));
     }
