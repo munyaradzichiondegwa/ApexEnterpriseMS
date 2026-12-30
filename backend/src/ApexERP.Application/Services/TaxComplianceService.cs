@@ -463,7 +463,7 @@ namespace ApexERP.Application.Services
                     var reversalInPeriod = invoiceReversalRows.Any(x =>
                         x.EntryDate >= start && x.EntryDate < endExclusive);
                     if (invoiceInPeriod || reversalInPeriod)
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has missing, mismatched or non-exact linked reversal evidence; only its original invoice-date movement is included.");
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has missing, mismatched or non-exact linked reversal evidence, including an unverified reversal sibling; only its original invoice-date movement is included.");
                 }
                 else if (validReversal)
                     reversal = invoiceReversalRows[0];

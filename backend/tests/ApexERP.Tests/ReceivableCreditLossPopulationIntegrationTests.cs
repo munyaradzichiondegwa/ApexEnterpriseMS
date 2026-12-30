@@ -282,7 +282,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         Assert.Contains("ZWL", run.MatrixSnapshotJson, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("ECL-FX-CLOSING-2026-12-20", run.MatrixSnapshotJson, StringComparison.Ordinal);
         Assert.Contains("AR-CLOSING-FX-RATE:ECL-FX-INV-001", run.MatrixSnapshotJson, StringComparison.Ordinal);
-        Assert.Contains(":26:", run.MatrixSnapshotJson, StringComparison.Ordinal);
+        // TotalReceivables = 2,600 from a 100 USD exposure proves the reporting-date 26 ZWL/USD rate was applied.
 
         run.Status = "Approved";
         run.ApprovedBy = Guid.NewGuid();

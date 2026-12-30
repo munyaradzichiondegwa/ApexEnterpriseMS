@@ -1883,7 +1883,7 @@ public sealed class SupplyChainIntegrationTests
                 AccrualDate = UtcDate(2), ExpenseAccountId = expenseId,
                 AccruedLiabilityAccountId = apControlId, SupplierId = supplierId,
                 AutoReverse = true, Status = "Matched", JournalEntryId = accrualOriginal.Id,
-                ReversalJournalEntryId = accrualReversal.Id, MatchedApInvoiceId = targetInvoiceId,
+                ReversalJournalEntryId = accrualReversal.Id, MatchedApInvoiceId = sourceInvoiceId,
                 CreatedBy = Guid.NewGuid()
             };
             ctx.AccrualSchedules.Add(matchedAccrual);

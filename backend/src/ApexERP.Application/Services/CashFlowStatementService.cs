@@ -268,7 +268,7 @@ namespace ApexERP.Application.Services
                 .Select(a => a.Id).ToHashSet();
             foreach (var account in accounts.Where(a => unclassifiedBankAccountIds.Contains(a.Id)))
                 classificationExceptions.Add(
-                    $"GL account {account.Code} — {account.Name} is marked as a bank account or cash equivalent but is not an Asset account explicitly classified as cash and cash equivalents; its balance is excluded pending accounting-policy review.");
+                    $"GL account {account.Code} — {account.Name} is marked as a bank account or cash equivalent but is not explicitly classified as cash and cash equivalents on an eligible Asset account; its balance is excluded pending accounting-policy review.");
 
             // A bank flag identifies the operational bank account; it is not, by itself,
             // evidence that the balance qualifies as cash and cash equivalents for IAS 7.
@@ -717,8 +717,14 @@ namespace ApexERP.Application.Services
                     asOfDate.Date < profile.EffectiveFrom.Date ||
                     (profile.EffectiveTo.HasValue && asOfDate.Date > profile.EffectiveTo.Value.Date))
                 {
-                    AddException(groupAccounts,
-                        "requires an approved IFRS 18 main-business-activity profile covering the cash-flow date");
+                    var approvedProfileOutsideEffectiveDates = profile != null &&
+                        string.Equals(profile.Status, "Approved", StringComparison.OrdinalIgnoreCase) &&
+                        profile.ApprovedBy.HasValue && profile.ApprovedAt.HasValue &&
+                        (asOfDate.Date < profile.EffectiveFrom.Date ||
+                         (profile.EffectiveTo.HasValue && asOfDate.Date > profile.EffectiveTo.Value.Date));
+                    AddException(groupAccounts, approvedProfileOutsideEffectiveDates
+                        ? "has an approved IFRS 18 main-business-activity profile whose effective dates do not cover the cash-flow date"
+                        : "requires an approved IFRS 18 main-business-activity profile covering the cash-flow date");
                     continue;
                 }
 

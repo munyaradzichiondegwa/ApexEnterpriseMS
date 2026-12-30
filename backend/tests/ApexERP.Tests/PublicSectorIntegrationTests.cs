@@ -3043,20 +3043,20 @@ namespace ApexERP.Tests
                     new JournalEntry { Id = apInvoice2JournalId, CompanyId = companyId, EntryNo = "JE-AP-INV-2", Description = "AP invoice 2", EntryDate = effectiveDate, PeriodId = periodId, Source = JournalSource.AP, Status = JournalStatus.Posted },
                     new JournalEntry { Id = apPaymentJournalId, CompanyId = companyId, EntryNo = "JE-AP-PAY", Description = "AP payment", EntryDate = effectiveDate, PeriodId = periodId, Source = JournalSource.AP, Status = JournalStatus.Posted });
                 seed.JournalLines.AddRange(
-                    new JournalLine { JournalEntryId = arInvoiceJournalId, GlAccountId = revenueGlId, FundCentreId = fundCentreId, CostCentreId = costCentreId, Credit = 60m, Debit = 0m, BaseCredit = 60m, BaseDebit = 0m },
-                    new JournalLine { JournalEntryId = arInvoiceJournalId, GlAccountId = revenueGl2Id, FundCentreId = fundCentreId, Credit = 40m, Debit = 0m, BaseCredit = 40m, BaseDebit = 0m },
-                    new JournalLine { JournalEntryId = arInvoiceJournalId, GlAccountId = arControlGlId, Debit = 100m, Credit = 0m, BaseDebit = 100m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = arInvoice2JournalId, GlAccountId = revenueGl2Id, FundCentreId = fundCentreId, Credit = 60m, Debit = 0m, BaseCredit = 60m, BaseDebit = 0m },
-                    new JournalLine { JournalEntryId = arInvoice2JournalId, GlAccountId = arControlGlId, Debit = 60m, Credit = 0m, BaseDebit = 60m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = arReceiptJournalId, GlAccountId = bankGlId, Debit = 130m, Credit = 0m, BaseDebit = 130m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = arReceiptJournalId, GlAccountId = arControlGlId, Debit = 0m, Credit = 130m, BaseDebit = 0m, BaseCredit = 130m },
-                    new JournalLine { JournalEntryId = apInvoiceJournalId, GlAccountId = expenseGlId, FundCentreId = fundCentreId, CostCentreId = costCentreId, Debit = 120m, Credit = 0m, BaseDebit = 120m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = apInvoiceJournalId, GlAccountId = expenseGl2Id, FundCentreId = fundCentreId, Debit = 80m, Credit = 0m, BaseDebit = 80m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = apInvoiceJournalId, GlAccountId = apControlGlId, Debit = 0m, Credit = 200m, BaseDebit = 0m, BaseCredit = 200m },
-                    new JournalLine { JournalEntryId = apInvoice2JournalId, GlAccountId = expenseGl2Id, FundCentreId = fundCentreId, Debit = 120m, Credit = 0m, BaseDebit = 120m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = apInvoice2JournalId, GlAccountId = apControlGlId, Debit = 0m, Credit = 120m, BaseDebit = 0m, BaseCredit = 120m },
-                    new JournalLine { JournalEntryId = apPaymentJournalId, GlAccountId = apControlGlId, Debit = 260m, Credit = 0m, BaseDebit = 260m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = apPaymentJournalId, GlAccountId = bankGlId, Debit = 0m, Credit = 260m, BaseDebit = 0m, BaseCredit = 260m });
+                    new JournalLine { JournalEntryId = arInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = revenueGlId, FundCentreId = fundCentreId, CostCentreId = costCentreId, Credit = 60m, Debit = 0m, BaseCredit = 60m, BaseDebit = 0m },
+                    new JournalLine { JournalEntryId = arInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = revenueGl2Id, FundCentreId = fundCentreId, Credit = 40m, Debit = 0m, BaseCredit = 40m, BaseDebit = 0m },
+                    new JournalLine { JournalEntryId = arInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = arControlGlId, Debit = 100m, Credit = 0m, BaseDebit = 100m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = arInvoice2JournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = revenueGl2Id, FundCentreId = fundCentreId, Credit = 60m, Debit = 0m, BaseCredit = 60m, BaseDebit = 0m },
+                    new JournalLine { JournalEntryId = arInvoice2JournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = arControlGlId, Debit = 60m, Credit = 0m, BaseDebit = 60m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = arReceiptJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = bankGlId, Debit = 130m, Credit = 0m, BaseDebit = 130m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = arReceiptJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = arControlGlId, Debit = 0m, Credit = 130m, BaseDebit = 0m, BaseCredit = 130m },
+                    new JournalLine { JournalEntryId = apInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = expenseGlId, FundCentreId = fundCentreId, CostCentreId = costCentreId, Debit = 120m, Credit = 0m, BaseDebit = 120m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = apInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = expenseGl2Id, FundCentreId = fundCentreId, Debit = 80m, Credit = 0m, BaseDebit = 80m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = apInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = apControlGlId, Debit = 0m, Credit = 200m, BaseDebit = 0m, BaseCredit = 200m },
+                    new JournalLine { JournalEntryId = apInvoice2JournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = expenseGl2Id, FundCentreId = fundCentreId, Debit = 120m, Credit = 0m, BaseDebit = 120m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = apInvoice2JournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = apControlGlId, Debit = 0m, Credit = 120m, BaseDebit = 0m, BaseCredit = 120m },
+                    new JournalLine { JournalEntryId = apPaymentJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = apControlGlId, Debit = 260m, Credit = 0m, BaseDebit = 260m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = apPaymentJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = bankGlId, Debit = 0m, Credit = 260m, BaseDebit = 0m, BaseCredit = 260m });
                 seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId, Code = "C-SETTLE", Name = "Settlement Customer", Currency = "USD", ArAccountId = arControlGlId });
                 seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyId, Code = "S-SETTLE", Name = "Settlement Supplier", Currency = "USD", ApAccountId = apControlGlId });
                 seed.ArInvoices.Add(new ArInvoice

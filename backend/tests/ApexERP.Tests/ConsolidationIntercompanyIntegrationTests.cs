@@ -71,7 +71,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             {
                 Id = intercompanyAccountId, CompanyId = companyAId, Code = "IC-100",
                 Name = "Due from group company", Type = GlAccountType.Asset, Currency = "USD",
-                IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyBId
+                IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyBId, CashFlowCategory = CashFlowCategory.Operating
             },
             new GlAccount
             {
@@ -82,7 +82,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             {
                 Id = payableAccountId, CompanyId = companyBId, Code = "IC-100",
                 Name = "Due to group company", Type = GlAccountType.Liability, Currency = buyerCurrency,
-                IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyAId
+                IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyAId, CashFlowCategory = CashFlowCategory.Operating
             },
             new GlAccount
             {
