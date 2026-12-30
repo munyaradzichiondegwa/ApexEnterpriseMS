@@ -7,7 +7,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 export default function ApPage() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [vendorCandidates, setVendorCandidates] = useState<any[]>([]);
   const [vendorLinkDrafts, setVendorLinkDrafts] = useState<Record<string, { vendorId: string; reason: string; evidenceReference: string }>>({});
@@ -24,7 +24,7 @@ export default function ApPage() {
   const [paymentComponents,setPaymentComponents]=useState<Record<string,any>>({});
   const [paymentComponentAmounts,setPaymentComponentAmounts]=useState<Record<string,Record<string,number>>>({});
   const [error, setError] = useState<string | null>(null);
-  const [newSupplier, setNewSupplier] = useState({ code: "", name: "", email: "", currency: "", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
+  const [newSupplier, setNewSupplier] = useState({ code: "", name: "", email: "", currency: user?.functionalCurrency ?? "", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
 
   function load() {
     api.get("/ap/suppliers").then((r) => setSuppliers(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -37,12 +37,16 @@ export default function ApPage() {
     api.get("/inventory/items").then((r) => setInventoryItems(r.data || [])).catch(() => {});
   }
   useEffect(load, []);
+  useEffect(() => {
+    if (!newSupplier.currency && user?.functionalCurrency)
+      setNewSupplier(current => ({ ...current, currency: user.functionalCurrency! }));
+  }, [newSupplier.currency, user?.functionalCurrency]);
 
   async function createSupplier(e: React.FormEvent) {
     e.preventDefault();
     try {
       await api.post("/ap/suppliers", newSupplier);
-      setNewSupplier({ code: "", name: "", email: "", currency: "", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
+      setNewSupplier({ code: "", name: "", email: "", currency: user?.functionalCurrency ?? "", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
