@@ -595,7 +595,7 @@ namespace ApexERP.Application.Services
                         x.Source == JournalSource.AP && x.Status == JournalStatus.Posted &&
                         x.Reference == payment.PaymentNo && x.ReversalOfId == null &&
                         !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
-                            reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted), token);
+                            reversal.ReversalOfId == x.Id), token);
                     if (paymentJournal == null || payment.Amount <= 0m || paymentJournal.Lines.Count < 2 ||
                         Math.Abs(paymentJournal.Lines.Sum(x => x.Debit) - payment.Amount) > 0.01m ||
                         Math.Abs(paymentJournal.Lines.Sum(x => x.Credit) - payment.Amount) > 0.01m ||
@@ -713,12 +713,22 @@ namespace ApexERP.Application.Services
             // checked against their original, even when the two entries fall in different
             // reporting periods.
             var recoveryPrefix = $"GRANT-RECOVERY-{grantId:N}-";
-            var recoveryEntries = await _db.JournalEntries.AsNoTracking()
+            var recoverySources = await _db.JournalEntries.AsNoTracking()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.Source == JournalSource.Manual &&
-                    (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed) &&
                     x.Reference != null && x.Reference.StartsWith(recoveryPrefix))
                 .ToListAsync(ct);
+            var recoverySourceIds = recoverySources.Select(x => x.Id).ToArray();
+            var recoveryReversalRows = recoverySourceIds.Length == 0
+                ? new List<JournalEntry>()
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        recoverySourceIds.Contains(x.ReversalOfId.Value))
+                    .ToListAsync(ct);
+            // Load every direct sibling, including wrong-reference, Draft and duplicate
+            // rows. They are lifecycle evidence, not optional reporting decorations.
+            var recoveryEntries = recoverySources.Concat(recoveryReversalRows)
+                .GroupBy(x => x.Id).Select(x => x.First()).ToList();
             var recoveryAccountIds = recoveryEntries.SelectMany(x => x.Lines)
                 .Select(x => x.GlAccountId).Distinct().ToArray();
             var recoveryAccounts = await _db.GlAccounts.AsNoTracking()
@@ -731,7 +741,10 @@ namespace ApexERP.Application.Services
             {
                 expenseLine = null!;
                 incomeLine = null!;
-                var suffix = journal.Reference!.Substring(recoveryPrefix.Length);
+                if (string.IsNullOrWhiteSpace(journal.Reference) ||
+                    !journal.Reference.StartsWith(recoveryPrefix, StringComparison.Ordinal))
+                    return false;
+                var suffix = journal.Reference.Substring(recoveryPrefix.Length);
                 if (suffix.Length != 6 || !int.TryParse(suffix[..4], out var year) ||
                     !int.TryParse(suffix[4..], out var month) || year < 1 || month is < 1 or > 12 ||
                     journal.Lines.Count != 2 ||
@@ -766,8 +779,19 @@ namespace ApexERP.Application.Services
                     return false;
 
                 if (journal.ReversalOfId == null)
-                    return journal.EntryDate.Year == year && journal.EntryDate.Month == month &&
-                        originalDirection && journal.Status is JournalStatus.Posted or JournalStatus.Reversed;
+                {
+                    var directReversals = recoveryEntries.Where(x => x.ReversalOfId == journal.Id).ToList();
+                    if (journal.Status == JournalStatus.Posted)
+                        return directReversals.Count == 0 && journal.EntryDate.Year == year &&
+                            journal.EntryDate.Month == month && originalDirection;
+                    if (journal.Status == JournalStatus.Reversed)
+                        return directReversals.Count == 1 &&
+                            directReversals[0].Status == JournalStatus.Posted &&
+                            journal.EntryDate.Year == year && journal.EntryDate.Month == month &&
+                            originalDirection &&
+                            ReconciliationService.JournalReversesExactly(journal, directReversals[0]);
+                    return false;
+                }
 
                 if (!recoveryById.TryGetValue(journal.ReversalOfId.Value, out var original) ||
                     original.ReversalOfId != null || original.Status != JournalStatus.Reversed ||
@@ -798,7 +822,8 @@ namespace ApexERP.Application.Services
             {
                 expenseLine = null!;
                 incomeLine = null!;
-                if (journal.Reference == null) return false;
+                if (string.IsNullOrWhiteSpace(journal.Reference) ||
+                    !journal.Reference.StartsWith(recoveryPrefix, StringComparison.Ordinal)) return false;
                 var suffix = journal.Reference.Substring(recoveryPrefix.Length);
                 if (suffix.Length != 6 || !int.TryParse(suffix[..4], out var year) ||
                     !int.TryParse(suffix[4..], out var month) || year < 1 || month is < 1 or > 12 ||
@@ -828,7 +853,7 @@ namespace ApexERP.Application.Services
                 if (journal.ReversalOfId == null && journal.Status == JournalStatus.Reversed)
                 {
                     var linkedReversals = recoveryEntries.Where(x =>
-                        x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted).ToList();
+                        x.ReversalOfId == journal.Id).ToList();
                     if (linkedReversals.Count != 1 ||
                         !ReconciliationService.JournalReversesExactly(journal, linkedReversals[0]))
                         throw new InvalidOperationException($"Grant recovery journal {journal.EntryNo} must have exactly one posted, exact reversal; missing, duplicate or altered reversal evidence blocks donor reporting.");
