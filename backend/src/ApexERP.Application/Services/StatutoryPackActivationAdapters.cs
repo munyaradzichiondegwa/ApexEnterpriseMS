@@ -82,6 +82,16 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
 
     private async Task ApplyApprovedRulesAsync(Guid companyId, StatutoryPackDocument document, CancellationToken ct)
     {
+        // Share the same per-company/code/currency locks as manual statutory-rate proposals
+        // and approvals. Acquire every affected key in deterministic order before mutating
+        // any effective-dated rate so a pack cannot overlap a concurrent manual approval.
+        var statutoryLockKeys = new[] { "AIDS_LEVY", "CORPORATE_INCOME_TAX", "NSSA_EMPLOYEE", "NSSA_EMPLOYER" }
+            .SelectMany(code => new[] { "USD", "ZWG" }
+                .Select(currency => $"payroll-statutory-rate:{companyId:N}:{code}:{currency}"))
+            .OrderBy(key => key, StringComparer.Ordinal);
+        foreach (var key in statutoryLockKeys)
+            await _db.AcquireTransactionLockAsync(key, ct);
+
         using var parsed = JsonDocument.Parse(document.RulesJson);
         if (!parsed.RootElement.TryGetProperty("paye", out var paye) || paye.ValueKind != JsonValueKind.Object)
             return;
