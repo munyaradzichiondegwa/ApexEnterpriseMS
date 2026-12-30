@@ -1368,30 +1368,37 @@ namespace ApexERP.Application.Services
                     .Where(x => projectCostJournals.Any(p => p.Status == "Reversed" &&
                         p.JournalEntryId == x.ReversalOfId && p.ReversalJournalEntryId == x.Id))
                     .Select(x => x.Id).ToHashSet();
-            // Apply the same exact source and reversal checks used by the reconciliation
-            // workspace before allowing a timesheet cost to satisfy project closeout.
-            var timesheetCostRecords = await _db.ProjectCostJournals.AsNoTracking()
-                .Where(x => x.CompanyId == companyId && x.ProjectId == projectId && x.SourceType == "Timesheet")
+            // Closeout must use the same source-journal checks as reconciliation for every
+            // supported source, not merely trust a posted status or a linked journal ID.
+            var costRecords = await _db.ProjectCostJournals.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.ProjectId == projectId)
                 .ToListAsync(ct);
-            var timesheetEvidenceIds = timesheetCostRecords
-                .SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId })
+            var evidenceIds = costRecords.SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId })
                 .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
-            var timesheetEvidence = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
-                .Where(x => x.CompanyId == companyId && timesheetEvidenceIds.Contains(x.Id))
+            var costEvidence = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && evidenceIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
-            foreach (var record in timesheetCostRecords)
+            var originals = costRecords.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var postedReversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
+                    x.ReversalOfId.HasValue && originals.Contains(x.ReversalOfId.Value))
+                .ToListAsync(ct);
+            foreach (var record in costRecords)
             {
                 var expected = record.Status == "Reversed" ? JournalStatus.Reversed : JournalStatus.Posted;
                 var exact = record.JournalEntryId.HasValue &&
-                    timesheetEvidence.TryGetValue(record.JournalEntryId.Value, out var original) &&
+                    costEvidence.TryGetValue(record.JournalEntryId.Value, out var original) &&
                     ReconciliationService.IsExactProjectCostJournalSource(record, original, expected);
                 if (exact && record.Status == "Reversed")
                 {
-                    exact = record.ReversalJournalEntryId.HasValue &&
-                        timesheetEvidence.TryGetValue(record.ReversalJournalEntryId.Value, out var reversal) &&
-                        ReconciliationService.JournalReversesExactly(
-                            timesheetEvidence[record.JournalEntryId!.Value], reversal);
+                    var reversals = postedReversals.Where(x => x.ReversalOfId == record.JournalEntryId).ToList();
+                    exact = record.ReversalJournalEntryId.HasValue && reversals.Count == 1 &&
+                        reversals[0].Id == record.ReversalJournalEntryId.Value &&
+                        ReconciliationService.JournalReversesExactly(costEvidence[record.JournalEntryId!.Value], reversals[0]);
                 }
+                else if (exact && record.Status == "Posted")
+                    exact = !postedReversals.Any(x => x.ReversalOfId == record.JournalEntryId);
                 if (!exact)
                 {
                     if (record.JournalEntryId.HasValue) verifiedPostedJournalIds.Remove(record.JournalEntryId.Value);
