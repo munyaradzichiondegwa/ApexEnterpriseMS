@@ -166,4 +166,108 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         var protectedAgeing = await verificationAr.GetAgeingAsync(companyId, asOf);
         Assert.Equal(340m, protectedAgeing.Sum(x => x.Total));
     }
+    [PostgresFact]
+    public async Task Legacy_ecl_run_uses_historical_closing_rate_and_posts_in_functional_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var arControlId = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var badDebtExpenseId = Guid.NewGuid();
+        var allowanceId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var invoiceJournalId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var invoiceDate = new DateTime(2026, 12, 1);
+        var asOf = new DateTime(2026, 12, 20);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Foreign-currency ECL company",
+                BaseCurrency = "ZWL", FunctionalCurrency = "ZWL"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "ECL-FX-001",
+                Name = "Foreign currency ECL customer", Currency = "USD", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = arControlId, CompanyId = companyId, Code = "1200", Name = "USD receivables", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsMonetary = true },
+                new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "USD revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = badDebtExpenseId, CompanyId = companyId, Code = "6100", Name = "ECL expense", Type = GlAccountType.Expense, Currency = "ZWL", IsActive = true, IsPostable = true },
+                new GlAccount { Id = allowanceId, CompanyId = companyId, Code = "1290", Name = "ECL allowance", Type = GlAccountType.Asset, Currency = "ZWL", IsActive = true, IsPostable = true });
+            seed.ExchangeRates.Add(new ExchangeRate
+            {
+                CompanyId = companyId, FromCurrency = "USD", ToCurrency = "ZWL",
+                RateDate = asOf, Rate = 26m, RateSource = "ECL reporting-date closing rate",
+                SourceReference = "ECL-FX-CLOSING-2026-12-20"
+            });
+            seed.EclLossRates.Add(new EclLossRate
+            {
+                CompanyId = companyId, FromDays = 0, ToDays = 9999, LossRatePct = 10m,
+                EffectiveFrom = new DateTime(2026, 1, 1), IsActive = true, CreatedBy = userId
+            });
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                Id = invoiceId, CompanyId = companyId, CustomerId = customerId,
+                InvoiceNo = "ECL-FX-INV-001", InvoiceDate = invoiceDate,
+                DueDate = new DateTime(2027, 1, 15), Currency = "USD", ExchangeRate = 25m,
+                Subtotal = 100m, VatAmount = 0m, Total = 100m, Outstanding = 100m,
+                Status = InvoiceStatus.Posted, JournalEntryId = invoiceJournalId
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = invoiceJournalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "ECL-FX-AR-001", EntryDate = invoiceDate,
+                Source = JournalSource.AR, Reference = "ECL-FX-INV-001",
+                Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { Id = Guid.NewGuid(), GlAccountId = arControlId, Debit = 100m, Currency = "USD", ExchangeRate = 25m, BaseDebit = 2500m },
+                    new() { Id = Guid.NewGuid(), GlAccountId = revenueId, Credit = 100m, Currency = "USD", ExchangeRate = 25m, BaseCredit = 2500m }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, userId);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var governance = new GovernanceService(context, audit, settings);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new ReceivablesControlService(context, gl, governance, audit);
+
+        var run = await service.CalculateAsync(companyId, asOf, badDebtExpenseId, allowanceId, userId);
+        Assert.Equal(2600m, run.TotalReceivables);
+        Assert.Equal(260m, run.RequiredAllowance);
+        Assert.Contains("ZWL", run.MatrixSnapshotJson, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("ECL-FX-CLOSING-2026-12-20", run.MatrixSnapshotJson, StringComparison.Ordinal);
+
+        run.Status = "Approved";
+        run.ApprovedBy = Guid.NewGuid();
+        await context.SaveChangesAsync();
+        var posted = await service.PostRunAsync(companyId, run.Id, userId);
+        var journal = await context.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == posted.JournalEntryId);
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(2, journal.Lines.Count);
+        Assert.All(journal.Lines, line =>
+        {
+            Assert.Equal("ZWL", line.Currency);
+            Assert.Equal(1m, line.ExchangeRate);
+        });
+        Assert.Equal(260m, journal.Lines.Sum(x => x.Debit));
+        Assert.Equal(260m, journal.Lines.Sum(x => x.Credit));
+    }
+
 }
