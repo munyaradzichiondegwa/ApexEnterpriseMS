@@ -19,6 +19,7 @@ namespace ApexERP.Application.Services
         decimal ReconciliationDifference, IReadOnlyList<string> OtherChangeSourceReferences)
     {
         public bool RequiresOtherChangeExplanation => Math.Abs(OtherChanges) >= 0.01m;
+        public bool IsReconciled => Math.Abs(ReconciliationDifference) < 0.01m;
     }
 
     public record NotesToFinancialStatementsResult(
@@ -161,9 +162,11 @@ namespace ApexERP.Application.Services
             return new NotesToFinancialStatementsResult(policies, ppe, inventory, arAgeing, apAgeing, shareCapital, relatedParty, segments, otherDisclosures)
             {
                 FinancingLiabilityMovements = financingLiabilityMovements,
-                FinancingLiabilityMovementStatus = financingLiabilityMovements.Any(x => x.RequiresOtherChangeExplanation)
-                    ? "Opening and closing balances reconcile to the general ledger. Non-cash and other movements are separately identified as residuals with source references; their nature requires preparer explanation and independent review before approval."
-                    : "Opening and closing balances reconcile to the general ledger; no unexplained other movements were identified."
+                FinancingLiabilityMovementStatus = financingLiabilityMovements.Any(x => !x.IsReconciled)
+                    ? "One or more financing-liability roll-forwards do not reconcile to the posted general ledger. Financial statement approval must be blocked pending investigation."
+                    : financingLiabilityMovements.Any(x => x.RequiresOtherChangeExplanation)
+                        ? "Opening and closing balances reconcile to the general ledger. Other non-cash movements are sourced to posted journals but require preparer explanation and independent review before approval."
+                        : "Opening and closing balances reconcile to the general ledger; no other movements were identified."
             };
         }
 
@@ -523,7 +526,9 @@ namespace ApexERP.Application.Services
                     .Sum(x => x.BaseCredit - x.BaseDebit);
                 var fxChanges = accountRows.Where(x => x.Source == JournalSource.FxRevaluation)
                     .Sum(x => x.BaseCredit - x.BaseDebit);
-                var otherChanges = closing - opening - cashFlows - fxChanges;
+                var otherChanges = accountRows.Where(x => !cashJournalIds.Contains(x.JournalId) &&
+                        x.Source != JournalSource.FxRevaluation)
+                    .Sum(x => x.BaseCredit - x.BaseDebit);
                 var otherReferences = accountRows
                     .Where(x => !cashJournalIds.Contains(x.JournalId) && x.Source != JournalSource.FxRevaluation)
                     .Select(x => $"{x.EntryNo} | {x.EntryDate:yyyy-MM-dd} | {x.Source} | {x.Reference ?? x.Description ?? "No journal description"}")
