@@ -452,6 +452,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var bankAccount = await _db.BankAccounts.SingleOrDefaultAsync(x =>
                     x.Id == bankTransaction.BankAccountId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("Bank account for the selected transaction was not found.");
+                await EnsureSourceRecordNotCapturedAsBudgetActualAsync(
+                    PublicSectorBudgetActualSourceKind.BankTransaction, bankTransaction.Id, token);
                 if (bankTransaction.IsReconciled || bankTransaction.MatchedStatementLineHash.HasValue ||
                     await _db.BankStatementImportedTransactions.AnyAsync(x =>
                         x.CompanyId == CompanyId &&
@@ -545,6 +547,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var receipt = await _db.ArReceipts.SingleOrDefaultAsync(x =>
                     x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("AR receipt not found in this company.");
+                await EnsureSourceRecordNotCapturedAsBudgetActualAsync(
+                    PublicSectorBudgetActualSourceKind.ArReceipt, receipt.Id, token);
                 var isReceiptDirection = batch.CreditsIncreaseBalance ? line.Credit > 0m : line.Debit > 0m;
                 var receiptReference = receipt.Reference;
                 var receiptJournal = receipt.JournalEntryId.HasValue
@@ -607,6 +611,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var payment = await _db.ApPayments.SingleOrDefaultAsync(x =>
                     x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("AP payment not found in this company.");
+                await EnsureSourceRecordNotCapturedAsBudgetActualAsync(
+                    PublicSectorBudgetActualSourceKind.ApPayment, payment.Id, token);
                 var isPaymentDirection = batch.CreditsIncreaseBalance ? line.Debit > 0m : line.Credit > 0m;
                 var paymentReference = payment.BankReference;
                 var paymentJournal = payment.JournalEntryId.HasValue
@@ -710,6 +716,17 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             x.CompanyId == CompanyId && x.ReversalOfId == journal.Id, ct))
             return null;
         return journal;
+    }
+
+    private async Task EnsureSourceRecordNotCapturedAsBudgetActualAsync(
+        PublicSectorBudgetActualSourceKind sourceKind, Guid sourceRecordId, CancellationToken ct)
+    {
+        if (await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
+            x.CompanyId == CompanyId && x.SourceKind == sourceKind &&
+            x.SourceRecordId == sourceRecordId &&
+            x.Status != PublicSectorBudgetActualStatus.Rejected &&
+            x.Status != PublicSectorBudgetActualStatus.Reversed, ct))
+            throw new InvalidOperationException("The source record is already used by a public-sector budget actual and cannot be matched to a second cashbook source.");
     }
 
     private async Task EnsureTransactionNotCapturedAsBudgetActualAsync(Guid transactionId, CancellationToken ct)
