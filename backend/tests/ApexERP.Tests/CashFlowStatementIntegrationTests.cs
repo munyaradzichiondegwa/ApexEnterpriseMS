@@ -205,7 +205,7 @@ public sealed class CashFlowStatementIntegrationTests
         };
         var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
         {
-            [sourceId] = new(date, JournalSource.Assets, JournalStatus.Reversed, reversalDate, true)
+            [sourceId] = new(date, JournalSource.Assets, JournalStatus.Reversed, reversalDate, true, true)
         };
 
         var historical = CashFlowStatementService.ResolveDepreciationAddBack(entries, journals, new DateTime(2026, 3, 1), new DateTime(2026, 3, 31));
@@ -277,6 +277,29 @@ public sealed class CashFlowStatementIntegrationTests
                 StringComparison.OrdinalIgnoreCase));
         Assert.Equal(0m, result.CashAtStart);
         Assert.Equal(0m, result.CashAtEnd);
+    }
+
+    [Fact]
+    public void Depreciation_source_with_any_unverified_reversal_sibling_is_not_added_back()
+    {
+        var sourceId = Guid.NewGuid();
+        var date = new DateTime(2026, 3, 31);
+        var entries = new List<(decimal Amount, DateTime PeriodDate, Guid? JournalEntryId)>
+        {
+            (85m, date, sourceId)
+        };
+        var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
+        {
+            // The original row still says Posted, but a Draft/Pending reversal sibling exists.
+            [sourceId] = new(date, JournalSource.Assets, JournalStatus.Posted,
+                date.AddDays(2), false, true)
+        };
+
+        var result = CashFlowStatementService.ResolveDepreciationAddBack(
+            entries, journals, date, date.AddDays(5));
+
+        Assert.Equal(0m, result.Amount);
+        Assert.Equal(1, result.UnsupportedCount);
     }
 
 }
