@@ -2072,4 +2072,44 @@ public sealed class SupplyChainIntegrationTests
     }
 
 
+    [PostgresFact]
+    public async Task Purchase_order_capture_reads_vendor_only_after_company_configuration_lock_is_acquired()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+
+        await using var blocker = db.NewContext(companyId, tenantId: seeded.TenantId);
+        await using var held = await blocker.Database.BeginTransactionAsync();
+        await blocker.AcquireCompanyAccountingConfigurationLockAsync(companyId);
+
+        async Task<PurchaseOrder> Capture()
+        {
+            await using var context = db.NewContext(companyId, tenantId: seeded.TenantId);
+            var service = CreateSupplyChainService(context);
+            return await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 20), null,
+                new[] { new PoLineRequest(seeded.ItemId, 1m, 25m) });
+        }
+
+        var capture = Capture();
+        await Task.Delay(150);
+        Assert.False(capture.IsCompleted,
+            "Purchase-order capture must wait for the shared company-accounting-configuration lock before reading its vendor.");
+
+        await using (var blacklist = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var vendor = await blacklist.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+            vendor.IsBlacklisted = true;
+            await blacklist.SaveChangesAsync();
+        }
+
+        await held.CommitAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => capture);
+        Assert.Contains("non-blacklisted", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        Assert.Empty(await verify.PurchaseOrders.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
 }
