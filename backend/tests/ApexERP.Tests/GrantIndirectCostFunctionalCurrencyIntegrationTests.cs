@@ -320,6 +320,22 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Grant_reconciliation_rejects_duplicate_posted_reversals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedGrantReconciliationAsync(db, reverseOriginal: true,
+            addReversal: true, duplicateReversal: true);
+
+        await using var ctx = db.NewContext(scenario.CompanyId);
+        var service = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
+        var run = await service.RunAsync(scenario.CompanyId, "Grant",
+            new DateTime(2026, 12, 31), Guid.NewGuid());
+
+        Assert.Equal("Unreconciled", run.Status);
+        Assert.Contains("exact reversal", run.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Grant_reconciliation_rejects_a_reversed_source_journal_without_its_exact_reversal()
     {
         await using var db = await TestDb.CreateAsync();
@@ -599,7 +615,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     private sealed record SubAwardScenario(Guid TenantId, Guid CompanyId, Guid GrantId);
 
     private static async Task<GrantReconciliationScenario> SeedGrantReconciliationAsync(
-        TestDb db, bool reverseOriginal, bool addReversal = false, bool recovery = false)
+        TestDb db, bool reverseOriginal, bool addReversal = false, bool recovery = false, bool duplicateReversal = false)
     {
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
@@ -697,6 +713,30 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
                     JournalEntryId = reversalJournalId, GlAccountId = offsetId, GrantId = grantId,
                     Debit = 100m, Credit = 0m, Currency = "USD", ExchangeRate = 1m,
                     BaseDebit = 100m, BaseCredit = 0m, Narrative = "Reversal of grant programme funding"
+                });
+        }
+        if (duplicateReversal)
+        {
+            var duplicateId = Guid.NewGuid();
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = duplicateId, CompanyId = companyId, EntryNo = "JE-REV-GRANT-RECON-DUP",
+                Description = "Duplicate grant source reversal", EntryDate = new DateTime(2026, 6, 16),
+                PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted,
+                Reference = reference, ReversalOfId = journalId
+            });
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = duplicateId, GlAccountId = expenseId, GrantId = grantId,
+                    Debit = 0m, Credit = 100m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 0m, BaseCredit = 100m, Narrative = "Duplicate reversal of grant programme expenditure"
+                },
+                new JournalLine
+                {
+                    JournalEntryId = duplicateId, GlAccountId = offsetId, GrantId = grantId,
+                    Debit = 100m, Credit = 0m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 100m, BaseCredit = 0m, Narrative = "Duplicate reversal of grant programme funding"
                 });
         }
         await seed.SaveChangesAsync();
