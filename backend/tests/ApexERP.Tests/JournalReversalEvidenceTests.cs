@@ -145,4 +145,35 @@ public sealed class JournalReversalEvidenceTests
         reversal.Lines.ElementAt(1).BaseDebit = 121m;
         Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
     }
+
+    [Fact]
+    public void Posted_project_source_rejects_any_direct_reversal_sibling()
+    {
+        var (original, reversal) = Pair(false);
+        original.Status = JournalStatus.Posted;
+        reversal.Status = JournalStatus.Draft;
+        reversal.ReversalOfId = original.Id;
+
+        Assert.True(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, Array.Empty<JournalEntry>()));
+        Assert.False(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, new[] { reversal }));
+    }
+
+    [Fact]
+    public void Reversed_project_source_rejects_extra_nonposted_reversal_siblings()
+    {
+        var (original, reversal) = Pair(false);
+        var draftSibling = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = original.CompanyId, Source = original.Source,
+            Reference = original.Reference, EntryDate = original.EntryDate.AddDays(2),
+            Status = JournalStatus.Draft, ReversalOfId = original.Id
+        };
+
+        Assert.True(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, new[] { reversal }));
+        Assert.False(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, new[] { reversal, draftSibling }));
+    }
 }
