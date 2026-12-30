@@ -211,14 +211,17 @@ namespace ApexERP.Application.Services
                         if (!note.JournalEntryId.HasValue || !note.ReversalJournalEntryId.HasValue ||
                             !note.ReversedAtUtc.HasValue)
                             return (false, $"Reversed supplier credit note {note.CreditNoteNo} has incomplete reversal evidence.");
-                        var original = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                        var original = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines).FirstOrDefaultAsync(x =>
                             x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, ct);
-                        var reversal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
-                            x.CompanyId == companyId && x.Id == note.ReversalJournalEntryId.Value, ct);
+                        var reversalSiblings = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && x.ReversalOfId == note.JournalEntryId.Value)
+                            .ToListAsync(ct);
+                        var reversal = reversalSiblings.Count == 1 ? reversalSiblings[0] : null;
                         var apControlLines = original?.Lines.Where(x =>
                             x.GlAccountId == note.ApControlAccountId &&
                             x.Narrative == "Supplier credit " + note.CreditNoteNo).ToList() ?? new List<JournalLine>();
-                        if (original == null || reversal == null || original.Source != JournalSource.AP ||
+                        if (original == null || reversalSiblings.Count != 1 || reversal == null ||
+                            reversal.Id != note.ReversalJournalEntryId.Value || original.Source != JournalSource.AP ||
                             original.Reference != note.CreditNoteNo ||
                             original.EntryDate.Date != note.CreditNoteDate.Date ||
                             original.Status != JournalStatus.Reversed || original.ReversalOfId.HasValue ||
