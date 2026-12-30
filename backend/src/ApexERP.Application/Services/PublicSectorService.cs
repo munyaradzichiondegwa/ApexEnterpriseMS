@@ -5204,11 +5204,28 @@ namespace ApexERP.Application.Services
         {
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var actual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
                     x.Id == actualId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Budget execution actual not found.");
-                await _db.AcquireTransactionLockAsync(
-                    $"public-sector-budget-actual-source:{companyId:N}:{actual.SourceKind}:{actual.SourceRecordId:N}", token);
+                var sourceLockKeys = new List<string>
+                {
+                    $"public-sector-budget-actual-source:{companyId:N}:{actual.SourceKind}:{actual.SourceRecordId:N}"
+                };
+                if (actual.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                    actual.ReversalSourceRecordId.HasValue)
+                    sourceLockKeys.Add(
+                        $"public-sector-budget-actual-source:{companyId:N}:{PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction}:{actual.ReversalSourceRecordId.Value:N}");
+                foreach (var lockKey in sourceLockKeys.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
+                    await _db.AcquireTransactionLockAsync(lockKey, token);
+                if (actual.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+                {
+                    var cashbookRowIds = new[] { actual.SourceRecordId, actual.ReversalSourceRecordId }
+                        .Where(x => x.HasValue).Select(x => x!.Value).Distinct().OrderBy(x => x).ToArray();
+                    foreach (var rowId in cashbookRowIds)
+                        await _db.AcquireTransactionLockAsync(
+                            $"ipsas24-cashbook-transfer-row:{companyId:N}:{rowId:N}", token);
+                }
                 await _db.Entry(actual).ReloadAsync(token);
                 if (actual.Status != PublicSectorBudgetActualStatus.PendingCertification)
                     throw new InvalidOperationException("Only a pending budget actual can be certified.");
