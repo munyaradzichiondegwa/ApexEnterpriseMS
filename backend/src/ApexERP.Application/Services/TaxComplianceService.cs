@@ -572,13 +572,15 @@ namespace ApexERP.Application.Services
                     new List<JournalEntry>();
                 var validReversalLifecycle = ReconciliationService.HasExactJournalReversalLifecycle(
                     original, noteReversalRows, note.ReversalJournalEntryId);
-                var validReversal = validReversalLifecycle && original.Status == JournalStatus.Reversed;
+                var validReversal = validReversalLifecycle && original.Status == JournalStatus.Reversed &&
+                    note.ReversedAtUtc.HasValue && noteReversalRows.Count == 1 &&
+                    noteReversalRows[0].EntryDate.Date == note.ReversedAtUtc.Value.Date;
                 JournalEntry? reversal = validReversal ? noteReversalRows[0] : null;
                 if (note.Status == ApSupplierCreditNoteStatus.Posted &&
-                    original.Status != JournalStatus.Posted)
+                    (original.Status != JournalStatus.Posted || note.ReversedAtUtc.HasValue))
                 {
                     if (noteInPeriod)
-                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} is marked Posted but its original journal is not Posted; it was excluded from tax returns.");
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} is marked Posted but its original journal or reversal timestamp is inconsistent; it was excluded from tax returns.");
                     continue;
                 }
                 if (note.Status == ApSupplierCreditNoteStatus.Posted &&
