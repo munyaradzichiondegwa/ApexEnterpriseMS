@@ -101,8 +101,9 @@ public sealed class JournalReversalEvidenceTests
     public void Exact_reversal_matches_duplicate_accounting_lines_as_a_multiset()
     {
         var (original, reversal) = Pair(false);
-        original.Lines.Add(original.Lines.First());
-        reversal.Lines.Add(reversal.Lines.First());
+        // Duplicate both sides so the journal remains balanced while testing multiplicity.
+        foreach (var line in original.Lines.ToList()) original.Lines.Add(line);
+        foreach (var line in reversal.Lines.ToList()) reversal.Lines.Add(line);
 
         Assert.True(ReconciliationService.JournalReversesExactly(original, reversal));
 
