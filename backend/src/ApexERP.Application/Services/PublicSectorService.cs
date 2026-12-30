@@ -264,7 +264,25 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        public async Task<PublicSectorBudgetReconciliation> CreateBudgetReconciliationAsync(Guid companyId,
+        public Task<PublicSectorBudgetReconciliation> CreateBudgetReconciliationAsync(Guid companyId,
+            int financialYear, PublicSectorBudgetReconciliationType type, string description, string statementSection,
+            decimal operatingAmount, decimal investingAmount, decimal financingAmount, string supportingReference,
+            Guid actorId, CancellationToken ct = default, decimal revenueAmount = 0m, decimal expenseAmount = 0m,
+            bool isNoDifferenceAttestation = false, Guid? budgetVersionId = null,
+            DateTime? statementPeriodStart = null, DateTime? statementPeriodEnd = null,
+            string? statementEntityScope = null)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateBudgetReconciliationCoreAsync(companyId, financialYear, type, description,
+                    statementSection, operatingAmount, investingAmount, financingAmount, supportingReference,
+                    actorId, token, revenueAmount, expenseAmount, isNoDifferenceAttestation, budgetVersionId,
+                    statementPeriodStart, statementPeriodEnd, statementEntityScope);
+            }, ct);
+        }
+
+        private async Task<PublicSectorBudgetReconciliation> CreateBudgetReconciliationCoreAsync(Guid companyId,
             int financialYear, PublicSectorBudgetReconciliationType type, string description, string statementSection,
             decimal operatingAmount, decimal investingAmount, decimal financingAmount, string supportingReference,
             Guid actorId, CancellationToken ct = default, decimal revenueAmount = 0m, decimal expenseAmount = 0m,
@@ -395,6 +413,7 @@ namespace ApexERP.Application.Services
                 string.Equals(x, normalizedSection!, StringComparison.OrdinalIgnoreCase));
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync(
                     $"ipsas24-auto-reconciliation:{companyId:N}:{budgetVersionId:N}:{statementPeriodStart:yyyyMMdd}:{statementPeriodEnd:yyyyMMdd}:{type}:{section}",
                     token);
@@ -553,6 +572,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A cash-flow reconciliation workpaper or evidence reference is required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var section = new[] { "Operating", "Investing", "Financing" }.FirstOrDefault(x =>
                     string.Equals(x, statementSection?.Trim(), StringComparison.OrdinalIgnoreCase))
                     ?? throw new InvalidOperationException("Cash-flow reconciliation section must be Operating, Investing or Financing.");
@@ -3611,7 +3631,18 @@ namespace ApexERP.Application.Services
                 .ToList();
         }
 
-        public async Task<FundCentre> CreateFundCentreAsync(Guid companyId, string code, string name, FundCentreLevel level,
+        public Task<FundCentre> CreateFundCentreAsync(Guid companyId, string code, string name, FundCentreLevel level,
+            Guid? parentId, int financialYear, decimal appropriationAmount, decimal carriedForward, CancellationToken ct = default)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateFundCentreCoreAsync(companyId, code, name, level, parentId,
+                    financialYear, appropriationAmount, carriedForward, token);
+            }, ct);
+        }
+
+        private async Task<FundCentre> CreateFundCentreCoreAsync(Guid companyId, string code, string name, FundCentreLevel level,
             Guid? parentId, int financialYear, decimal appropriationAmount, decimal carriedForward, CancellationToken ct = default)
         {
             if (parentId.HasValue)
@@ -4478,6 +4509,7 @@ namespace ApexERP.Application.Services
         {
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 if (companyId == Guid.Empty || sourceRecordId == Guid.Empty || actorId == Guid.Empty)
                     throw new InvalidOperationException("A company, source record and capturing actor are required.");
                 // Creation and certification share this source lock. This prevents a
