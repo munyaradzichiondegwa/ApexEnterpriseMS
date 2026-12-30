@@ -433,6 +433,8 @@ public sealed class BankStatementImportController : ApiControllerBase
                 // Keep statement matching in the same company-wide serialization domain as
                 // journal posting/reversal and bank-account currency/configuration changes.
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{CompanyId:N}:{PublicSectorBudgetActualSourceKind.BankTransaction}:{req.BankTransactionId:N}", token);
                 await _db.AcquireTransactionLockAsync($"bank-statement-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"bank-transaction:{CompanyId:N}:{req.BankTransactionId:N}", token);
                 var batch = await _db.BankStatementImportBatches.SingleOrDefaultAsync(x =>
@@ -451,6 +453,13 @@ public sealed class BankStatementImportController : ApiControllerBase
                     x.Id == req.BankTransactionId && x.CompanyId == CompanyId &&
                     x.BankAccountId == batch.BankAccountId, token)
                     ?? throw new InvalidOperationException("Bank transaction not found for the statement bank account.");
+                if (await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
+                    x.CompanyId == CompanyId &&
+                    x.SourceKind == PublicSectorBudgetActualSourceKind.BankTransaction &&
+                    x.SourceRecordId == bankTransaction.Id &&
+                    x.Status != PublicSectorBudgetActualStatus.Rejected &&
+                    x.Status != PublicSectorBudgetActualStatus.Reversed, token))
+                    throw new InvalidOperationException("The bank transaction is already allocated to a public-sector budget actual and cannot be matched again.");
                 if (bankTransaction.IsReconciled || bankTransaction.MatchedStatementLineHash.HasValue ||
                     await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
                         x.CompanyId == CompanyId &&
