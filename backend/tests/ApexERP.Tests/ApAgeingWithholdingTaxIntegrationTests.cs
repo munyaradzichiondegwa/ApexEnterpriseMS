@@ -316,6 +316,30 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
         var after = await service.GetAgeingAsync(companyId, afterReversal);
         Assert.Equal(100m, Assert.Single(after).Total);
         Assert.Equal(100m, after.Single().Days60);
+
+        var cancelledInvoice = await context.ApInvoices.SingleAsync(x => x.Id == reversedInvoiceId);
+        var exactReversedAt = cancelledInvoice.ReversedAtUtc!.Value;
+        cancelledInvoice.ReversedAtUtc = reversalDate.AddDays(-1);
+        await context.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetAgeingAsync(companyId, afterReversal));
+        cancelledInvoice.ReversedAtUtc = exactReversedAt;
+        await context.SaveChangesAsync();
+
+        var strayDraftReversal = new JournalEntry
+        {
+            CompanyId = companyId, PeriodId = decemberPeriodId,
+            EntryNo = "AP-REV-AGE-INV-2-DRAFT-REV",
+            EntryDate = new DateTime(2027, 2, 1), Source = JournalSource.AP,
+            Reference = "AP-REV-AGE-002", Status = JournalStatus.Draft,
+            ReversalOfId = activeInvoiceJournalId
+        };
+        context.JournalEntries.Add(strayDraftReversal);
+        await context.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetAgeingAsync(companyId, beforeReversal));
+        context.JournalEntries.Remove(strayDraftReversal);
+        await context.SaveChangesAsync();
     }
 
 }
