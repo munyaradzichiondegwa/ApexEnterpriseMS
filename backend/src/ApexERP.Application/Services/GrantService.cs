@@ -30,11 +30,11 @@ namespace ApexERP.Application.Services
         }
 
         public Task<Grant> CreateGrantAsync(Guid companyId, string grantNo, string title, Guid donorCustomerId,
-            decimal awardAmount, string currency, DateTime startDate, DateTime endDate, decimal indirectCostRatePct,
+            decimal awardAmount, string? currency, DateTime startDate, DateTime endDate, decimal indirectCostRatePct,
             string restrictionsJson, bool enforceRestriction, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(grantNo) || string.IsNullOrWhiteSpace(title) ||
-                awardAmount <= 0m || string.IsNullOrWhiteSpace(currency) ||
+                awardAmount <= 0m ||
                 startDate == default || endDate < startDate || indirectCostRatePct < 0m || indirectCostRatePct > 100m)
                 throw new InvalidOperationException("Grant number, title, positive award amount, valid currency and date range, and an indirect-cost rate from 0 to 100% are required.");
             var grantNoNormalized = grantNo.Trim();
@@ -45,9 +45,17 @@ namespace ApexERP.Application.Services
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync(
                     $"grant-number:{companyId:N}:{grantNoNormalized.ToUpperInvariant()}", token);
-                if (!await _db.Customers.AnyAsync(c =>
-                    c.Id == donorCustomerId && c.CompanyId == companyId && c.IsActive, token))
-                    throw new InvalidOperationException("The donor must be an active customer in this company.");
+                var donor = await _db.Customers.FirstOrDefaultAsync(c =>
+                    c.Id == donorCustomerId && c.CompanyId == companyId && c.IsActive, token)
+                    ?? throw new InvalidOperationException("The donor must be an active customer in this company.");
+                var companyCurrency = await _db.Companies.Where(c => c.Id == companyId)
+                    .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var selectedCurrency = (string.IsNullOrWhiteSpace(currency)
+                    ? (string.IsNullOrWhiteSpace(donor.Currency) ? companyCurrency : donor.Currency)
+                    : currency)?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(selectedCurrency) || selectedCurrency.Length != 3 ||
+                    selectedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
+                    throw new InvalidOperationException("Grant currency must be a valid donor, company-functional or explicitly selected ISO currency.");
                 if (await _db.Grants.AnyAsync(g =>
                     g.CompanyId == companyId && g.GrantNo == grantNoNormalized, token))
                     throw new InvalidOperationException("The grant number already exists in this company.");
@@ -59,7 +67,7 @@ namespace ApexERP.Application.Services
                     Title = title.Trim(),
                     DonorCustomerId = donorCustomerId,
                     AwardAmount = awardAmount,
-                    Currency = currency.Trim().ToUpperInvariant(),
+                    Currency = selectedCurrency,
                     StartDate = startDate,
                     EndDate = endDate,
                     IndirectCostRatePct = indirectCostRatePct,
@@ -489,9 +497,9 @@ namespace ApexERP.Application.Services
         }
 
         public Task<SubAward> CreateSubAwardAsync(Guid companyId, Guid grantId, string subAwardeeName, Guid? vendorId,
-            decimal amount, string currency, DateTime startDate, DateTime endDate, string? reportingRequirements, CancellationToken ct = default)
+            decimal amount, string? currency, DateTime startDate, DateTime endDate, string? reportingRequirements, CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(subAwardeeName) || amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
+            if (string.IsNullOrWhiteSpace(subAwardeeName) || amount <= 0m ||
                 startDate == default || endDate < startDate)
                 throw new InvalidOperationException("Sub-awardee, positive amount, currency and a valid date range are required.");
 
@@ -510,7 +518,9 @@ namespace ApexERP.Application.Services
                     v.Id == vendorId.Value && v.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected vendor must belong to this company.");
 
-                currency = currency.Trim().ToUpperInvariant();
+                currency = (string.IsNullOrWhiteSpace(currency) ? grant.Currency : currency).Trim().ToUpperInvariant();
+                if (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z'))
+                    throw new InvalidOperationException("Sub-award currency must be a valid three-letter ISO code.");
                 if (!string.Equals(currency, grant.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Sub-award commitments must use the grant award currency; cross-currency commitments require a separately approved conversion and cannot be compared at face value.");
                 if (startDate.Date < grant.StartDate.Date || endDate.Date > grant.EndDate.Date)
