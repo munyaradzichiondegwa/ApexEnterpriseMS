@@ -745,4 +745,47 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
 
     private sealed record GrantReconciliationScenario(Guid TenantId, Guid CompanyId);
 
+    [PostgresFact]
+    public async Task Grant_and_sub_award_currency_default_to_donor_and_parent_award_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Grant default-currency tenant", IsActive = true
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Grant default-currency company",
+                FunctionalCurrency = "ZWG", BaseCurrency = "ZWG", IsActive = true
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorId, CompanyId = companyId, Code = "DONOR-DEFAULT",
+                Name = "ZWG donor", Currency = "ZWG", IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var grants = new GrantService(context, gl, new TaxComplianceService(context));
+        var grant = await grants.CreateGrantAsync(companyId, "GRANT-DEFAULT-001",
+            "Donor-currency default", donorId, 1000m, null,
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), 0m,
+            new Dictionary<Guid, decimal>(), false, userId);
+        Assert.Equal("ZWG", grant.Currency);
+
+        var subAward = await grants.CreateSubAwardAsync(companyId, grant.Id,
+            "Local implementing partner", null, 250m, null,
+            new DateTime(2026, 2, 1), new DateTime(2026, 11, 30), "Quarterly reporting");
+        Assert.Equal(grant.Currency, subAward.Currency);
+    }
+
 }
