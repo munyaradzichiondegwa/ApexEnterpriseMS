@@ -153,7 +153,7 @@ public sealed class GroupCashFlowStatementService
         }
         foreach (var account in accounts.Where(Ias7CashFlowCategoryResolver.IsInvalidCashAndCashEquivalentAccount))
             cashFlowClassificationExceptions.Add(
-                $"{companies[account.CompanyId].Name}: bank GL account {account.Code} — {account.Name} is not an Asset account explicitly classified as cash and cash equivalents; excluded from IAS 7 group cash balances.");
+                $"{companies[account.CompanyId].Name}: GL account {account.Code} — {account.Name} is marked as a bank account or cash equivalent but is not an Asset account explicitly classified as cash and cash equivalents; excluded from IAS 7 group cash balances.");
         var cashAccountIds = accounts.Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
             .Select(a => a.Id).ToHashSet();
         if (cashAccountIds.Count == 0)
