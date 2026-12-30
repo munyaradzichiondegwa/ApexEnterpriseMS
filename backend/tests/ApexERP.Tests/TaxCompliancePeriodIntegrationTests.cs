@@ -296,6 +296,18 @@ public sealed class TaxCompliancePeriodIntegrationTests
         Assert.Equal(-3m, reversalWht.WhtAmount);
         Assert.True(reversalWht.IsReversal);
 
+        var reversedApInvoice = await context.ApInvoices.SingleAsync(x => x.InvoiceNo == "AP-REVERSED");
+        var exactApInvoiceReversedAt = reversedApInvoice.ReversedAtUtc!.Value;
+        reversedApInvoice.ReversedAtUtc = exactApInvoiceReversedAt.AddDays(-1);
+        await context.SaveChangesAsync();
+        var taxWithMismatchedApReversalDate = await tax.GenerateVatReturnAsync(companyId,
+            new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
+        Assert.Equal(0m, taxWithMismatchedApReversalDate.InputVat);
+        Assert.Contains(taxWithMismatchedApReversalDate.Exceptions,
+            x => x.Contains("AP-REVERSED", StringComparison.Ordinal));
+        reversedApInvoice.ReversedAtUtc = exactApInvoiceReversedAt;
+        await context.SaveChangesAsync();
+
         await using (var tamperContext = db.NewContext(companyId, tenantId: tenantId))
         {
             var invalidatedReversalLine = await tamperContext.JournalLines.FirstAsync(x =>
