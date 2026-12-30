@@ -104,9 +104,14 @@ public sealed class IncomeTaxCashFlowEvidenceTests
         await using var context = db.NewContext(seed.CompanyId, tenantId: seed.TenantId);
         var (payload, basis) = TaxSchedule(seed);
 
-        await GroupFinancialStatementPackService.RequireIncomeTaxCashCounterpartEvidenceAsync(
+        var movements = await GroupFinancialStatementPackService.ResolveIncomeTaxCashFlowMovementsAsync(
             context, seed.CompanyId, new DateTime(2026, 6, 1), new DateTime(2026, 6, 30),
             payload, basis, CancellationToken.None);
+        var movement = Assert.Single(movements);
+        Assert.Equal(seed.TaxAccountId, movement.TaxControlAccountId);
+        Assert.Equal(seed.CashAccountId, movement.CashAccountId);
+        Assert.Equal(-100m, movement.CashMovement);
+        Assert.Equal("Current tax paid", movement.Caption);
     }
 
     [PostgresFact]
