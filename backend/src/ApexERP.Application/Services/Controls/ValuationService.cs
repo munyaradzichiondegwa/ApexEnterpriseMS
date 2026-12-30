@@ -796,7 +796,7 @@ namespace ApexERP.Application.Services
                 {
                     functionalCurrency = population.Basis.FunctionalCurrency,
                     lossRateMatrix = matrix,
-                    sourceBasis = population.Basis,
+                    sourceEvidenceReferences = population.Basis.SourceEvidenceReferences,
                     exposures = population.Exposures
                 }),
                 BadDebtExpenseAccountId = badDebtExpenseAccountId, AllowanceAccountId = allowanceAccountId,
