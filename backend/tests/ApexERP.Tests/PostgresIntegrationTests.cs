@@ -2043,7 +2043,7 @@ public async Task Login_issues_tenant_claims_and_preserves_the_existing_password
                 seed.Companies.Add(new Company
                 {
                     Id = companyId, TenantId = tenantId, Name = "Tenant Login Test Company",
-                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                    BaseCurrency = "ZWG", FunctionalCurrency = "ZWG", IsActive = true
                 });
                 seed.Roles.Add(new Role
                 {
@@ -2064,6 +2064,7 @@ public async Task Login_issues_tenant_claims_and_preserves_the_existing_password
             {
                 var auth = new AuthService(loginContext, jwtSecret, "ApexERP.IntegrationTests");
                 var result = await auth.LoginAsync(email, password);
+                Assert.Equal("ZWG", result.FunctionalCurrency);
                 var token = new JwtSecurityTokenHandler().ReadJwtToken(result.AccessToken);
 
                 Assert.Equal(userId.ToString(), token.Claims.Single(c => c.Type == "sub").Value);
