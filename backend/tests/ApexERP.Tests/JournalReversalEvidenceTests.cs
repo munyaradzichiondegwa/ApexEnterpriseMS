@@ -74,4 +74,21 @@ public sealed class JournalReversalEvidenceTests
         reversal.Lines.ElementAt(1).BaseDebit = 119m;
         Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
     }
+
+    [Fact]
+    public void Fx_invoice_allocation_reversal_requires_exact_attribution_narrative()
+    {
+        var (original, reversal) = Pair(false);
+        original.Lines.First().Narrative = "ApexERP-FX-INV:invoice-1";
+        reversal.Lines.First().Narrative = original.Lines.First().Narrative;
+
+        Assert.True(ReconciliationService.JournalReversesExactly(original, reversal));
+        Assert.True(ReconciliationService.JournalReversesExactly(
+            original, reversal, requireFxAllocationNarrative: true));
+
+        reversal.Lines.First().Narrative = "ApexERP-FX-INV:invoice-2";
+        Assert.True(ReconciliationService.JournalReversesExactly(original, reversal));
+        Assert.False(ReconciliationService.JournalReversesExactly(
+            original, reversal, requireFxAllocationNarrative: true));
+    }
 }
