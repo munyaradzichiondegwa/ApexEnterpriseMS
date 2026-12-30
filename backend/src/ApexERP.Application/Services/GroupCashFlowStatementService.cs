@@ -253,6 +253,31 @@ public sealed class GroupCashFlowStatementService
                 account.CashFlowCategory, line.BaseDebit, line.BaseCredit }
         ).ToListAsync(ct);
 
+        var intercompany = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+            .Where(x => companyIds.Contains(x.FromCompanyId) && companyIds.Contains(x.ToCompanyId) &&
+                x.TransactionDate >= start && x.TransactionDate < endExclusive).ToListAsync(ct);
+        var journalRowsById = rows.GroupBy(x => x.JournalId)
+            .ToDictionary(group => group.Key, group => group.ToList());
+        // Matched, balanced, non-cash source/mirror journals are eliminated in the group
+        // consolidation and do not create a cash-flow movement. Do not flag their internal
+        // receivable/payable counterparts as unexplained non-cash movements.
+        var matchedNonCashIntercompanyJournalIds = intercompany
+            .Where(x => x.Status == IntercompanyStatus.Matched &&
+                x.SourceJournalEntryId.HasValue && x.MirrorJournalEntryId.HasValue &&
+                x.FromCompanyId != x.ToCompanyId)
+            .Where(x =>
+            {
+                if (!journalRowsById.TryGetValue(x.SourceJournalEntryId!.Value, out var sourceRows) ||
+                    !journalRowsById.TryGetValue(x.MirrorJournalEntryId!.Value, out var mirrorRows) ||
+                    sourceRows.Any(row => row.CompanyId != x.FromCompanyId || cashAccountIds.Contains(row.GlAccountId)) ||
+                    mirrorRows.Any(row => row.CompanyId != x.ToCompanyId || cashAccountIds.Contains(row.GlAccountId)))
+                    return false;
+                return Math.Abs(sourceRows.Sum(row => row.BaseDebit) - sourceRows.Sum(row => row.BaseCredit)) <= 0.01m &&
+                    Math.Abs(mirrorRows.Sum(row => row.BaseDebit) - mirrorRows.Sum(row => row.BaseCredit)) <= 0.01m;
+            })
+            .SelectMany(x => new[] { x.SourceJournalEntryId!.Value, x.MirrorJournalEntryId!.Value })
+            .ToHashSet();
+
         var unclassifiedNonCashExceptions = new List<string>();
         var journals = new Dictionary<Guid, CashJournal>();
         foreach (var journal in rows.GroupBy(x => new { x.JournalId, x.CompanyId, x.EntryDate, x.EntryNo }))
@@ -273,7 +298,8 @@ public sealed class GroupCashFlowStatementService
             if (cash == 0m && nonCash == 0m &&
                 counterpart.Any(x => IsUnclassifiedNonCashBalanceSheetMovement(x.Row.AccountType, x.Category)) &&
                 journal.First().JournalSource != JournalSource.Impairment &&
-                !knownDepreciationJournalIds.Contains(journal.Key.JournalId))
+                !knownDepreciationJournalIds.Contains(journal.Key.JournalId) &&
+                !matchedNonCashIntercompanyJournalIds.Contains(journal.Key.JournalId))
             {
                 unclassifiedNonCashExceptions.Add(
                     $"Journal {journal.Key.EntryNo} contains non-cash balance-sheet movements without an explicit cash-flow classification or recognised non-cash source.");
@@ -339,9 +365,6 @@ public sealed class GroupCashFlowStatementService
                 first.GroupCash, second.GroupCash));
         }
 
-        var intercompany = await _db.IntercompanyTransactions.IgnoreQueryFilters()
-            .Where(x => companyIds.Contains(x.FromCompanyId) && companyIds.Contains(x.ToCompanyId) &&
-                x.TransactionDate >= start && x.TransactionDate < endExclusive).ToListAsync(ct);
         foreach (var item in intercompany.Where(x => x.Status == IntercompanyStatus.Matched))
             TryEliminate(item.SourceJournalEntryId, item.MirrorJournalEntryId,
                 $"Intercompany transaction {item.Id}", item.FromCompanyId, item.ToCompanyId);
