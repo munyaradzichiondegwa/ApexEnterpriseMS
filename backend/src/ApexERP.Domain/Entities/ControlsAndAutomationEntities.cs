@@ -92,7 +92,7 @@ namespace ApexERP.Domain.Entities
     public class MaterialityConfiguration : TenantEntity
     {
         public int Version { get; set; } = 1;
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public decimal MediumThreshold { get; set; } = 1000m;
         public decimal HighThreshold { get; set; } = 10000m;
         public decimal CriticalThreshold { get; set; } = 100000m;
@@ -145,7 +145,7 @@ namespace ApexERP.Domain.Entities
     {
         public string Description { get; set; } = string.Empty;
         public decimal Amount { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public DateTime AccrualDate { get; set; }                  // period-end the expense is accrued to
         public Guid ExpenseAccountId { get; set; }
         public Guid AccruedLiabilityAccountId { get; set; }
@@ -163,7 +163,7 @@ namespace ApexERP.Domain.Entities
     {
         public string Description { get; set; } = string.Empty;
         public decimal TotalAmount { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public DateTime StartDate { get; set; }
         public int Months { get; set; }
         public Guid PrepaidAssetAccountId { get; set; }
@@ -193,7 +193,7 @@ namespace ApexERP.Domain.Entities
         public DateTime StartDate { get; set; }
         public DateTime? EndDate { get; set; }
         public decimal TransactionPrice { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public Guid ReceivableAccountId { get; set; }
         public Guid ContractLiabilityAccountId { get; set; }
         public Guid? ContractAssetAccountId { get; set; }
@@ -345,7 +345,7 @@ namespace ApexERP.Domain.Entities
     {
         public string RunNo { get; set; } = string.Empty;
         public DateTime PaymentDate { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public Guid BankGlAccountId { get; set; }
         public Guid ApControlAccountId { get; set; }
         public decimal TotalAmount { get; set; }
@@ -493,7 +493,7 @@ namespace ApexERP.Domain.Entities
         public string Code { get; set; } = string.Empty;          // NSSA_EMPLOYEE | NSSA_EMPLOYER | AIDS_LEVY | ZIMDEF | ...
         public decimal RatePct { get; set; }
         public decimal? Ceiling { get; set; }                      // monthly insurable earnings ceiling
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public DateTime EffectiveFrom { get; set; }
         public DateTime? EffectiveTo { get; set; }
         public string? SourceReference { get; set; }              // e.g. the statutory instrument or notice relied on
