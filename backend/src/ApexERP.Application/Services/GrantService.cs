@@ -36,7 +36,7 @@ namespace ApexERP.Application.Services
             if (string.IsNullOrWhiteSpace(grantNo) || string.IsNullOrWhiteSpace(title) ||
                 awardAmount <= 0m ||
                 startDate == default || endDate < startDate || indirectCostRatePct < 0m || indirectCostRatePct > 100m)
-                throw new InvalidOperationException("Grant number, title, positive award amount, valid currency and date range, and an indirect-cost rate from 0 to 100% are required.");
+                throw new InvalidOperationException("Grant number, title, positive award amount, valid date range, and an indirect-cost rate from 0 to 100% are required.");
             var grantNoNormalized = grantNo.Trim();
             return _db.InTransactionAsync(async token =>
             {
@@ -501,7 +501,7 @@ namespace ApexERP.Application.Services
         {
             if (string.IsNullOrWhiteSpace(subAwardeeName) || amount <= 0m ||
                 startDate == default || endDate < startDate)
-                throw new InvalidOperationException("Sub-awardee, positive amount, currency and a valid date range are required.");
+                throw new InvalidOperationException("Sub-awardee, positive amount and a valid date range are required; currency defaults to the parent grant.");
 
             return _db.InTransactionAsync(async token =>
             {
