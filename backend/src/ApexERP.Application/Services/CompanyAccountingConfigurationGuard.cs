@@ -77,7 +77,10 @@ public static class CompanyAccountingConfigurationGuard
                 db.AssetRevaluations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.InventoryCostLayers.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.InventoryLotBalances.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.InventoryItems.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id &&
+                    (x.AverageCost != 0m || x.StandardSalesPrice != 0m)) ||
                 db.FixedAssetComponentAllocations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.Projects.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id && x.Budget != 0m) ||
                 db.ProjectResourcePlans.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ProjectMilestones.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ProjectMilestoneBillings.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
