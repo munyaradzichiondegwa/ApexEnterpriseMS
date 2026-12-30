@@ -58,6 +58,17 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
     if (path === "/reports/balance-sheet") return route.fulfill({ json: {
       assets: [], liabilities: [], equity: [], totalAssets: 100, totalLiabilities: 30, totalEquity: 70,
     }});
+    if (path === "/reports/cash-flow-statement") return route.fulfill({ json: {
+      periodStart: "2027-01-01T00:00:00", periodEnd: "2027-12-31T00:00:00",
+      netProfit: 90, operatingProfitStartingPoint: 50,
+      operatingProfitStartingPointLabel: "Operating profit or loss (IFRS 18 / IAS 7)",
+      operatingAdjustments: [], netCashFromOperating: 50,
+      investingActivities: [], netCashFromInvesting: 0,
+      financingActivities: [], netCashFromFinancing: 0,
+      netIncreaseInCash: 50, cashAtStart: 100, cashAtEnd: 150,
+      reconciliationDifference: 0, fxEffectOnCash: 0,
+      nonCashInvestingAndFinancing: [], classificationExceptions: []
+    }});
     if (path === "/reports/operational-summary") return route.fulfill({ json: {
       asOfDate: "2026-12-18", generatedAtUtc: "2026-12-18T10:00:00Z", functionalCurrency: "USD",
       activeInventoryItems: 0, belowReorderItems: 0, outOfStockItems: 0, inventoryValuationExceptions: 0,
@@ -260,4 +271,19 @@ test("authenticated reporting user can run transparent management scenarios from
       { name: "User scenario", monthlyRevenueGrowthPercent: 2, monthlyExpenseGrowthPercent: 1 }
     ]
   });
+});
+
+
+test("IFRS 18 cash-flow view uses operating profit or loss as the indirect-method starting point", async ({ page }) => {
+  await prepareReportingUser(page);
+  await page.goto("/reports");
+
+  const dates = page.locator('input[type="date"]');
+  await dates.nth(0).fill("2027-01-01");
+  await dates.nth(1).fill("2027-12-31");
+  await page.getByRole("button", { name: "4. Cash Flows", exact: true }).click();
+
+  await expect(page.getByText("Operating profit or loss (IFRS 18 / IAS 7)", { exact: true })).toBeVisible();
+  await expect(page.getByText("50.00", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Net Profit", { exact: true })).toHaveCount(0);
 });
