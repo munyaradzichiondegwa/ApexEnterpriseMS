@@ -659,6 +659,10 @@ public sealed class GroupFinancialStatementPackService
             db, companyId, periodStart, periodEnd, payload, basis, ct);
     }
 
+    internal static bool IsIncomeTaxRegisterFrameworkMatch(string? expectedFrameworkCode, string actualFrameworkCode) =>
+        string.IsNullOrWhiteSpace(expectedFrameworkCode) ||
+        string.Equals(expectedFrameworkCode.Trim(), actualFrameworkCode?.Trim(), StringComparison.OrdinalIgnoreCase);
+
     internal static async Task<IncomeTaxCashFlowEvidence> ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
         ApexErpDbContext db, FrameworkAccountingRuleService frameworkRules,
         Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct,
@@ -691,8 +695,8 @@ public sealed class GroupFinancialStatementPackService
             register.Draft.End.Date == periodEnd.Date).ToArray();
         var matching = string.IsNullOrWhiteSpace(expectedFrameworkCode)
             ? periodRegisters
-            : periodRegisters.Where(register => string.Equals(register.Draft.Framework,
-                expectedFrameworkCode.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
+            : periodRegisters.Where(register => IsIncomeTaxRegisterFrameworkMatch(
+                expectedFrameworkCode, register.Draft.Framework)).ToArray();
         if (!string.IsNullOrWhiteSpace(expectedFrameworkCode) && periodRegisters.Length > 0 && matching.Length == 0)
             throw new InvalidOperationException("The published income-tax source register framework does not match the selected reporting framework.");
         if (matching.Length != 1)

@@ -174,6 +174,12 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.False(result.IncomeTaxCashFlowEvidenceComplete);
         Assert.Contains(result.ClassificationExceptions,
             message => message.Contains("Framework accounting source-register access is not configured", StringComparison.Ordinal));
+
+        var cashBasisResult = await service.GetStatementAsync(companyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 1, 31),
+            reportingFrameworkCode: "IPSAS_CASH");
+        Assert.Contains(cashBasisResult.ClassificationExceptions,
+            message => message.Contains("statement of cash receipts and payments", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

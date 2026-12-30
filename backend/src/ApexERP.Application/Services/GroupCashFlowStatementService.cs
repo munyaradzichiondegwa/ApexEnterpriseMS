@@ -208,11 +208,13 @@ public sealed class GroupCashFlowStatementService
                 }
             }
         }
-        else if (usesIfrs18)
+        else if (reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" or "IPSAS_ACCRUAL" or "IPSAS_CASH")
         {
             cashFlowClassificationExceptions.Add(
-                "Published income-tax source-register access is required for IFRS 18 group cash-flow reporting.");
+                "Published income-tax source-register access is required for the selected framework's group cash-flow reporting.");
         }
+        if (string.IsNullOrWhiteSpace(reportingFrameworkCode))
+            cashFlowClassificationExceptions.Add("An explicitly selected reporting framework is required for group cash-flow reporting.");
 
         var foreignIds = group.Where(c => !string.Equals(c.FunctionalCurrency.Trim(), target,
             StringComparison.OrdinalIgnoreCase)).Select(c => c.Id).ToList();

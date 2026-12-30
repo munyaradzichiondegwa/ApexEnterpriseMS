@@ -96,6 +96,20 @@ public sealed class IncomeTaxCashFlowEvidenceTests
             new JsonSerializerOptions(JsonSerializerDefaults.Web)), basis);
     }
 
+    [Theory]
+    [InlineData("US_GAAP", "US_GAAP", true)]
+    [InlineData("US_GAAP", "IFRS", false)]
+    [InlineData("IFRS", "IFRS", true)]
+    [InlineData("IPSAS_ACCRUAL", "IPSAS_CASH", false)]
+    [InlineData(null, "IFRS", true)]
+    public void Published_income_tax_register_must_match_selected_reporting_framework(
+        string? selectedFramework, string registerFramework, bool expected)
+    {
+        Assert.Equal(expected,
+            GroupFinancialStatementPackService.IsIncomeTaxRegisterFrameworkMatch(
+                selectedFramework, registerFramework));
+    }
+
     [PostgresFact]
     public async Task Published_income_tax_cash_movements_require_exact_cash_equivalent_counterpart_lines()
     {
