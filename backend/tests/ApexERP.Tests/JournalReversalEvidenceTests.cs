@@ -91,4 +91,17 @@ public sealed class JournalReversalEvidenceTests
         Assert.False(ReconciliationService.JournalReversesExactly(
             original, reversal, requireFxAllocationNarrative: true));
     }
+
+    [Fact]
+    public void Exact_reversal_matches_duplicate_accounting_lines_as_a_multiset()
+    {
+        var (original, reversal) = Pair(false);
+        original.Lines.Add(original.Lines.First());
+        reversal.Lines.Add(reversal.Lines.First());
+
+        Assert.True(ReconciliationService.JournalReversesExactly(original, reversal));
+
+        reversal.Lines.Remove(reversal.Lines.First());
+        Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
+    }
 }
