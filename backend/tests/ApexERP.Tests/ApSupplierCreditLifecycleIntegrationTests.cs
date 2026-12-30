@@ -928,6 +928,27 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(13.2m, creditDateVat.InputVat);
             Assert.Empty(creditDateVat.Exceptions ?? Array.Empty<string>());
 
+            // An unlinked draft reversal sibling is still conflicting lifecycle evidence.
+            // Tax reporting must retain the original dated movement but expose the bad chain.
+            var strayDraftReversal = new JournalEntry
+            {
+                CompanyId = f.CompanyId, PeriodId = journal.PeriodId,
+                EntryNo = "JE-SUPPLIER-CREDIT-DRAFT-REV-" + Guid.NewGuid().ToString("N")[..8],
+                Description = "Unlinked draft reversal sibling",
+                EntryDate = new DateTime(2026, 12, 11), Source = JournalSource.AP,
+                Reference = journal.Reference, Status = JournalStatus.Draft,
+                ReversalOfId = journal.Id
+            };
+            ctx.JournalEntries.Add(strayDraftReversal);
+            await ctx.SaveChangesAsync();
+            var creditDateWithUnlinkedReversal = await taxCompliance.GenerateVatReturnAsync(
+                f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 10));
+            Assert.Equal(13.2m, creditDateWithUnlinkedReversal.InputVat);
+            Assert.Contains(creditDateWithUnlinkedReversal.Exceptions ?? Array.Empty<string>(),
+                x => x.Contains("unlinked reversal sibling", StringComparison.OrdinalIgnoreCase));
+            ctx.JournalEntries.Remove(strayDraftReversal);
+            await ctx.SaveChangesAsync();
+
             // A stray reversal pointer must not erase an otherwise valid, still-posted
             // supplier credit note from the tax period. The bad link is reported.
             note.ReversalJournalEntryId = f.TargetJournalId;
