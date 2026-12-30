@@ -55,8 +55,8 @@ namespace ApexERP.Application.Services
                 var selectedCurrency = JournalValidator.NormaliseCurrency(
                     string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
                     ?? throw new InvalidOperationException("A valid accrual currency is required.");
-                if (!string.Equals(selectedCurrency, functionalCurrency, StringComparison.Ordinal))
-                    throw new InvalidOperationException("Accrual schedules currently require company functional currency; foreign-currency accruals need transaction-date FX evidence.");
+                if (accrualDate.Date <= DateTime.UtcNow.Date)
+                    await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, selectedCurrency, accrualDate, token);
                 return await CreateAccrualCoreAsync(companyId, description, amount, selectedCurrency, accrualDate,
                     expenseAccountId, liabilityAccountId, supplierId, autoReverse, costCentreId, userId, token);
             }, ct);
@@ -179,8 +179,8 @@ namespace ApexERP.Application.Services
                 var selectedCurrency = JournalValidator.NormaliseCurrency(
                     string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
                     ?? throw new InvalidOperationException("A valid prepayment currency is required.");
-                if (!string.Equals(selectedCurrency, functionalCurrency, StringComparison.Ordinal))
-                    throw new InvalidOperationException("Prepayment schedules currently require company functional currency; foreign-currency prepayments need transaction-date FX evidence.");
+                if (start.Date <= DateTime.UtcNow.Date)
+                    await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, selectedCurrency, start, token);
                 return await CreatePrepaymentCoreAsync(companyId, description, total, selectedCurrency, start, months,
                     prepaidAssetAccountId, expenseAccountId, supplierId, costCentreId, userId, token);
             }, ct);
@@ -292,8 +292,6 @@ namespace ApexERP.Application.Services
                 var selectedCurrency = JournalValidator.NormaliseCurrency(
                     string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
                     ?? throw new InvalidOperationException("A valid revenue-contract currency is required.");
-                if (!string.Equals(selectedCurrency, functionalCurrency, StringComparison.Ordinal))
-                    throw new InvalidOperationException("Revenue contracts currently require company functional currency; foreign-currency contracts need transaction-date FX evidence.");
                 return await CreateRevenueContractCoreAsync(companyId, contractNo, customerId, start, end,
                     transactionPrice, selectedCurrency, receivableAccountId, contractLiabilityAccountId,
                     contractAssetAccountId, obligations, userId, modifiedFrom, modificationNote, token);
@@ -480,3 +478,39 @@ namespace ApexERP.Application.Services
             await Db.RevenueContracts.Include(c => c.Obligations).ThenInclude(o => o.Schedule).FirstOrDefaultAsync(c => c.Id == id && c.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Contract not found.");
     }
 }
+
+    /// <summary>
+    /// Resolves transaction currency into the company's functional currency using a dated,
+    /// direct or inverse closing/transaction rate. Missing or stale rates fail closed.
+    /// </summary>
+    internal static class ScheduleFunctionalCurrencyRate
+    {
+        public static async Task<decimal> ResolveAsync(
+            ApexErpDbContext db, Guid companyId, string transactionCurrency,
+            DateTime effectiveDate, CancellationToken ct)
+        {
+            var functionalCurrency = JournalValidator.NormaliseCurrency(await db.Companies
+                .Where(c => c.Id == companyId).Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(ct))
+                ?? throw new InvalidOperationException("A valid company functional currency is required for schedule posting.");
+            var sourceCurrency = JournalValidator.NormaliseCurrency(transactionCurrency)
+                ?? throw new InvalidOperationException("A valid schedule transaction currency is required.");
+            if (sourceCurrency == functionalCurrency) return 1m;
+
+            var date = effectiveDate.Date;
+            var rates = await db.ExchangeRates.IgnoreQueryFilters()
+                .Where(r => r.CompanyId == companyId &&
+                    r.RateDate >= date.AddDays(-7) && r.RateDate < date.AddDays(1))
+                .ToListAsync(ct);
+            var selected = ExchangeRateResolver.SelectEffectiveRate(
+                rates.Where(r => r.FromCurrency == sourceCurrency && r.ToCurrency == functionalCurrency).ToList(),
+                rates.Where(r => r.FromCurrency == functionalCurrency && r.ToCurrency == sourceCurrency).ToList(),
+                date);
+            if (selected == null)
+                throw new InvalidOperationException(
+                    $"No effective {sourceCurrency}/{functionalCurrency} transaction-date exchange rate is available for {date:yyyy-MM-dd}.");
+            var rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+            if (rate <= 0m)
+                throw new InvalidOperationException("The selected schedule exchange rate must be positive.");
+            return rate;
+        }
+    }
