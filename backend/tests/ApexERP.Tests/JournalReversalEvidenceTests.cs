@@ -1,5 +1,6 @@
 using ApexERP.Application.Services;
 using ApexERP.Domain.Entities;
+using ApexERP.Domain.Common;
 using Xunit;
 
 namespace ApexERP.Tests;
@@ -24,9 +25,9 @@ public sealed class JournalReversalEvidenceTests
         };
         if (mixed)
         {
-            original.Lines[1].Credit = 120m;
-            original.Lines[1].Currency = "EUR";
-            original.Lines[1].ExchangeRate = 1m;
+            original.Lines.ElementAt(1).Credit = 120m;
+            original.Lines.ElementAt(1).Currency = "EUR";
+            original.Lines.ElementAt(1).ExchangeRate = 1m;
         }
         var reversal = new JournalEntry
         {
@@ -50,7 +51,7 @@ public sealed class JournalReversalEvidenceTests
     {
         var (original, reversal) = Pair(mixed);
         Assert.True(ReconciliationService.JournalReversesExactly(original, reversal));
-        reversal.Lines[0].ProjectId = Guid.NewGuid();
+        reversal.Lines.First().ProjectId = Guid.NewGuid();
         Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
     }
 
@@ -69,8 +70,8 @@ public sealed class JournalReversalEvidenceTests
     public void Mixed_currency_reversal_requires_functional_balance()
     {
         var (original, reversal) = Pair(true);
-        original.Lines[1].BaseCredit = 119m;
-        reversal.Lines[1].BaseDebit = 119m;
+        original.Lines.ElementAt(1).BaseCredit = 119m;
+        reversal.Lines.ElementAt(1).BaseDebit = 119m;
         Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
     }
 }
