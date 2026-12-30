@@ -869,5 +869,5 @@ namespace ApexERP.Application.Services
             _db.StatutoryRates.Where(r => r.CompanyId == companyId)
                 .OrderBy(r => r.Code).ThenBy(r => r.Currency).ThenByDescending(r => r.EffectiveFrom)
                 .ToListAsync(ct);
-     }
+    }
 }
