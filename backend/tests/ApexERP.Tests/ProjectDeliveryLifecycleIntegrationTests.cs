@@ -426,6 +426,29 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             ctx.ProjectCostJournals.Remove(orphanedPostedCost);
             await ctx.SaveChangesAsync();
 
+            // All source types must fail closed when their journal link is missing,
+            // not just timesheets. A posted status alone is not accounting evidence.
+            foreach (var sourceType in new[] { "InventoryMovement", "ApInvoice", "ResourcePlan" })
+            {
+                var orphan = new ProjectCostJournal
+                {
+                    CompanyId = companyId, ProjectId = projectId, SourceType = sourceType,
+                    SourceId = Guid.NewGuid(), CostDate = new DateTime(2026, 12, 10),
+                    Amount = 1m, DebitAccountId = debitAccountId, CreditAccountId = creditAccountId,
+                    Status = "Posted", PreparedBy = preparedBy, PostedBy = journalPoster,
+                    PostedAt = DateTime.UtcNow, JournalEntryId = Guid.NewGuid()
+                };
+                ctx.ProjectCostJournals.Add(orphan);
+                await ctx.SaveChangesAsync();
+                var blocked = await service.PrepareProjectCloseoutAsync(companyId, projectId, closeoutPreparer);
+                Assert.Equal("Blocked", blocked.Status);
+                Assert.Equal(1, blocked.UnreconciledCostCount);
+                Assert.Equal(440m, blocked.TotalActualCost);
+                ctx.ProjectCloseouts.Remove(blocked);
+                ctx.ProjectCostJournals.Remove(orphan);
+                await ctx.SaveChangesAsync();
+            }
+
             var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, closeoutPreparer);
             closeoutId = closeout.Id;
             Assert.Equal("Draft", closeout.Status);
