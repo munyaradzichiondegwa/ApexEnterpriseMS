@@ -18,6 +18,12 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
         var zeroBudgetProjectCompanyId = Guid.NewGuid();
         var inventoryCostCompanyId = Guid.NewGuid();
         var glBalanceCompanyId = Guid.NewGuid();
+        var timesheetCompanyId = Guid.NewGuid();
+        var tenderBidCompanyId = Guid.NewGuid();
+        var timesheetEmployeeId = Guid.NewGuid();
+        var timesheetProjectId = Guid.NewGuid();
+        var tenderNoticeId = Guid.NewGuid();
+        var tenderVendorId = Guid.NewGuid();
         var inventoryAssetAccountId = Guid.NewGuid();
         var inventoryCogsAccountId = Guid.NewGuid();
         var openingBalanceAccountId = Guid.NewGuid();
@@ -69,6 +75,22 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
                 {
                     Id = glBalanceCompanyId,
                     Name = "Unjournaled opening balance company",
+                    FunctionalCurrency = "USD",
+                    BaseCurrency = "USD",
+                    IsActive = true
+                },
+                new Company
+                {
+                    Id = timesheetCompanyId,
+                    Name = "Project bill-rate company",
+                    FunctionalCurrency = "USD",
+                    BaseCurrency = "USD",
+                    IsActive = true
+                },
+                new Company
+                {
+                    Id = tenderBidCompanyId,
+                    Name = "Tender bid price company",
                     FunctionalCurrency = "USD",
                     BaseCurrency = "USD",
                     IsActive = true
@@ -140,6 +162,41 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
                 AverageCost = 25m,
                 StandardSalesPrice = 40m
             });
+            seed.Employees.Add(new Employee
+            {
+                Id = timesheetEmployeeId, CompanyId = timesheetCompanyId,
+                EmployeeNo = "CFG-TS-001", FirstName = "Project", LastName = "Resource",
+                StartDate = new DateTime(2026, 1, 1), BasicSalary = 1000m, Currency = "USD"
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = timesheetProjectId, CompanyId = timesheetCompanyId,
+                ProjectNo = "CFG-TS-001", Name = "Zero-budget billable project",
+                ManagerId = Guid.NewGuid(), StartDate = new DateTime(2026, 1, 1),
+                Budget = 0m, Status = ProjectStatus.Active
+            });
+            seed.Timesheets.Add(new Timesheet
+            {
+                CompanyId = timesheetCompanyId, EmployeeId = timesheetEmployeeId,
+                ProjectId = timesheetProjectId, Date = new DateTime(2026, 12, 1),
+                Hours = 4m, BillRate = 75m, IsApproved = false
+            });
+            seed.Vendors.Add(new Vendor
+            {
+                CompanyId = tenderBidCompanyId, Code = "CFG-TENDER-VENDOR",
+                Name = "Tender vendor", Currency = "USD"
+            });
+            seed.TenderNotices.Add(new TenderNotice
+            {
+                Id = tenderNoticeId, CompanyId = tenderBidCompanyId,
+                TenderNo = "CFG-TENDER-001", Title = "Currency basis test tender",
+                SubmissionDeadline = new DateTime(2026, 12, 31), Status = TenderStatus.Open
+            });
+            seed.TenderBids.Add(new TenderBid
+            {
+                CompanyId = tenderBidCompanyId, TenderNoticeId = tenderNoticeId,
+                VendorId = tenderVendorId, PriceAmount = 25000m
+            });
 
             await seed.SaveChangesAsync();
         }
@@ -158,6 +215,10 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
             verify, inventoryCostCompanyId));
         Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
             verify, glBalanceCompanyId));
+        Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
+            verify, timesheetCompanyId));
+        Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
+            verify, tenderBidCompanyId));
         Assert.False(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
             verify, emptyCompanyId));
     }
