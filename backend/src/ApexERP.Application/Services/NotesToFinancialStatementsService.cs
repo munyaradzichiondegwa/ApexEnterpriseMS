@@ -13,6 +13,13 @@ namespace ApexERP.Application.Services
     public record ShareCapitalNoteLine(DateTime Date, string Description, decimal Amount);
     public record RelatedPartyNoteLine(string CounterpartyCompanyName, decimal Amount, string Direction, IntercompanyStatus Status);
     public record SegmentNoteLine(string SegmentName, decimal Revenue, decimal Expense, decimal Result);
+    public record FinancingLiabilityMovementLine(
+        string AccountCode, string AccountName, decimal OpeningBalance, decimal FinancingCashFlows,
+        decimal ForeignExchangeChanges, decimal OtherChanges, decimal ClosingBalance,
+        decimal ReconciliationDifference, IReadOnlyList<string> OtherChangeSourceReferences)
+    {
+        public bool RequiresOtherChangeExplanation => Math.Abs(OtherChanges) >= 0.01m;
+    }
 
     public record NotesToFinancialStatementsResult(
         string AccountingPoliciesNote,
@@ -28,6 +35,10 @@ namespace ApexERP.Application.Services
         public EclScheduleResult? ExpectedCreditLossSchedule { get; init; }
         public string ExpectedCreditLossScheduleStatus { get; init; } =
             "No approved, effective IFRS 9 ECL schedule has been executed from posted AR source records.";
+        /// <summary>IAS 7.44A–44E roll-forward for liabilities whose cash flows are classified as financing.</summary>
+        public List<FinancingLiabilityMovementLine> FinancingLiabilityMovements { get; init; } = new();
+        public string FinancingLiabilityMovementStatus { get; init; } =
+            "No financing-liability movement schedule has been generated.";
     }
 
     /// <summary>
@@ -144,8 +155,16 @@ namespace ApexERP.Application.Services
                 .Where(n => n.CompanyId == companyId && n.FinancialYear == periodEnd.Year)
                 .OrderBy(n => n.DisplayOrder)
                 .ToListAsync(ct);
+            var financingLiabilityMovements = await BuildFinancingLiabilityMovementsAsync(
+                companyId, periodStart, periodEnd, ct);
 
-            return new NotesToFinancialStatementsResult(policies, ppe, inventory, arAgeing, apAgeing, shareCapital, relatedParty, segments, otherDisclosures);
+            return new NotesToFinancialStatementsResult(policies, ppe, inventory, arAgeing, apAgeing, shareCapital, relatedParty, segments, otherDisclosures)
+            {
+                FinancingLiabilityMovements = financingLiabilityMovements,
+                FinancingLiabilityMovementStatus = financingLiabilityMovements.Any(x => x.RequiresOtherChangeExplanation)
+                    ? "Opening and closing balances reconcile to the general ledger. Non-cash and other movements are separately identified as residuals with source references; their nature requires preparer explanation and independent review before approval."
+                    : "Opening and closing balances reconcile to the general ledger; no unexplained other movements were identified."
+            };
         }
 
         public async Task<EclScheduleResult> CalculateReceivableExpectedCreditLossAsync(
@@ -437,6 +456,85 @@ namespace ApexERP.Application.Services
                 }.Concat(fxRateEvidence).ToArray(),
                 "IFRS 9 simplified-approach lifetime ECL provision matrix; invoice, receipt, credit-note and reversal history effective at the reporting date, reconciled to current outstanding balances and translated at reporting-date closing rates.");
             return (basis, exposures);
+        }
+
+        private async Task<List<FinancingLiabilityMovementLine>> BuildFinancingLiabilityMovementsAsync(
+            Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
+        {
+            // IAS 7.44C scope is defined by the cash-flow classification of the liability, not by
+            // a generic net-debt label. Only explicitly classified liability accounts are included.
+            var accounts = await _db.GlAccounts
+                .Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Liability &&
+                    a.CashFlowCategory == CashFlowCategory.Financing)
+                .OrderBy(a => a.Code).ToListAsync(ct);
+            if (accounts.Count == 0) return new List<FinancingLiabilityMovementLine>();
+
+            var cashAccountIds = await _db.GlAccounts
+                .Where(a => a.CompanyId == companyId)
+                .ToListAsync(ct);
+            var eligibleCashIds = cashAccountIds
+                .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
+                .Select(a => a.Id).ToHashSet();
+            var financingAccountIds = accounts.Select(a => a.Id).ToHashSet();
+
+            // Use the same posted-ledger trial-balance engine as the primary statements. The
+            // reporting service validates exact reversal evidence and includes reversed originals
+            // together with their posted reversals, preserving historical balances.
+            var reporting = new ReportingService(_db);
+            var openingTb = await reporting.GetTrialBalanceAsync(companyId, periodStart.Date.AddDays(-1), ct);
+            var closingTb = await reporting.GetTrialBalanceAsync(companyId, periodEnd.Date, ct);
+            var openingByCode = openingTb.ToDictionary(x => x.Code, x => x.Credit - x.Debit, StringComparer.OrdinalIgnoreCase);
+            var closingByCode = closingTb.ToDictionary(x => x.Code, x => x.Credit - x.Debit, StringComparer.OrdinalIgnoreCase);
+
+            var start = ReportingDates.StartInclusive(periodStart);
+            var end = ReportingDates.EndExclusive(periodEnd);
+            var rows = await _db.JournalLines
+                .Where(line => financingAccountIds.Contains(line.GlAccountId) &&
+                    line.JournalEntry!.CompanyId == companyId &&
+                    (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                    line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < end)
+                .Select(line => new
+                {
+                    line.GlAccountId,
+                    line.BaseDebit,
+                    line.BaseCredit,
+                    JournalId = line.JournalEntryId,
+                    EntryNo = line.JournalEntry!.EntryNo,
+                    Description = line.JournalEntry.Description,
+                    Reference = line.JournalEntry.Reference,
+                    Source = line.JournalEntry.Source,
+                    EntryDate = line.JournalEntry.EntryDate
+                }).ToListAsync(ct);
+            var journalIds = rows.Select(x => x.JournalId).Distinct().ToList();
+            var cashJournalIds = journalIds.Count == 0 || eligibleCashIds.Count == 0
+                ? new HashSet<Guid>()
+                : (await _db.JournalLines
+                    .Where(line => journalIds.Contains(line.JournalEntryId) && eligibleCashIds.Contains(line.GlAccountId))
+                    .Select(line => line.JournalEntryId).Distinct().ToListAsync(ct)).ToHashSet();
+
+            var result = new List<FinancingLiabilityMovementLine>();
+            foreach (var account in accounts)
+            {
+                var opening = openingByCode.GetValueOrDefault(account.Code);
+                var closing = closingByCode.GetValueOrDefault(account.Code);
+                var accountRows = rows.Where(x => x.GlAccountId == account.Id).ToList();
+                var cashFlows = accountRows.Where(x => cashJournalIds.Contains(x.JournalId) &&
+                        x.Source != JournalSource.FxRevaluation)
+                    .Sum(x => x.BaseCredit - x.BaseDebit);
+                var fxChanges = accountRows.Where(x => x.Source == JournalSource.FxRevaluation)
+                    .Sum(x => x.BaseCredit - x.BaseDebit);
+                var otherChanges = closing - opening - cashFlows - fxChanges;
+                var otherReferences = accountRows
+                    .Where(x => !cashJournalIds.Contains(x.JournalId) && x.Source != JournalSource.FxRevaluation)
+                    .Select(x => $"{x.EntryNo} | {x.EntryDate:yyyy-MM-dd} | {x.Source} | {x.Reference ?? x.Description ?? "No journal description"}")
+                    .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+
+                result.Add(new FinancingLiabilityMovementLine(account.Code, account.Name,
+                    opening, cashFlows, fxChanges, otherChanges, closing,
+                    Math.Round(opening + cashFlows + fxChanges + otherChanges - closing, 2),
+                    otherReferences));
+            }
+            return result;
         }
 
         private static string BuildAccountingPoliciesNote(Company company)
