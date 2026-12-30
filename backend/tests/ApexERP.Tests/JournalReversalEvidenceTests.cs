@@ -124,4 +124,19 @@ public sealed class JournalReversalEvidenceTests
         Assert.False(ReconciliationService.JournalReversesExactly(
             original, reversal, requireGrantDimension: true));
     }
+
+    [Fact]
+    public void Reversal_evidence_rejects_nested_originals_and_invalid_functional_carrying_values()
+    {
+        var (original, reversal) = Pair(false);
+        original.ReversalOfId = Guid.NewGuid();
+        Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
+
+        (original, reversal) = Pair(false);
+        original.Lines.First().BaseDebit = 121m;
+        original.Lines.ElementAt(1).BaseCredit = 121m;
+        reversal.Lines.First().BaseCredit = 121m;
+        reversal.Lines.ElementAt(1).BaseDebit = 121m;
+        Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
+    }
 }
