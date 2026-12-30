@@ -142,14 +142,14 @@ public sealed class OrganisationManagementController : ApiControllerBase
     {
         if (DenyManagement() is { } denied) return denied;
         var name = request.Name?.Trim();
-        var baseCurrency = (request.Currency ?? "USD").Trim().ToUpperInvariant();
-        var functionalCurrency = (request.FunctionalCurrency ?? request.Currency ?? "USD").Trim().ToUpperInvariant();
+        var requestedBaseCurrency = string.IsNullOrWhiteSpace(request.Currency)
+            ? null : request.Currency.Trim().ToUpperInvariant();
+        var requestedFunctionalCurrency = string.IsNullOrWhiteSpace(request.FunctionalCurrency)
+            ? null : request.FunctionalCurrency.Trim().ToUpperInvariant();
         var timezone = (request.Timezone ?? "UTC").Trim();
         var sector = string.IsNullOrWhiteSpace(request.Sector) ? null : request.Sector.Trim();
         if (name is null || name.Length is < 2 or > 250 || request.FiscalYearStartMonth is < 1 or > 12)
             return BadRequest(new { error = "A company name (2-250 characters) and valid fiscal year start month (1-12) are required." });
-        if (!IsThreeLetterCurrencyCode(baseCurrency) || !IsThreeLetterCurrencyCode(functionalCurrency))
-            return BadRequest(new { error = "Base and functional currencies must be three-letter ISO 4217 codes." });
         if (!IsValidTimeZoneId(timezone))
             return BadRequest(new { error = "Enter a recognised IANA time-zone identifier." });
         if (request.RegistrationNo?.Length > 100 || sector?.Length > 80)
@@ -182,6 +182,12 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var tenantProfile = tenantProfileId.HasValue
             ? await _db.DeploymentProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tenantProfileId.Value && x.IsActive, ct)
             : null;
+        var profileCurrency = string.IsNullOrWhiteSpace(tenantProfile?.DefaultCurrency)
+            ? null : tenantProfile.DefaultCurrency.Trim().ToUpperInvariant();
+        var baseCurrency = requestedBaseCurrency ?? requestedFunctionalCurrency ?? profileCurrency;
+        var functionalCurrency = requestedFunctionalCurrency ?? baseCurrency ?? profileCurrency;
+        if (!IsThreeLetterCurrencyCode(baseCurrency) || !IsThreeLetterCurrencyCode(functionalCurrency))
+            return BadRequest(new { error = "Choose a base and functional currency, or configure a deployment profile with a default currency." });
         var sourceRoles = await _db.Roles.IgnoreQueryFilters().Where(x => x.CompanyId == CompanyId).AsNoTracking().ToListAsync(ct);
         if (sourceRoles.Count == 0) sourceRoles.Add(new Role { CompanyId = CompanyId, Name = "Administrator", IsSystemRole = true, PermissionsJson = System.Text.Json.JsonSerializer.Serialize(new[] { "*" }) });
         var company = new Company
@@ -1097,7 +1103,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
     }
 }
 
-public sealed record CreateLegalCompanyRequest(string Name, string? RegistrationNo, string? Currency = "USD",
+public sealed record CreateLegalCompanyRequest(string Name, string? RegistrationNo, string? Currency = null,
     string? FunctionalCurrency = null, int FiscalYearStartMonth = 1, string? Timezone = "UTC",
     string? Sector = null, Guid? ParentCompanyId = null, decimal? OwnershipPercentage = null, bool? IsPublicSectorEntity = null);
 public sealed record CreateBranchRequest(string Code, string Name, Guid? ParentBranchId = null);
