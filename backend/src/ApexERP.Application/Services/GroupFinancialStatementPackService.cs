@@ -312,7 +312,7 @@ public sealed class GroupFinancialStatementPackService
                             amounts.Add(($"Deferred tax liability {t.Jurisdiction}/{t.TaxAuthority}", t.DeferredTaxLiability));
                         }
                     }
-                    await RequireScheduleLedgerBalancesAsync(entity.CompanyId, end, basis, amounts, ct);
+                    await RequireScheduleLedgerBalancesAsync(_db, entity.CompanyId, end, basis, amounts, ct);
                     await RequireScheduleMovementLedgerBalancesAsync(_db, entity.CompanyId, start, end,
                         d.Kind, d.Payload, basis, ct);
                     evidence.Add(new(entity.CompanyId, register.Id, policy.RuleId, d.Kind, basis.Currency,
@@ -672,20 +672,22 @@ public sealed class GroupFinancialStatementPackService
         };
     }
 
-    private async Task RequireScheduleLedgerBalancesAsync(Guid company, DateTime end, SourceScheduleBasis basis,
-        IReadOnlyList<(string Caption, decimal Amount)> amounts, CancellationToken ct)
+    internal static async Task RequireScheduleLedgerBalancesAsync(ApexErpDbContext db, Guid company,
+        DateTime end, SourceScheduleBasis basis, IReadOnlyList<(string Caption, decimal Amount)> amounts,
+        CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(db);
         ScheduleLedgerReconciliation.ValidateMappings(basis.LedgerMappings, amounts);
         var mappings = basis.LedgerMappings;
         var ids = mappings.SelectMany(m => m.AccountIds).ToArray();
-        using var scope = _db.CrossTenantScope();
-        var accounts = await _db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
+        using var scope = db.CrossTenantScope();
+        var accounts = await db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
             .Where(a => ids.Contains(a.Id) && a.CompanyId == company)
             .Select(a => a.Id).ToListAsync(ct);
         if (accounts.Count != ids.Length)
             throw new InvalidOperationException("A mapped ledger account is missing or belongs to another company.");
         var endExclusive = ReportingDates.EndExclusive(end);
-        var balances = await _db.JournalLines.IgnoreQueryFilters()
+        var balances = await db.JournalLines.IgnoreQueryFilters()
             .Where(l => ids.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == company &&
                 (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
                 l.JournalEntry.EntryDate < endExclusive)
