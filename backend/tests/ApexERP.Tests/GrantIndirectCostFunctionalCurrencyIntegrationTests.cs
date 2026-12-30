@@ -320,19 +320,14 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Grant_reconciliation_rejects_duplicate_posted_reversals()
+    public async Task Database_rejects_duplicate_posted_grant_reversals()
     {
         await using var db = await TestDb.CreateAsync();
-        var scenario = await SeedGrantReconciliationAsync(db, reverseOriginal: true,
-            addReversal: true, duplicateReversal: true);
-
-        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
-        var service = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
-        var run = await service.RunAsync(scenario.CompanyId, "Grant",
-            new DateTime(2026, 12, 31), Guid.NewGuid());
-
-        Assert.Equal("Unreconciled", run.Status);
-        Assert.Contains("exact reversal", run.Explanation, StringComparison.OrdinalIgnoreCase);
+        var error = await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() =>
+            SeedGrantReconciliationAsync(db, reverseOriginal: true, addReversal: true, duplicateReversal: true));
+        var postgres = Assert.IsType<Npgsql.PostgresException>(error.InnerException);
+        Assert.Equal("23505", postgres.SqlState);
+        Assert.Equal("IX_JournalEntries_ReversalOfId", postgres.ConstraintName);
     }
 
     [PostgresFact]
