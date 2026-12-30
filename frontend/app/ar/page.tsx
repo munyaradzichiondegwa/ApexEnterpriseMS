@@ -5,8 +5,10 @@ import AppShell from "@/components/AppShell";
 import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import { ReceivablesControlsWorkspace } from "@/components/ReceivablesControlsWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
 export default function ArPage() {
+  const { user } = useAuth();
   const [customers, setCustomers] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [ageing, setAgeing] = useState<any[]>([]);
@@ -23,7 +25,7 @@ export default function ArPage() {
   const [receiptComponents,setReceiptComponents]=useState<Record<string,any>>({});
   const [receiptComponentAmounts,setReceiptComponentAmounts]=useState<Record<string,Record<string,number>>>({});
   const [error, setError] = useState<string | null>(null);
-  const [newCustomer, setNewCustomer] = useState({ code: "", name: "", email: "", currency: "", creditLimit: 0, paymentTermsDays: 30 });
+  const [newCustomer, setNewCustomer] = useState({ code: "", name: "", email: "", currency: user?.functionalCurrency ?? "", creditLimit: 0, paymentTermsDays: 30 });
 
   function load() {
     api.get("/ar/customers").then((r) => setCustomers(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -35,12 +37,16 @@ export default function ArPage() {
     api.get("/tax/codes").then((r) => setTaxCodes(r.data.filter((x:any)=>x.isActive))).catch(() => {});
   }
   useEffect(load, []);
+  useEffect(() => {
+    if (!newCustomer.currency && user?.functionalCurrency)
+      setNewCustomer(current => ({ ...current, currency: user.functionalCurrency! }));
+  }, [newCustomer.currency, user?.functionalCurrency]);
 
   async function createCustomer(e: React.FormEvent) {
     e.preventDefault();
     try {
       await api.post("/ar/customers", newCustomer);
-      setNewCustomer({ code: "", name: "", email: "", currency: "", creditLimit: 0, paymentTermsDays: 30 });
+      setNewCustomer({ code: "", name: "", email: "", currency: user?.functionalCurrency ?? "", creditLimit: 0, paymentTermsDays: 30 });
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
