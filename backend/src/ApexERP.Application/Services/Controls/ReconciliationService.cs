@@ -707,7 +707,7 @@ namespace ApexERP.Application.Services
                     Math.Abs(line.BaseCredit - Math.Round(line.Credit * exchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
         }
 
-        private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
+        internal static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal)
         {
             if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
                 reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
