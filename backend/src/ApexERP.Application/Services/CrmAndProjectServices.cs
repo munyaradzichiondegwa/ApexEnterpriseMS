@@ -1788,8 +1788,12 @@ namespace ApexERP.Application.Services
                     timesheet.Date.Date < project.StartDate.Date ||
                     (project.EndDate.HasValue && timesheet.Date.Date > project.EndDate.Value.Date))
                     throw new InvalidOperationException("The timesheet project must be active for the approved work date.");
-                if (payrollLine.ProjectId == project.Id)
-                    throw new InvalidOperationException("This payroll line is already attributed directly to the timesheet project; a second allocation would double-count its cost.");
+                if (payrollLine.ProjectId.HasValue)
+                    throw new InvalidOperationException(
+                        $"The payroll line is already attributed to project {payrollLine.ProjectId.Value}; it cannot be reallocated to project {project.Id}.");
+                if (payrollLine.GrantId.HasValue && payrollLine.GrantId != project.GrantId)
+                    throw new InvalidOperationException(
+                        "The payroll line's grant attribution does not match the project's linked grant; cross-grant labour reallocation is blocked.");
                 if (project.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == project.GrantId.Value && x.Status == GrantStatus.Active, token))
                     throw new InvalidOperationException("The project grant must remain active before labour can be allocated.");
