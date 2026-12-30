@@ -1050,4 +1050,72 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal("Closed", (await service.CloseProjectAsync(companyId, closeoutId, closer)).Status);
         }
     }
+    [PostgresFact]
+    public async Task Sales_order_capture_reads_customer_only_after_company_configuration_lock_is_acquired()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var cogsAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Sales-order configuration-lock company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "SO-LOCK-CUSTOMER",
+                Name = "Sales-order lock customer", Currency = "USD", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "SO-LOCK-ITEM",
+                Name = "Sales-order lock item", UnitOfMeasure = "EA",
+                AssetAccountId = assetAccountId, CogsAccountId = cogsAccountId, IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var blocker = db.NewContext(companyId);
+        await using var held = await blocker.Database.BeginTransactionAsync();
+        await blocker.AcquireCompanyAccountingConfigurationLockAsync(companyId);
+
+        async Task<SalesOrder> Capture()
+        {
+            await using var context = db.NewContext(companyId);
+            var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+            var service = new CrmService(context, new ArService(context, gl));
+            return await service.CreateSalesOrderAsync(companyId, customerId,
+                new DateTime(2026, 12, 20),
+                new[] { new SalesOrderLineRequest(itemId, 1m, 25m) });
+        }
+
+        var capture = Capture();
+        await Task.Delay(150);
+        Assert.False(capture.IsCompleted,
+            "Sales-order capture must wait for the shared company-accounting-configuration lock before reading its customer.");
+
+        await using (var deactivate = db.NewContext(companyId))
+        {
+            var customer = await deactivate.Customers.SingleAsync(x => x.Id == customerId);
+            customer.IsActive = false;
+            await deactivate.SaveChangesAsync();
+        }
+
+        await held.CommitAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => capture);
+        Assert.Contains("customer must be active", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Empty(await verify.SalesOrders.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
 }
