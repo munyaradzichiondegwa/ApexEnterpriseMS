@@ -276,6 +276,11 @@ namespace ApexERP.Application.Services
                 await _db.Entry(invoice).Collection(x => x.Lines).LoadAsync(token);
                 if (invoice.Status != InvoiceStatus.Draft)
                     throw new InvalidOperationException("Only draft invoices can be posted.");
+                var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoice.SupplierId, token)
+                    ?? throw new InvalidOperationException("The AP invoice supplier no longer belongs to this company.");
+                if (!supplier.IsActive)
+                    throw new InvalidOperationException("An AP invoice cannot be posted while its supplier is inactive.");
                 var approvedVatMappings = new List<TaxAccountMapping>();
                 var approvedVatRates = new Dictionary<Guid, decimal>();
                 TaxAccountMapping? approvedWhtMapping = null;
@@ -534,7 +539,11 @@ namespace ApexERP.Application.Services
                     var whtMapping = approvedWhtMapping ?? throw new InvalidOperationException("The approved WHT mapping changed before posting.");
                     var journalLine = journal.Lines.Single(x => x.GlAccountId == whtMapping.GlAccountId &&
                         x.Credit == invoice.WhtAmount && x.TaxCodeId == null);
-                    var rate = await _db.Suppliers.Where(x => x.Id == invoice.SupplierId && x.CompanyId == companyId).Select(x => x.WhtRate).SingleAsync(token);
+                    // The draft's WHT amount is the captured tax basis. Do not silently
+                    // substitute a supplier rate edited after invoice capture.
+                    var rate = invoice.Subtotal > 0m
+                        ? Math.Round(invoice.WhtAmount / invoice.Subtotal, 6, MidpointRounding.AwayFromZero)
+                        : 0m;
                     _db.InvoiceTaxComponents.Add(new InvoiceTaxComponent
                     {
                         CompanyId = companyId, InvoiceKind = "AP", InvoiceId = invoice.Id,
