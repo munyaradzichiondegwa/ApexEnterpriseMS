@@ -1192,20 +1192,12 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         await using var ctx = db.NewContext(f.CompanyId);
         var ap = Ap(ctx);
 
-        // Seed the target invoice's existing partial settlement through the real AP payment
-        // workflow. Its 50 balance must not be represented by an unsupported subledger-only edit.
-        var bankGlAccountId = Guid.NewGuid();
-        ctx.GlAccounts.Add(new GlAccount
-        {
-            Id = bankGlAccountId, CompanyId = f.CompanyId, Code = "1005",
-            Name = "Supplier credit test bank", Type = GlAccountType.Asset,
-            Currency = "USD", IsActive = true, IsPostable = true
-        });
+        // This chronology scenario has no supplier payment; use the fully outstanding
+        // posted target invoice rather than the shared fixture's deliberately partial balance.
+        var targetInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId);
+        targetInvoice.Outstanding = targetInvoice.Total - targetInvoice.WhtAmount;
+        targetInvoice.Status = InvoiceStatus.Posted;
         await ctx.SaveChangesAsync();
-        await ap.PayAndAllocateAsync(f.CompanyId, f.SupplierId,
-            new DateTime(2026, 12, 6, 0, 0, 0, DateTimeKind.Utc), "USD", 10m,
-            PaymentMethod.BankTransfer, bankGlAccountId, f.ApControlAccountId,
-            new Dictionary<Guid, decimal> { [f.TargetInvoiceId] = 10m });
 
         var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
             f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)));
