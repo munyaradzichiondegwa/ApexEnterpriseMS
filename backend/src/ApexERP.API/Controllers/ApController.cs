@@ -93,8 +93,9 @@ namespace ApexERP.API.Controllers
                 var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
                     .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
                 var currency = JournalValidator.NormaliseCurrency(
-                    string.IsNullOrWhiteSpace(r.Currency) ? companyCurrency : r.Currency)
-                    ?? throw new InvalidOperationException("A valid supplier or company functional currency is required.");
+                    string.IsNullOrWhiteSpace(r.Currency) ? companyCurrency : r.Currency);
+                if (currency == null)
+                    return BadRequest(new { error = "A valid supplier or company functional currency is required." });
                 if (r.PaymentTermsDays < 0)
                     return BadRequest(new { error = "Supplier payment terms cannot be negative." });
                 if (await _db.Suppliers.AnyAsync(x => x.CompanyId == CompanyId && x.Code == r.Code.Trim(), token))
