@@ -423,7 +423,7 @@ public sealed class GroupFinancialStatementPackService
             var opening = mapping.Caption.StartsWith("Opening ", StringComparison.Ordinal);
             var start = ReportingDates.StartInclusive(periodStart);
             var endExclusive = ReportingDates.EndExclusive(periodEnd);
-            List<(decimal BaseDebit, decimal BaseCredit)> lines;
+            List<(Guid JournalEntryId, decimal BaseDebit, decimal BaseCredit)> lines;
             if (opening)
             {
                 var openingRows = await _db.JournalLines.IgnoreQueryFilters().AsNoTracking()
@@ -431,9 +431,9 @@ public sealed class GroupFinancialStatementPackService
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
                         line.JournalEntry.EntryDate < start)
-                    .Select(line => new { line.BaseDebit, line.BaseCredit })
+                    .Select(line => new { line.JournalEntryId, line.BaseDebit, line.BaseCredit })
                     .ToListAsync(ct);
-                lines = openingRows.Select(x => (x.BaseDebit, x.BaseCredit)).ToList();
+                lines = openingRows.Select(x => (x.JournalEntryId, x.BaseDebit, x.BaseCredit)).ToList();
             }
             else
             {
@@ -443,12 +443,16 @@ public sealed class GroupFinancialStatementPackService
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
                         line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
-                    .Select(line => new { line.Id, line.BaseDebit, line.BaseCredit })
+                    .Select(line => new { line.Id, line.JournalEntryId, line.BaseDebit, line.BaseCredit })
                     .ToListAsync(ct);
                 if (selected.Count != lineIds.Length || selected.Select(x => x.Id).Distinct().Count() != lineIds.Length)
                     throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' references a missing, foreign-company, unposted or out-of-period journal line.");
-                lines = selected.Select(x => (x.BaseDebit, x.BaseCredit)).ToList();
+                lines = selected.Select(x => (x.JournalEntryId, x.BaseDebit, x.BaseCredit)).ToList();
             }
+            await ReconciliationService.EnsureSelectedJournalReversalEvidenceAsync(
+                _db.JournalEntries.IgnoreQueryFilters(), companyId,
+                lines.Select(line => line.JournalEntryId).Distinct().ToArray(), ct,
+                $"Framework source schedule movement '{mapping.Caption}'");
             var ledgerBalance = lines.Sum(line => mapping.CreditBalance
                 ? line.BaseCredit - line.BaseDebit : line.BaseDebit - line.BaseCredit) * mapping.LedgerSign;
             if (Math.Abs(ledgerBalance - amounts[mapping.Caption]) > 0.01m)
