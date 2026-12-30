@@ -204,6 +204,25 @@ namespace ApexERP.Application.Services
             var incomeStatement = await _reporting.GetIncomeStatementAsync(companyId, start, periodEnd.Date, ct);
             var netProfit = incomeStatement.NetProfit;
             var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId).ToListAsync(ct);
+            var cashFlowCategoryResolutions = new Dictionary<DateTime, CashFlowCategoryResolution>();
+            var cashFlowCategoryExceptions = new List<string>();
+            CashFlowCategoryResolution ResolveCashFlowCategories(DateTime date)
+            {
+                var key = date.Date;
+                if (!cashFlowCategoryResolutions.TryGetValue(key, out var resolution))
+                {
+                    resolution = Ias7CashFlowCategoryResolver.Resolve(accounts, key, ifrs18Presentation);
+                    cashFlowCategoryResolutions[key] = resolution;
+                    cashFlowCategoryExceptions.AddRange(resolution.Exceptions);
+                }
+                return resolution;
+            }
+            CashFlowCategory ResolveCashFlowCategory(Guid accountId, DateTime date, CashFlowCategory fallback)
+            {
+                var resolution = ResolveCashFlowCategories(date);
+                return resolution.Categories.TryGetValue(accountId, out var category)
+                    ? category : fallback;
+            }
 
             var pnlRows = await (
                 from line in _db.JournalLines
@@ -217,13 +236,12 @@ namespace ApexERP.Application.Services
                     journal.EntryDate, journal.Source, account.Type, account.CashFlowCategory,
                     line.BaseDebit, line.BaseCredit, null)
             ).ToListAsync(ct);
-            var pnlLines = ifrs18Presentation == null
-                ? pnlRows
-                : pnlRows.Select(line => line with
-                {
-                    Ifrs18Category = ResolveIfrs18AccountCategory(
-                        ifrs18Presentation, line.AccountId, line.EntryDate)
-                }).ToList();
+            var pnlLines = pnlRows.Select(line => line with
+            {
+                CashFlowCategory = ResolveCashFlowCategory(line.AccountId, line.EntryDate, line.CashFlowCategory),
+                Ifrs18Category = ifrs18Presentation == null ? null :
+                    ResolveIfrs18AccountCategory(ifrs18Presentation, line.AccountId, line.EntryDate)
+            }).ToList();
             var taxPnlLines = pnlLines.Where(line =>
                 string.Equals(line.Ifrs18Category, Ifrs18PresentationCategories.IncomeTax,
                     StringComparison.Ordinal)).ToList();
@@ -238,7 +256,8 @@ namespace ApexERP.Application.Services
                     ifrs18Presentation.DiscontinuedOperations, ifrs18Presentation.ProfitOrLoss,
                     totalTaxAccountEffect);
 
-            var classificationExceptions = new List<string>();
+            var classificationExceptions = cashFlowCategoryExceptions
+                .Distinct(StringComparer.Ordinal).ToList();
             var unclassifiedBankAccountIds = accounts
                 .Where(a => a.IsBankAccount && a.CashFlowCategory != CashFlowCategory.CashAndCashEquivalents)
                 .Select(a => a.Id).ToHashSet();
@@ -466,6 +485,8 @@ namespace ApexERP.Application.Services
                 select new
                 {
                     line.JournalEntryId,
+                    AccountId = account.Id,
+                    EntryDate = journal.EntryDate,
                     account.CashFlowCategory,
                     line.BaseDebit,
                     line.BaseCredit,
@@ -473,6 +494,18 @@ namespace ApexERP.Application.Services
                     journal.Reference,
                     journal.Description
                 }).ToListAsync(ct);
+            var classifiedActivityLines = activityLines.Select(line => new
+            {
+                line.JournalEntryId,
+                line.AccountId,
+                line.EntryDate,
+                CashFlowCategory = ResolveCashFlowCategory(line.AccountId, line.EntryDate, line.CashFlowCategory),
+                line.BaseDebit,
+                line.BaseCredit,
+                line.EntryNo,
+                line.Reference,
+                line.Description
+            }).ToList();
 
             var cashMovements = await _db.JournalLines
                 .Where(line => cashAccountIds.Contains(line.GlAccountId)
@@ -488,7 +521,7 @@ namespace ApexERP.Application.Services
             var investing = new List<CashFlowLine>();
             var financing = new List<CashFlowLine>();
             var nonCash = new List<CashFlowLine>();
-            foreach (var journalGroup in activityLines.GroupBy(line => line.JournalEntryId))
+            foreach (var journalGroup in classifiedActivityLines.GroupBy(line => line.JournalEntryId))
             {
                 var categories = journalGroup.Select(line => line.CashFlowCategory).Distinct().ToList();
                 var journal = journalGroup.First();
