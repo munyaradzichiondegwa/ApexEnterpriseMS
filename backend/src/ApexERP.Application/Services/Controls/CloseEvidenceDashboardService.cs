@@ -821,6 +821,7 @@ namespace ApexERP.Application.Services
         public Task<StatutoryRate> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var candidate = await _db.StatutoryRates.FirstOrDefaultAsync(
                     x => x.Id == id && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Rate not found.");
