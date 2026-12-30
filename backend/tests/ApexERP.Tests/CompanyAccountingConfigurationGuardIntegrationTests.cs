@@ -183,7 +183,7 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
             });
             seed.Vendors.Add(new Vendor
             {
-                CompanyId = tenderBidCompanyId, Code = "CFG-TENDER-VENDOR",
+                Id = tenderVendorId, CompanyId = tenderBidCompanyId, Code = "CFG-TENDER-VENDOR",
                 Name = "Tender vendor", Currency = "USD"
             });
             seed.TenderNotices.Add(new TenderNotice
