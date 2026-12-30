@@ -446,38 +446,26 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                var hasReversalLink = invoice.ReversalJournalEntryId.HasValue;
                 var invoiceReversalRows = directReversalsByOriginal.GetValueOrDefault(original.Id) ??
                     new List<JournalEntry>();
                 JournalEntry? reversal = null;
-                var validReversal = false;
-                if (hasReversalLink)
-                {
-                    validReversal =
-                        invoiceReversalRows.Count == 1 &&
-                        journals.TryGetValue(invoice.ReversalJournalEntryId!.Value, out reversal) &&
-                        invoiceReversalRows[0].Id == reversal.Id &&
-                        original.Status == JournalStatus.Reversed &&
-                        reversal.Source == JournalSource.AP &&
-                        reversal.Status == JournalStatus.Posted &&
-                        reversal.ReversalOfId == original.Id &&
-                        reversal.Reference == original.Reference &&
-                        HasExactOppositeLines(original, reversal);
-                    if (!validReversal)
-                    {
-                        var reversalInPeriod = invoiceReversalRows.Any(x =>
-                            x.EntryDate >= start && x.EntryDate < endExclusive);
-                        if (invoiceInPeriod || reversalInPeriod)
-                            exceptions.Add($"AP invoice {invoice.InvoiceNo} has missing or non-exact posted reversal evidence; only its original invoice-date movement is included.");
-                    }
-                }
-                else if (original.Status == JournalStatus.Reversed || invoiceReversalRows.Count != 0)
+                var validReversal = ReconciliationService.HasExactJournalReversalLifecycle(
+                    original, invoiceReversalRows, invoice.ReversalJournalEntryId) &&
+                    original.Status == JournalStatus.Reversed &&
+                    invoice.ReversedAtUtc.HasValue && invoiceReversalRows.Count == 1 &&
+                    invoiceReversalRows[0].EntryDate.Date == invoice.ReversedAtUtc.Value.Date;
+                var hasAnyReversalEvidence = invoice.ReversalJournalEntryId.HasValue ||
+                    invoice.ReversedAtUtc.HasValue || original.Status == JournalStatus.Reversed ||
+                    invoiceReversalRows.Count != 0;
+                if (hasAnyReversalEvidence && !validReversal)
                 {
                     var reversalInPeriod = invoiceReversalRows.Any(x =>
                         x.EntryDate >= start && x.EntryDate < endExclusive);
                     if (invoiceInPeriod || reversalInPeriod)
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed or has an unlinked reversal sibling; its original invoice-date movement is included with a reconciliation exception.");
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has missing, mismatched or non-exact linked reversal evidence; only its original invoice-date movement is included.");
                 }
+                else if (validReversal)
+                    reversal = invoiceReversalRows[0];
                 else if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid))
                 {
                     if (invoiceInPeriod)
@@ -520,8 +508,11 @@ namespace ApexERP.Application.Services
                         ReconciliationService.HasExactJournalReversalLifecycle(
                             sourceInvoiceJournalEvidence, sourceInvoiceReversals,
                             sourceInvoiceEvidence!.ReversalJournalEntryId) &&
-                        (sourceInvoiceJournalEvidence.Status == JournalStatus.Posted ||
-                            sourceInvoiceReversals[0].EntryDate.Date >= note.CreditNoteDate.Date);
+                        (sourceInvoiceJournalEvidence.Status == JournalStatus.Posted
+                            ? !sourceInvoiceEvidence.ReversedAtUtc.HasValue
+                            : sourceInvoiceEvidence.ReversedAtUtc.HasValue &&
+                                sourceInvoiceReversals[0].EntryDate.Date == sourceInvoiceEvidence.ReversedAtUtc.Value.Date &&
+                                sourceInvoiceReversals[0].EntryDate.Date >= note.CreditNoteDate.Date);
                 }
                 if (!sourceInvoiceValid || !note.JournalEntryId.HasValue ||
                     !journals.TryGetValue(note.JournalEntryId.Value, out var original) ||
