@@ -199,6 +199,20 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Journal entry {original.EntryNo} has already been reversed.");
                 if (original.Status != JournalStatus.Posted)
                     throw new InvalidOperationException("Only posted journal entries can be reversed.");
+
+                // Inventory valuation postings change cost layers and/or physical quantities as well
+                // as the GL. A journal-only reversal would leave those source ledgers unchanged.
+                // NRV reversals must be reassessed against remaining stock; write-off recoveries must
+                // be evidenced by a physical count and a posted stock-restoration movement.
+                var inventoryValuation = await _db.InventoryNrvAssessments.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.JournalEntryId == original.Id && x.Status == "Posted", token);
+                if (inventoryValuation != null)
+                {
+                    var message = string.Equals(inventoryValuation.Kind, "WriteOff", StringComparison.OrdinalIgnoreCase)
+                        ? "An inventory write-off cannot be reversed through a GL-only journal reversal. Verify recovered stock through a controlled physical inventory count and post the resulting inventory adjustment so quantity, location, traceability and valuation evidence are restored together."
+                        : "An inventory NRV or obsolescence posting cannot be reversed through a GL-only journal reversal. Reassess the remaining stock under IAS 2 and post a source-aware valuation adjustment so cost layers and carrying values remain aligned.";
+                    throw new InvalidOperationException(message);
+                }
                 if (await (from asset in _db.FixedAssets
                     join line in _db.JournalLines on asset.AcquisitionJournalLineId equals (Guid?)line.Id
                     where asset.CompanyId == companyId && line.JournalEntryId == original.Id
