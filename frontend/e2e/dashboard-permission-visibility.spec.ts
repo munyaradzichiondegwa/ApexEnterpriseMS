@@ -52,6 +52,8 @@ test("financial-report readers see the executive dashboard while inaccessible in
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await expect(page.getByText("$500.00")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Cash, working capital and control health" })).toBeVisible();
+  await expect(page.getByText("Operational cash", { exact: true })).toBeVisible();
+  await expect(page.getByText("IAS 7 statement eligibility is assessed separately.", { exact: false })).toBeVisible();
   await expect(page.getByText("Stock data is unavailable to your role or could not be loaded.")).toBeVisible();
   await expect(page.getByText("All stock levels healthy.")).toHaveCount(0);
   await expect(page.getByText("Unavailable", { exact: true })).toHaveCount(1); // Only the unrelated low-stock summary is unavailable.
