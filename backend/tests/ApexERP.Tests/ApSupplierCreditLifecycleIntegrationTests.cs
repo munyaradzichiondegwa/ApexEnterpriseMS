@@ -1069,6 +1069,36 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
     }
 
     [PostgresFact]
+    public async Task AP_target_invoice_reversal_cannot_be_backdated_before_a_credit_application_reversal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Posted);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var ap = Ap(ctx);
+
+        var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc)));
+        await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
+        var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
+            f.TargetInvoiceId, 10m, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
+        await ap.ReverseSupplierCreditApplicationAsync(f.CompanyId, application.Id,
+            new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid(),
+            "Reverse application before target invoice correction");
+
+        var chronologyError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ap.ReverseInvoiceAsync(f.CompanyId, f.TargetInvoiceId,
+                new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc),
+                "Backdated target invoice reversal", Guid.NewGuid()));
+        Assert.Contains("cannot precede the reversal date of a linked supplier credit application",
+            chronologyError.Message, StringComparison.OrdinalIgnoreCase);
+
+        var reversedInvoice = await ap.ReverseInvoiceAsync(f.CompanyId, f.TargetInvoiceId,
+            new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc),
+            "Reverse target invoice after application reversal", Guid.NewGuid());
+        Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
+    }
+
+    [PostgresFact]
     public async Task Supplier_credit_creation_accepts_partially_settled_source_invoice()
     {
         await using var db = await TestDb.CreateAsync();
