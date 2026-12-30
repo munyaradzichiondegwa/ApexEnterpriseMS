@@ -175,6 +175,9 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         var periodId = Guid.NewGuid();
         var arControlId = Guid.NewGuid();
         var revenueId = Guid.NewGuid();
+        var bankId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var receiptJournalId = Guid.NewGuid();
         var badDebtExpenseId = Guid.NewGuid();
         var allowanceId = Guid.NewGuid();
         var invoiceId = Guid.NewGuid();
@@ -204,6 +207,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = arControlId, CompanyId = companyId, Code = "1200", Name = "USD receivables", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsMonetary = true },
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "USD revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankId, CompanyId = companyId, Code = "1010", Name = "USD bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = badDebtExpenseId, CompanyId = companyId, Code = "6100", Name = "ECL expense", Type = GlAccountType.Expense, Currency = "ZWL", IsActive = true, IsPostable = true },
                 new GlAccount { Id = allowanceId, CompanyId = companyId, Code = "1290", Name = "ECL allowance", Type = GlAccountType.Asset, Currency = "ZWL", IsActive = true, IsPostable = true });
             seed.ExchangeRates.Add(new ExchangeRate
@@ -222,21 +226,45 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
                 Id = invoiceId, CompanyId = companyId, CustomerId = customerId,
                 InvoiceNo = "ECL-FX-INV-001", InvoiceDate = invoiceDate,
                 DueDate = new DateTime(2027, 1, 15), Currency = "USD", ExchangeRate = 25m,
-                Subtotal = 100m, VatAmount = 0m, Total = 100m, Outstanding = 100m,
-                Status = InvoiceStatus.Posted, JournalEntryId = invoiceJournalId
+                Subtotal = 100m, VatAmount = 0m, Total = 100m, Outstanding = 0m,
+                Status = InvoiceStatus.Paid, JournalEntryId = invoiceJournalId
             });
-            seed.JournalEntries.Add(new JournalEntry
+            seed.ArReceipts.Add(new ArReceipt
             {
-                Id = invoiceJournalId, CompanyId = companyId, PeriodId = periodId,
-                EntryNo = "ECL-FX-AR-001", EntryDate = invoiceDate,
-                Source = JournalSource.AR, Reference = "ECL-FX-INV-001",
-                Status = JournalStatus.Posted,
-                Lines = new List<JournalLine>
-                {
-                    new() { Id = Guid.NewGuid(), GlAccountId = arControlId, Debit = 100m, Currency = "USD", ExchangeRate = 25m, BaseDebit = 2500m },
-                    new() { Id = Guid.NewGuid(), GlAccountId = revenueId, Credit = 100m, Currency = "USD", ExchangeRate = 25m, BaseCredit = 2500m }
-                }
+                Id = receiptId, CompanyId = companyId, CustomerId = customerId,
+                ReceiptNo = "ECL-FX-RCPT-001", ReceiptDate = new DateTime(2026, 12, 29),
+                Currency = "USD", Amount = 100m, PaymentMethod = PaymentMethod.BankTransfer,
+                JournalEntryId = receiptJournalId
             });
+            seed.ArReceiptAllocations.Add(new ArReceiptAllocation
+            {
+                Id = Guid.NewGuid(), ArReceiptId = receiptId, ArInvoiceId = invoiceId, AmountApplied = 100m
+            });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = invoiceJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "ECL-FX-AR-001", EntryDate = invoiceDate,
+                    Source = JournalSource.AR, Reference = "ECL-FX-INV-001",
+                    Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { Id = Guid.NewGuid(), GlAccountId = arControlId, Debit = 100m, Currency = "USD", ExchangeRate = 25m, BaseDebit = 2500m },
+                        new() { Id = Guid.NewGuid(), GlAccountId = revenueId, Credit = 100m, Currency = "USD", ExchangeRate = 25m, BaseCredit = 2500m }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = receiptJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "ECL-FX-RCPT-001", EntryDate = new DateTime(2026, 12, 29),
+                    Source = JournalSource.AR, Reference = "ECL-FX-RCPT-001",
+                    Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { Id = Guid.NewGuid(), GlAccountId = bankId, Debit = 100m, Currency = "USD", ExchangeRate = 26m, BaseDebit = 2600m },
+                        new() { Id = Guid.NewGuid(), GlAccountId = arControlId, Credit = 100m, Currency = "USD", ExchangeRate = 26m, BaseCredit = 2600m }
+                    }
+                });
             await seed.SaveChangesAsync();
         }
 
@@ -252,6 +280,8 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         Assert.Equal(260m, run.RequiredAllowance);
         Assert.Contains("ZWL", run.MatrixSnapshotJson, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("ECL-FX-CLOSING-2026-12-20", run.MatrixSnapshotJson, StringComparison.Ordinal);
+        Assert.Contains("AR-CLOSING-FX-RATE:ECL-FX-INV-001", run.MatrixSnapshotJson, StringComparison.Ordinal);
+        Assert.Contains(":26:", run.MatrixSnapshotJson, StringComparison.Ordinal);
 
         run.Status = "Approved";
         run.ApprovedBy = Guid.NewGuid();
