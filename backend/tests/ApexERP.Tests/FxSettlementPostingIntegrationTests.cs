@@ -59,7 +59,7 @@ public sealed class FxSettlementPostingIntegrationTests
         Assert.False(FxSettlementPosting.IsValidPriorSettlementLifecycle(
             original, new[] { reversal, draftSibling }, settlementDate));
 
-        reversal.Lines[0].BaseCredit = 119m;
+        reversal.Lines.First().BaseCredit = 119m;
         Assert.False(FxSettlementPosting.IsValidPriorSettlementLifecycle(
             original, new[] { reversal }, settlementDate));
     }
