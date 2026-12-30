@@ -46,23 +46,39 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetCustomers() => Ok(await _db.Customers.Where(c => c.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost("customers")]
-        public async Task<IActionResult> CreateCustomer(CreateCustomerRequest r)
+        public async Task<IActionResult> CreateCustomer(CreateCustomerRequest r, CancellationToken ct)
         {
-            // A request model, not the entity: the client cannot set the id, the tenant or the inter-company link.
-            if (string.IsNullOrWhiteSpace(r.Code) || string.IsNullOrWhiteSpace(r.Name)) return BadRequest(new { error = "A customer code and name are required." });
-            if (r.CreditLimit < 0) return BadRequest(new { error = "The credit limit cannot be negative." });
-            var currency = string.IsNullOrWhiteSpace(r.Currency) ? "USD" : r.Currency.Trim().ToUpperInvariant();
-            if (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z') || r.PaymentTermsDays < 0)
-                return BadRequest(new { error = "Customer currency must be a three-letter ISO code and payment terms cannot be negative." });
-            if (await _db.Customers.AnyAsync(x => x.CompanyId == CompanyId && x.Code == r.Code.Trim())) return Conflict(new { error = $"Customer code {r.Code.Trim()} already exists." });
-            var c = new Customer
+            // A request model, not the entity: the client cannot set the id, tenant or inter-company link.
+            if (string.IsNullOrWhiteSpace(r.Code) || string.IsNullOrWhiteSpace(r.Name))
+                return BadRequest(new { error = "A customer code and name are required." });
+            if (r.CreditLimit < 0)
+                return BadRequest(new { error = "The credit limit cannot be negative." });
+
+            return await _db.InTransactionAsync<IActionResult>(async token =>
             {
-                CompanyId = CompanyId, Code = r.Code.Trim(), Name = r.Name.Trim(), Email = r.Email, Phone = r.Phone, Currency = currency,
-                CreditLimit = r.CreditLimit, ArAccountId = r.ArAccountId, VatNo = r.VatNo, PaymentTermsDays = r.PaymentTermsDays, Tin = r.Tin, LegalName = r.LegalName, FiscalAddress = r.FiscalAddress, CreatedBy = UserId
-            };
-            _db.Customers.Add(c);
-            await _db.SaveChangesAsync();
-            return Ok(c);
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
+                    .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var currency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(r.Currency) ? companyCurrency : r.Currency)
+                    ?? throw new InvalidOperationException("A valid customer or company functional currency is required.");
+                if (r.PaymentTermsDays < 0)
+                    return BadRequest(new { error = "Customer payment terms cannot be negative." });
+                if (await _db.Customers.AnyAsync(x => x.CompanyId == CompanyId && x.Code == r.Code.Trim(), token))
+                    return Conflict(new { error = $"Customer code {r.Code.Trim()} already exists." });
+
+                var customer = new Customer
+                {
+                    CompanyId = CompanyId, Code = r.Code.Trim(), Name = r.Name.Trim(),
+                    Email = r.Email, Phone = r.Phone, Currency = currency,
+                    CreditLimit = r.CreditLimit, ArAccountId = r.ArAccountId, VatNo = r.VatNo,
+                    PaymentTermsDays = r.PaymentTermsDays, Tin = r.Tin, LegalName = r.LegalName,
+                    FiscalAddress = r.FiscalAddress, CreatedBy = UserId
+                };
+                _db.Customers.Add(customer);
+                await _db.SaveChangesAsync(token);
+                return Ok(customer);
+            }, ct);
         }
 
         /// <summary>Without <c>page</c> the latest 200 invoices come back as before; with <c>page</c> (and optional <c>pageSize</c>, max 200) the response is paged.</summary>
