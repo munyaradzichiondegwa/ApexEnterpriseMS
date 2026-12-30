@@ -42,6 +42,7 @@ namespace ApexERP.Application.Services
             {
                 // Grant numbers are company-scoped identifiers. Serialize the existence check
                 // and insert so concurrent donor onboarding cannot create duplicate numbers.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync(
                     $"grant-number:{companyId:N}:{grantNoNormalized.ToUpperInvariant()}", token);
                 if (!await _db.Customers.AnyAsync(c =>
@@ -496,6 +497,9 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                // Acquire the global accounting-configuration lock before the grant lock.
+                // Sub-award currency/award amounts are part of the company's guarded source inventory.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // Share the grant-level lock with disbursements and closeout. Without this,
                 // concurrent sub-award creation can both read the same remaining award balance.
                 await _db.AcquireTransactionLockAsync($"grant-subaward:{companyId:N}:{grantId:N}", token);
@@ -543,6 +547,9 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A positive disbursement amount and valid date are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                // Disbursement records carry grant-currency amounts and are included in the
+                // company accounting-configuration source guard.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var grantId = await _db.SubAwards.Where(s => s.Id == subAwardId && s.CompanyId == companyId)
                     .Select(s => (Guid?)s.GrantId).FirstOrDefaultAsync(token)
                     ?? throw new InvalidOperationException("Sub-award not found.");
