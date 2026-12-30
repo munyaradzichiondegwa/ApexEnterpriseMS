@@ -19,7 +19,7 @@ const FUTURE = "2026-10-25T10:15:00Z";
 const PAST = "2026-10-25T09:00:00Z";
 
 const validUser = (over: Record<string, unknown> = {}) =>
-  JSON.stringify({ userId: "u1", companyId: "c1", email: "a@b.co", role: "Administrator", permissions: ["*"], expiresAt: FUTURE, ...over });
+  JSON.stringify({ userId: "u1", companyId: "c1", email: "a@b.co", role: "Administrator", permissions: ["*"], functionalCurrency: "ZWG", expiresAt: FUTURE, ...over });
 
 const withSession = (user: string) => fakeStorage({ [STORAGE_KEYS.user]: user });
 
@@ -35,6 +35,7 @@ describe("readSession", () => {
     if (result.status === "ok") {
       expect(result.user.userId).toBe("u1");
       expect(result.user.permissions).toEqual(["*"]);
+      expect(result.user.functionalCurrency).toBe("ZWG");
     }
   });
 
@@ -72,6 +73,12 @@ describe("readSession", () => {
     expect(readSession(withSession(validUser({ expiresAt: "yesterday-ish" })), NOW).status).toBe("ok");
   });
 
+  it("accepts older sessions without a functional currency without inventing USD", () => {
+    const result = readSession(withSession(validUser({ functionalCurrency: undefined })), NOW);
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") expect(result.user.functionalCurrency).toBeUndefined();
+  });
+
   it("accepts a session with no recorded expiry", () => {
     expect(readSession(withSession(validUser({ expiresAt: undefined })), NOW).status).toBe("ok");
   });
@@ -94,12 +101,13 @@ describe("readSession", () => {
 });
 
 describe("writeSession / clearSession", () => {
-  const response = { accessToken: "a", refreshToken: "", expiresAt: FUTURE, userId: "u1", companyId: "c1", role: "Accountant", permissions: ["gl.read"] };
+  const response = { accessToken: "a", refreshToken: "", expiresAt: FUTURE, userId: "u1", companyId: "c1", role: "Accountant", permissions: ["gl.read"], functionalCurrency: "ZWG" };
 
   it("round-trips through readSession", () => {
     const storage = fakeStorage();
     const user = writeSession(storage, response, "a@b.co");
     expect(user.permissions).toEqual(["gl.read"]);
+    expect(user.functionalCurrency).toBe("ZWG");
     const read = readSession(storage, NOW);
     expect(read.status).toBe("ok");
     if (read.status === "ok") expect(read.user).toEqual(user);
