@@ -2100,7 +2100,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         {
             new StatementLineInput(statement, "OPENING_CASH_BALANCE", 100m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "CASH_RECEIPTS", 100m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "RECEIPT_GENERAL", 100m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "CASH_PAYMENTS", 50m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "PAYMENT_OPERATING", 50m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "NET_CASH_MOVEMENT", 50m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 20m, true, true, "IPSAS-CASH-SOURCE"),
@@ -2115,7 +2117,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         {
             new ComparativeStatementLineInput(statement, "OPENING_CASH_BALANCE", 80m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "CASH_RECEIPTS", 70m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "RECEIPT_GENERAL", 70m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 50m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "PAYMENT_OPERATING", 50m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 20m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 100m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "IPSAS-CASH-COMP"),
