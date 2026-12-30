@@ -1145,6 +1145,25 @@ public sealed class SupplyChainIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => ap.ReverseInvoiceAsync(companyId,
             finalInvoice.Id, new DateTime(2026, 3, 12), "Duplicate reversal attempt.", managerId));
 
+        var exactInvoiceReversalId = reversedInvoice.ReversalJournalEntryId!.Value;
+        var exactInvoiceReversedAt = reversedInvoice.ReversedAtUtc!.Value;
+        reversedInvoice.ReversalJournalEntryId = finalInvoice.JournalEntryId;
+        await ctx.SaveChangesAsync();
+        var mismatchedInvoicePointer = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
+        Assert.Contains(mismatchedInvoicePointer.Exceptions,
+            x => x.Contains(finalInvoice.InvoiceNo, StringComparison.Ordinal));
+        reversedInvoice.ReversalJournalEntryId = exactInvoiceReversalId;
+        reversedInvoice.ReversedAtUtc = exactInvoiceReversedAt;
+        await ctx.SaveChangesAsync();
+
+        reversedInvoice.ReversedAtUtc = new DateTime(2026, 3, 11);
+        await ctx.SaveChangesAsync();
+        var mismatchedInvoiceReversalDate = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
+        Assert.Contains(mismatchedInvoiceReversalDate.Exceptions,
+            x => x.Contains(finalInvoice.InvoiceNo, StringComparison.Ordinal));
+        reversedInvoice.ReversedAtUtc = exactInvoiceReversedAt;
+        await ctx.SaveChangesAsync();
+
         // The cancelled invoice's quantity is released from the PO-line match. The remaining
         // unbilled receipt quantity can now be returned, and the procurement bridge reconciles
         // to the still-posted invoice plus the exact source GRN return.
