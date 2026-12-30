@@ -5042,9 +5042,30 @@ namespace ApexERP.Application.Services
 
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var original = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
                     x.Id == originalActualId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The original budget execution actual was not found.");
+
+                var sourceLockKeys = new List<string>
+                {
+                    $"public-sector-budget-actual-source:{companyId:N}:{original.SourceKind}:{original.SourceRecordId:N}"
+                };
+                if (original.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                    externalCashbookReversalTransactionId.HasValue)
+                    sourceLockKeys.Add(
+                        $"public-sector-budget-actual-source:{companyId:N}:{PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction}:{externalCashbookReversalTransactionId.Value:N}");
+                foreach (var lockKey in sourceLockKeys.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
+                    await _db.AcquireTransactionLockAsync(lockKey, token);
+                if (original.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+                {
+                    var cashbookRowIds = new[] { original.SourceRecordId, externalCashbookReversalTransactionId }
+                        .Where(x => x.HasValue).Select(x => x!.Value).Distinct().OrderBy(x => x).ToArray();
+                    foreach (var rowId in cashbookRowIds)
+                        await _db.AcquireTransactionLockAsync(
+                            $"ipsas24-cashbook-transfer-row:{companyId:N}:{rowId:N}", token);
+                }
+                await _db.Entry(original).ReloadAsync(token);
                 if (original.ReversalOfId.HasValue || original.Status != PublicSectorBudgetActualStatus.Certified)
                     throw new InvalidOperationException("Only an unreversed, certified original actual can be reversed.");
                 if (original.CreatedBy == actorId || original.CertifiedBy == actorId)
