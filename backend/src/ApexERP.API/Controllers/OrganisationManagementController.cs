@@ -182,12 +182,17 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var tenantProfile = tenantProfileId.HasValue
             ? await _db.DeploymentProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tenantProfileId.Value && x.IsActive, ct)
             : null;
-        var profileCurrency = string.IsNullOrWhiteSpace(tenantProfile?.DefaultCurrency)
-            ? null : tenantProfile.DefaultCurrency.Trim().ToUpperInvariant();
-        var baseCurrency = requestedBaseCurrency ?? requestedFunctionalCurrency ?? profileCurrency;
-        var functionalCurrency = requestedFunctionalCurrency ?? baseCurrency ?? profileCurrency;
+
+        // Deployment profiles are sector/workflow templates, not currency authorities.
+        // Default each new legal entity from the authenticated active company; explicit
+        // base/functional currency overrides remain independently configurable.
+        var currentCompany = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == CompanyId && x.TenantId == TenantId && x.IsActive, ct)
+            ?? throw new UnauthorizedAccessException("The active legal-entity context is unavailable.");
+        var baseCurrency = requestedBaseCurrency ?? currentCompany.BaseCurrency.Trim().ToUpperInvariant();
+        var functionalCurrency = requestedFunctionalCurrency ?? currentCompany.FunctionalCurrency.Trim().ToUpperInvariant();
         if (!IsThreeLetterCurrencyCode(baseCurrency) || !IsThreeLetterCurrencyCode(functionalCurrency))
-            return BadRequest(new { error = "Choose a base and functional currency, or configure a deployment profile with a default currency." });
+            return BadRequest(new { error = "The active legal entity must have valid base and functional currencies, or valid currency overrides must be supplied." });
         var sourceRoles = await _db.Roles.IgnoreQueryFilters().Where(x => x.CompanyId == CompanyId).AsNoTracking().ToListAsync(ct);
         if (sourceRoles.Count == 0) sourceRoles.Add(new Role { CompanyId = CompanyId, Name = "Administrator", IsSystemRole = true, PermissionsJson = System.Text.Json.JsonSerializer.Serialize(new[] { "*" }) });
         var company = new Company
