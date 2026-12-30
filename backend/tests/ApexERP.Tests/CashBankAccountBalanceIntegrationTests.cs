@@ -244,4 +244,67 @@ public sealed class CashBankAccountBalanceIntegrationTests
         var dashboardCash = await DashboardService.GetCashBalanceAsync(context, companyId, date.AddDays(5));
         Assert.Equal(95m, dashboardCash);
     }
+    [PostgresFact]
+    public async Task Bank_account_creation_uses_a_transaction_and_serializes_one_register_per_gl_account()
+    {
+        await using var database = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var bankGlId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        await using (var seed = database.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Bank account creation company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.GlAccounts.Add(new GlAccount
+            {
+                Id = bankGlId, CompanyId = companyId, Code = "1000", Name = "Operating bank",
+                Type = GlAccountType.Asset, Currency = "USD", IsActive = true,
+                IsPostable = true, IsBankAccount = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = database.NewContext(companyId, userId);
+        var controller = new CashBankController(context, null!);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", userId.ToString())
+                }, "integration-test"))
+            }
+        };
+
+        var request = new BankAccount
+        {
+            Name = "Operating USD",
+            AccountNo = "BANK-CREATE-001",
+            BankName = "Test Bank",
+            Currency = "usd",
+            GlAccountId = bankGlId
+        };
+        var created = await controller.CreateAccount(request, CancellationToken.None);
+        var ok = Assert.IsType<OkObjectResult>(created);
+        var saved = Assert.IsType<BankAccount>(ok.Value);
+        Assert.Equal("USD", saved.Currency);
+        Assert.Equal(companyId, saved.CompanyId);
+
+        var duplicate = await controller.CreateAccount(new BankAccount
+        {
+            Name = "Duplicate register",
+            AccountNo = "BANK-CREATE-002",
+            BankName = "Test Bank",
+            Currency = "USD",
+            GlAccountId = bankGlId
+        }, CancellationToken.None);
+        Assert.IsType<ConflictObjectResult>(duplicate);
+        Assert.Single(await context.BankAccounts.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
 }
