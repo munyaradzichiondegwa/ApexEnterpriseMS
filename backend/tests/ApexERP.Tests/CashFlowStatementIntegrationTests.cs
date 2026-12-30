@@ -801,11 +801,10 @@ public sealed class CashFlowStatementIntegrationTests
         }
 
         await using var context = db.NewContext(companyId);
+        var service = new CashFlowStatementService(context, new ReportingService(context));
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ReconciliationService.EnsureCashJournalReversalEvidenceAsync(
-                context.JournalEntries, context.JournalLines, context.GlAccounts,
-                companyId, new[] { cashId }, new DateTime(2026, 2, 1),
-                CancellationToken.None, "IAS 7 cash-flow test"));
+            service.GetStatementAsync(companyId,
+                new DateTime(2026, 1, 1), new DateTime(2026, 1, 31)));
 
         Assert.Contains("invalid reversal evidence", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
