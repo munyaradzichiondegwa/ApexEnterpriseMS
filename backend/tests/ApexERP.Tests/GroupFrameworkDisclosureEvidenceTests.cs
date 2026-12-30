@@ -242,6 +242,10 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
                 new ScheduleMovementRateEvidence("Current tax expense movement", new DateTime(2026, 10, 15), 207.5m, "schedule-source"),
                 new ScheduleMovementRateEvidence("Current tax paid", new DateTime(2026, 11, 15), 100m, "schedule-source"),
                 new ScheduleMovementRateEvidence("Current tax withholding credits", new DateTime(2026, 12, 15), 10m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Opening current tax receivable", new DateTime(2026, 9, 30), 10m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Additional current tax prepayments", new DateTime(2026, 10, 15), 40m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Current tax refunds received", new DateTime(2026, 11, 15), 5m, "schedule-source"),
+                new ScheduleMovementRateEvidence("Current tax receivable applied against payable", new DateTime(2026, 12, 15), 10m, "schedule-source"),
                 new ScheduleMovementRateEvidence("Opening deferred tax asset ZW/ZIMRA", new DateTime(2026, 9, 30), 15m, "schedule-source"),
                 new ScheduleMovementRateEvidence("Deferred tax asset originations ZW/ZIMRA", new DateTime(2026, 10, 15), 5m, "schedule-source"),
                 new ScheduleMovementRateEvidence("Deferred tax asset foreign exchange movement ZW/ZIMRA", new DateTime(2026, 12, 15), 2m, "schedule-source"),
@@ -255,6 +259,10 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
                 new ScheduleMovementLedgerMapping("Current tax expense movement", new[] { Guid.NewGuid() }, false, 1) { JournalLineIds = new[] { Guid.NewGuid() } },
                 new ScheduleMovementLedgerMapping("Current tax paid", new[] { Guid.NewGuid() }, true, -1) { JournalLineIds = new[] { Guid.NewGuid() } },
                 new ScheduleMovementLedgerMapping("Current tax withholding credits", new[] { Guid.NewGuid() }, true, -1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Opening current tax receivable", new[] { Guid.NewGuid() }, false, 1),
+                new ScheduleMovementLedgerMapping("Additional current tax prepayments", new[] { Guid.NewGuid() }, false, 1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Current tax refunds received", new[] { Guid.NewGuid() }, false, -1) { JournalLineIds = new[] { Guid.NewGuid() } },
+                new ScheduleMovementLedgerMapping("Current tax receivable applied against payable", new[] { Guid.NewGuid() }, false, -1) { JournalLineIds = new[] { Guid.NewGuid() } },
                 new ScheduleMovementLedgerMapping("Opening deferred tax asset ZW/ZIMRA", new[] { Guid.NewGuid() }, false, 1),
                 new ScheduleMovementLedgerMapping("Deferred tax asset originations ZW/ZIMRA", new[] { Guid.NewGuid() }, false, 1) { JournalLineIds = new[] { Guid.NewGuid() } },
                 new ScheduleMovementLedgerMapping("Deferred tax asset foreign exchange movement ZW/ZIMRA", new[] { Guid.NewGuid() }, false, 1) { JournalLineIds = new[] { Guid.NewGuid() } },
@@ -282,6 +290,7 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
                 new CurrentTaxRollForward(40m, 207.5m, 0m, 100m, 10m, 137.5m),
                 Array.Empty<TaxTemporaryDifference>())
             {
+                CurrentTaxReceivable = new CurrentTaxReceivableRollForward(10m, 40m, 5m, 10m, 35m),
                 DeferredTaxRollForwards = new[]
                 {
                     new DeferredTaxRollForward("ZW", "ZIMRA", "USD",
@@ -319,6 +328,10 @@ public sealed class GroupFrameworkDisclosureEvidenceTests
         Assert.Contains(tax, x => x.Caption == "Opening current tax payable" && x.Amount == 40m);
         Assert.Contains(tax, x => x.Caption == "Current tax expense movement" && x.Amount == 207.5m);
         Assert.Contains(tax, x => x.Caption == "Current tax paid" && x.Amount == 100m);
+        Assert.Contains(tax, x => x.Caption == "Opening current tax receivable" && x.Amount == 10m);
+        Assert.Contains(tax, x => x.Caption == "Additional current tax prepayments" && x.Amount == 40m);
+        Assert.Contains(tax, x => x.Caption == "Current tax refunds received" && x.Amount == 5m);
+        Assert.Contains(tax, x => x.Caption == "Current tax receivable applied against payable" && x.Amount == 10m);
         Assert.Contains(tax, x => x.Caption == "Opening deferred tax asset ZW/ZIMRA" && x.Amount == 15m);
         Assert.Contains(tax, x => x.Caption == "Deferred tax asset foreign exchange movement ZW/ZIMRA" && x.Amount == 2m);
         Assert.Contains(tax, x => x.Caption == "Opening deferred tax liability ZW/ZIMRA" && x.Amount == 10m);
