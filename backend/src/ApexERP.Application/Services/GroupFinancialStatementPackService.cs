@@ -505,6 +505,133 @@ public sealed class GroupFinancialStatementPackService
         }
     }
 
+    /// <summary>
+    /// Income-tax cash movements must be backed by an exact same-journal cash-equivalent line.
+    /// Tax-control movements alone are not evidence of cash paid or refunded. Non-cash
+    /// withholding credits and applications against payable are deliberately excluded.
+    /// </summary>
+    internal static async Task RequireIncomeTaxCashCounterpartEvidenceAsync(
+        ApexErpDbContext db, Guid companyId, DateTime periodStart, DateTime periodEnd,
+        JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var input = payload.Deserialize<TaxScheduleInput>(options)
+            ?? throw new InvalidOperationException("Income-tax source register payload is invalid.");
+        var receivable = input.CurrentTaxReceivable
+            ?? throw new InvalidOperationException("Income-tax source register requires a current-tax receivable roll-forward.");
+        var cashCaptions = new Dictionary<string, decimal>(StringComparer.Ordinal)
+        {
+            ["Current tax paid"] = input.CurrentTax.TaxPaid,
+            ["Additional current tax prepayments"] = receivable.AdditionalPrepayments,
+            ["Current tax refunds received"] = receivable.RefundsReceived
+        };
+        var mappings = basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>();
+        var start = ReportingDates.StartInclusive(periodStart);
+        var endExclusive = ReportingDates.EndExclusive(periodEnd);
+        using var crossTenant = db.CrossTenantScope();
+
+        foreach (var (caption, amount) in cashCaptions.Where(x => x.Value != 0m))
+        {
+            var mapping = mappings.SingleOrDefault(x => x.Caption == caption)
+                ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' requires an explicit movement ledger mapping.");
+            var lineIds = mapping.JournalLineIds.Distinct().ToArray();
+            if (lineIds.Length == 0 || lineIds.Length != mapping.JournalLineIds.Count)
+                throw new InvalidOperationException($"Income-tax cash movement '{caption}' requires unique exact journal-line references.");
+
+            var selected = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+                .Where(line => lineIds.Contains(line.Id) && mapping.AccountIds.Contains(line.GlAccountId) &&
+                    line.JournalEntry!.CompanyId == companyId &&
+                    (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                    line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
+                .ToListAsync(ct);
+            if (selected.Count != lineIds.Length || selected.Select(x => x.Id).Distinct().Count() != lineIds.Length)
+                throw new InvalidOperationException($"Income-tax cash movement '{caption}' references a missing, foreign-company, unposted or out-of-period tax-control journal line.");
+
+            var selectedJournalIds = selected.Select(x => x.JournalEntryId).Distinct().ToArray();
+            var roots = await db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(journal => selectedJournalIds.Contains(journal.Id))
+                .Select(journal => journal.ReversalOfId ?? journal.Id)
+                .Distinct().ToArrayAsync(ct);
+            var lifecycle = await db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(journal => journal.Lines)
+                .Where(journal => journal.CompanyId == companyId &&
+                    (roots.Contains(journal.Id) ||
+                     (journal.ReversalOfId.HasValue && roots.Contains(journal.ReversalOfId.Value))))
+                .ToListAsync(ct);
+            var accountIds = lifecycle.SelectMany(x => x.Lines).Select(x => x.GlAccountId).Distinct().ToArray();
+            var accounts = await db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
+                .Where(account => account.CompanyId == companyId && accountIds.Contains(account.Id))
+                .ToDictionaryAsync(account => account.Id, ct);
+            var consumedCashLines = new HashSet<(Guid JournalId, Guid LineId)>();
+
+            foreach (var selectedLine in selected)
+            {
+                if (!accounts.TryGetValue(selectedLine.GlAccountId, out var taxAccount) ||
+                    CashFlowStatementService.Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(taxAccount))
+                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' must map to a same-company tax-control account, not a cash-equivalent account.");
+
+                var selectedJournal = lifecycle.SingleOrDefault(x => x.Id == selectedLine.JournalEntryId)
+                    ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' has no resolved journal lifecycle.");
+                var rootId = selectedJournal.ReversalOfId ?? selectedJournal.Id;
+                var original = lifecycle.SingleOrDefault(x => x.Id == rootId)
+                    ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' has no original journal.");
+                var reversals = lifecycle.Where(x => x.ReversalOfId == rootId).ToArray();
+
+                void RequireCashCounterpart(JournalEntry journal, JournalLine taxLine)
+                {
+                    var candidates = journal.Lines.Where(line =>
+                        line.GlAccountId != taxLine.GlAccountId &&
+                        accounts.TryGetValue(line.GlAccountId, out var cashAccount) &&
+                        CashFlowStatementService.Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(cashAccount) &&
+                        line.Debit == taxLine.Credit && line.Credit == taxLine.Debit &&
+                        line.BaseDebit == taxLine.BaseCredit && line.BaseCredit == taxLine.BaseDebit &&
+                        string.Equals(line.Currency, taxLine.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        line.ExchangeRate == taxLine.ExchangeRate).ToArray();
+                    if (candidates.Length != 1)
+                        throw new InvalidOperationException($"Income-tax cash movement '{caption}' in journal {journal.EntryNo} requires exactly one equal-and-opposite same-currency cash-equivalent GL line; found {candidates.Length}.");
+                    if (!consumedCashLines.Add((journal.Id, candidates[0].Id)))
+                        throw new InvalidOperationException($"Income-tax cash movement '{caption}' reuses a cash-equivalent journal line for more than one tax-control movement.");
+                }
+
+                if (original.Status == JournalStatus.Posted && reversals.Length == 0)
+                {
+                    if (selectedJournal.Id != original.Id || selectedJournal.Status != JournalStatus.Posted)
+                        throw new InvalidOperationException($"Income-tax cash movement '{caption}' has an invalid active journal lifecycle.");
+                    RequireCashCounterpart(original, selectedLine);
+                    continue;
+                }
+
+                if (original.Status != JournalStatus.Reversed || reversals.Length != 1 ||
+                    reversals[0].Status != JournalStatus.Posted ||
+                    !ReconciliationService.JournalReversesExactly(original, reversals[0]))
+                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' has missing, ambiguous or non-exact journal reversal evidence.");
+
+                var reversal = reversals[0];
+                var originalLine = selectedJournal.Id == original.Id
+                    ? selectedLine
+                    : original.Lines.SingleOrDefault(line =>
+                        line.GlAccountId == selectedLine.GlAccountId &&
+                        line.Debit == selectedLine.Credit && line.Credit == selectedLine.Debit &&
+                        line.BaseDebit == selectedLine.BaseCredit && line.BaseCredit == selectedLine.BaseDebit &&
+                        string.Equals(line.Currency, selectedLine.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        line.ExchangeRate == selectedLine.ExchangeRate);
+                var reversalLine = selectedJournal.Id == reversal.Id
+                    ? selectedLine
+                    : reversal.Lines.SingleOrDefault(line =>
+                        line.GlAccountId == selectedLine.GlAccountId &&
+                        line.Debit == selectedLine.Credit && line.Credit == selectedLine.Debit &&
+                        line.BaseDebit == selectedLine.BaseCredit && line.BaseCredit == selectedLine.BaseDebit &&
+                        string.Equals(line.Currency, selectedLine.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        line.ExchangeRate == selectedLine.ExchangeRate);
+                if (originalLine == null || reversalLine == null)
+                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' cannot resolve its exact tax-control reversal counterpart.");
+                RequireCashCounterpart(original, originalLine);
+                RequireCashCounterpart(reversal, reversalLine);
+            }
+        }
+    }
+
     internal static void RequireScheduleMovementRateEvidence(string kind, JsonElement payload,
         SourceScheduleBasis basis, DateTime periodStart, DateTime periodEnd)
     {
