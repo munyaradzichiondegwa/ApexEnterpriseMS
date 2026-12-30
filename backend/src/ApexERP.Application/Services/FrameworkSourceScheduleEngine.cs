@@ -63,6 +63,9 @@ public sealed record TaxTemporaryDifference(string Jurisdiction, string TaxAutho
 }
 public sealed record CurrentTaxRollForward(decimal OpeningPayable, decimal CurrentTaxExpense,
     decimal PriorPeriodAdjustment, decimal TaxPaid, decimal WithholdingCredits, decimal ClosingPayableReported);
+/// <summary>Current-tax overpayments and prepayments recognised as a separate current tax asset.</summary>
+public sealed record CurrentTaxReceivableRollForward(decimal OpeningReceivable, decimal AdditionalPrepayments,
+    decimal RefundsReceived, decimal AppliedAgainstPayable, decimal ClosingReceivableReported);
 public sealed record DeferredTaxRollForward(
     string Jurisdiction, string TaxAuthority, string Currency,
     decimal OpeningDeferredTaxAsset, decimal AssetOriginations, decimal AssetReversals,
@@ -77,6 +80,8 @@ public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal Account
 {
     public IReadOnlyList<DeferredTaxRollForward> DeferredTaxRollForwards { get; init; } =
         Array.Empty<DeferredTaxRollForward>();
+    public CurrentTaxReceivableRollForward CurrentTaxReceivable { get; init; } =
+        new(0m, 0m, 0m, 0m, 0m);
     /// <summary>Explicitly confirms that the entity assessed and found no temporary differences for the period.</summary>
     public bool NoTemporaryDifferencesConfirmed { get; init; }
     /// <summary>Evidence reference supporting the documented nil temporary-difference assessment.</summary>
@@ -92,6 +97,9 @@ public sealed record TaxScheduleResult(decimal TaxableProfit, decimal Calculated
 {
     public IReadOnlyList<string> SourceEvidenceReferences { get; init; } = Array.Empty<string>();
     public decimal CurrentTaxPayableClosing { get; init; }
+    public decimal CurrentTaxReceivableClosing { get; init; }
+    public decimal CurrentTaxReceivableDifference { get; init; }
+    public bool CurrentTaxReceivableReconciled { get; init; }
 }
 
 public sealed record ActuarialObligationMovement(decimal OpeningObligation, decimal CurrentServiceCost,
@@ -259,12 +267,24 @@ public static class FrameworkSourceScheduleEngine
             input.TemporaryDifferenceDeductions - input.TaxLossUtilised;
         var currentTax = Math.Max(0m, taxable * input.TaxRatePercent / 100m - input.TaxCredits);
         var roll = input.CurrentTax;
-        if (new[] { roll.OpeningPayable, roll.CurrentTaxExpense, roll.TaxPaid, roll.WithholdingCredits, roll.ClosingPayableReported }.Any(x => x < 0m))
-            throw new InvalidOperationException("Current-tax payable, expense, payments, credits and closing balances must be non-negative.");
+        var receivable = input.CurrentTaxReceivable
+            ?? throw new InvalidOperationException("A current-tax receivable roll-forward is required, including an explicit zero balance where no tax asset exists.");
+        if (new[] { roll.OpeningPayable, roll.CurrentTaxExpense, roll.TaxPaid, roll.WithholdingCredits, roll.ClosingPayableReported,
+                receivable.OpeningReceivable, receivable.AdditionalPrepayments, receivable.RefundsReceived,
+                receivable.AppliedAgainstPayable, receivable.ClosingReceivableReported }.Any(x => x < 0m))
+            throw new InvalidOperationException("Current-tax payable, receivable, expense, payment, refund, credit and closing amounts must be non-negative.");
+        if (receivable.AppliedAgainstPayable > roll.WithholdingCredits)
+            throw new InvalidOperationException("Current-tax receivable applied against payable cannot exceed the total current-tax credits applied to the payable roll-forward.");
         var currentExpenseDifference = Math.Round(currentTax - roll.CurrentTaxExpense, 2, MidpointRounding.ToEven);
         var currentClosing = roll.OpeningPayable + roll.CurrentTaxExpense + roll.PriorPeriodAdjustment -
             roll.TaxPaid - roll.WithholdingCredits;
         var currentDifference = Math.Round(currentClosing - roll.ClosingPayableReported, 2, MidpointRounding.ToEven);
+        var currentReceivableClosing = receivable.OpeningReceivable + receivable.AdditionalPrepayments -
+            receivable.RefundsReceived - receivable.AppliedAgainstPayable;
+        var currentReceivableDifference = Math.Round(
+            currentReceivableClosing - receivable.ClosingReceivableReported, 2, MidpointRounding.ToEven);
+        var currentReceivableReconciled = currentReceivableClosing >= 0m &&
+            Math.Abs(currentReceivableDifference) <= 0.01m;
         var deferred = new List<DeferredTaxJurisdictionResult>();
         var hasTemporaryDifferences = input.TemporaryDifferences.Count > 0;
         var nilAssessmentEvidenceValid = !hasTemporaryDifferences &&
@@ -358,10 +378,14 @@ public static class FrameworkSourceScheduleEngine
 
         return new TaxScheduleResult(taxable, Math.Round(currentTax, 2, MidpointRounding.ToEven),
             currentExpenseDifference, currentDifference, deferred,
-            Math.Abs(currentExpenseDifference) <= 0.01m && Math.Abs(currentDifference) <= 0.01m, complete)
+            Math.Abs(currentExpenseDifference) <= 0.01m && Math.Abs(currentDifference) <= 0.01m &&
+                currentClosing >= 0m && currentReceivableReconciled, complete)
         {
             SourceEvidenceReferences = input.Basis.SourceEvidenceReferences,
-            CurrentTaxPayableClosing = currentClosing
+            CurrentTaxPayableClosing = currentClosing,
+            CurrentTaxReceivableClosing = currentReceivableClosing,
+            CurrentTaxReceivableDifference = currentReceivableDifference,
+            CurrentTaxReceivableReconciled = currentReceivableReconciled
         };
     }
 
