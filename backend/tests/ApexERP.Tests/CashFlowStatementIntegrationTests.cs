@@ -150,6 +150,32 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Contains("ASSET-PURCHASE-CREDIT", nonCash.Label);
     }
 
+    [PostgresFact]
+    public async Task Accrual_framework_cash_flow_requires_published_income_tax_cash_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "US GAAP tax disclosure evidence entity",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new CashFlowStatementService(context, new ReportingService(context));
+        var result = await service.GetStatementAsync(companyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 1, 31),
+            reportingFrameworkCode: "US_GAAP", requireIncomeTaxCashFlowEvidence: true);
+
+        Assert.False(result.IncomeTaxCashFlowEvidenceComplete);
+        Assert.Contains(result.ClassificationExceptions,
+            message => message.Contains("Framework accounting source-register access is not configured", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Depreciation_addback_uses_only_exact_posted_source_journals_and_excludes_reversals()
     {

@@ -662,7 +662,7 @@ public sealed class GroupFinancialStatementPackService
     internal static async Task<IncomeTaxCashFlowEvidence> ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
         ApexErpDbContext db, FrameworkAccountingRuleService frameworkRules,
         Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct,
-        Guid? rootCompanyId = null)
+        Guid? rootCompanyId = null, string? expectedFrameworkCode = null)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(frameworkRules);
@@ -685,10 +685,16 @@ public sealed class GroupFinancialStatementPackService
         {
             registers = await frameworkRules.ListSourceRegistersAsync(companyId, ct);
         }
-        var matching = registers.Where(register => register.Status == "Published" &&
+        var periodRegisters = registers.Where(register => register.Status == "Published" &&
             register.Draft.Kind == "income-tax" &&
             register.Draft.Start.Date == periodStart.Date &&
             register.Draft.End.Date == periodEnd.Date).ToArray();
+        var matching = string.IsNullOrWhiteSpace(expectedFrameworkCode)
+            ? periodRegisters
+            : periodRegisters.Where(register => string.Equals(register.Draft.Framework,
+                expectedFrameworkCode.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (!string.IsNullOrWhiteSpace(expectedFrameworkCode) && periodRegisters.Length > 0 && matching.Length == 0)
+            throw new InvalidOperationException("The published income-tax source register framework does not match the selected reporting framework.");
         if (matching.Length != 1)
             throw new InvalidOperationException(matching.Length == 0
                 ? "One independently published income-tax source register for the exact reporting period is required."

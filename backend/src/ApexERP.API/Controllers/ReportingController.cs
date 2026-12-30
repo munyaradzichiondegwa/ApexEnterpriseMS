@@ -740,7 +740,8 @@ namespace ApexERP.API.Controllers
                 : Array.Empty<Ias7CashFlowPolicyRecord>();
             var result = await _cashFlow.GetStatementAsync(
                 CompanyId, from, to, ct, ifrs18Presentation, requireIfrs18Profile, ias7Policies,
-                reportingFrameworkCode);
+                reportingFrameworkCode,
+                requireIncomeTaxCashFlowEvidence: reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" or "IPSAS_ACCRUAL");
             return Ok(result);
         }
 
@@ -1524,7 +1525,8 @@ namespace ApexERP.API.Controllers
                 : Array.Empty<Ias7CashFlowPolicyRecord>();
             var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct,
                 usesIfrs18CashFlowStart ? ifrs18ProfitOrLossPresentation : null,
-                usesIfrs18CashFlowStart, ias7Policies, reportingFrameworkCode);
+                usesIfrs18CashFlowStart, ias7Policies, reportingFrameworkCode,
+                requireIncomeTaxCashFlowEvidence: reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" or "IPSAS_ACCRUAL");
             var ifrs18OperatingExpensePresentation = await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct);
             var trialBalance = await _reports.GetTrialBalanceAsync(CompanyId, to, ct);
             var reconciliation = FinancialStatementReconciliationService.Evaluate(

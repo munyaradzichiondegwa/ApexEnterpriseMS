@@ -147,6 +147,8 @@ public sealed class GroupCashFlowStatementService
         }
         var cashFlowResolutions = new Dictionary<(Guid CompanyId, DateTime Date), CashFlowCategoryResolution>();
         var cashFlowClassificationExceptions = new List<string>();
+        if (reportingFrameworkCode == "IPSAS_CASH")
+            cashFlowClassificationExceptions.Add("IPSAS Cash Basis requires a statement of cash receipts and payments; the accrual indirect-method group statement is not an acceptable substitute.");
         CashFlowCategoryResolution ResolveCashFlowCategories(Guid companyId, DateTime date)
         {
             var key = (companyId, date.Date);
@@ -181,7 +183,8 @@ public sealed class GroupCashFlowStatementService
                 try
                 {
                     var evidence = await GroupFinancialStatementPackService.ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
-                        _db, _frameworkRules, companyId, periodStart.Date, periodEnd.Date, ct, parentCompanyId);
+                        _db, _frameworkRules, companyId, periodStart.Date, periodEnd.Date, ct,
+                        parentCompanyId, reportingFrameworkCode);
                     foreach (var movement in evidence.Movements)
                     {
                         var key = (movement.CompanyId, movement.JournalEntryId);
@@ -193,13 +196,13 @@ public sealed class GroupCashFlowStatementService
                 }
                 catch (InvalidOperationException ex)
                 {
-                    if (usesIfrs18)
+                    if (reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" or "IPSAS_ACCRUAL" or "IPSAS_CASH")
                         cashFlowClassificationExceptions.Add(
                             $"{companies[companyId].Name}: published income-tax cash-flow evidence is incomplete: {ex.Message}");
                 }
                 catch (System.Text.Json.JsonException)
                 {
-                    if (usesIfrs18)
+                    if (reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" or "IPSAS_ACCRUAL" or "IPSAS_CASH")
                         cashFlowClassificationExceptions.Add(
                             $"{companies[companyId].Name}: published income-tax source register contains an invalid schedule payload.");
                 }

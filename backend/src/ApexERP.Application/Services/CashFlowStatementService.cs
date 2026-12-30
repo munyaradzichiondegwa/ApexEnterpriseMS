@@ -205,7 +205,8 @@ namespace ApexERP.Application.Services
             Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default,
             Ifrs18ProfitOrLossPresentation? ifrs18Presentation = null, bool requireIfrs18Profile = false,
             IReadOnlyList<Ias7CashFlowPolicyRecord>? ias7Policies = null,
-            string? reportingFrameworkCode = "IFRS")
+            string? reportingFrameworkCode = "IFRS",
+            bool requireIncomeTaxCashFlowEvidence = false)
         {
             if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
                 throw new ArgumentException("A valid cash-flow reporting period is required.");
@@ -224,7 +225,7 @@ namespace ApexERP.Application.Services
             var taxControlAccountIds = new HashSet<Guid>();
             var incomeTaxCashControlLineIds = new HashSet<Guid>();
             string? incomeTaxEvidenceException = null;
-            if (ifrs18Presentation != null || requireIfrs18Profile)
+            if (ifrs18Presentation != null || requireIfrs18Profile || requireIncomeTaxCashFlowEvidence)
             {
                 if (_frameworkRules == null)
                     incomeTaxEvidenceException = "Framework accounting source-register access is not configured.";
@@ -309,6 +310,8 @@ namespace ApexERP.Application.Services
                     totalTaxAccountEffect, incomeTaxEvidenceComplete);
 
             var classificationExceptions = cashFlowCategoryExceptions;
+            if (string.Equals(reportingFrameworkCode, "IPSAS_CASH", StringComparison.OrdinalIgnoreCase))
+                classificationExceptions.Add("IPSAS Cash Basis requires a statement of cash receipts and payments; this accrual indirect-method statement is not an acceptable substitute.");
             var unclassifiedBankAccountIds = accounts
                 .Where(Ias7CashFlowCategoryResolver.IsInvalidCashAndCashEquivalentAccount)
                 .Select(a => a.Id).ToHashSet();
