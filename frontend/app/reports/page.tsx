@@ -208,6 +208,12 @@ export default function ReportsPage() {
       notes.tradeReceivablesAgeing.forEach((line: any) => rows.push({ section: "Trade Receivables Ageing", name: line.customerName, details: `Current ${line.current}; 30d ${line.days30}; 60d ${line.days60}; 90d+ ${line.days90Plus}` }));
       notes.tradePayablesAgeing.forEach((line: any) => rows.push({ section: "Trade Payables Ageing", name: line.supplierName, details: `Current ${line.current}; 30d ${line.days30}; 60d ${line.days60}; 90d+ ${line.days90Plus}` }));
       notes.relatedPartyTransactions.forEach((line: any) => rows.push({ section: "Related Party Transactions", name: line.counterpartyCompanyName, amount: line.amount, details: `Direction ${line.direction}; status ${line.status}` }));
+      notes.financingLiabilityMovements?.forEach((line: any) => rows.push({
+        section: "IAS 7 Financing Liability Movements", name: `${line.accountCode} — ${line.accountName}`,
+        amount: line.closingBalance,
+        details: `Opening ${line.openingBalance}; financing cash flows ${line.financingCashFlows}; FX changes ${line.foreignExchangeChanges}; other changes ${line.otherChanges}; reconciliation difference ${line.reconciliationDifference}; source references ${(line.otherChangeSourceReferences || []).join("; ")}`
+      }));
+      if (notes.financingLiabilityMovementStatus) rows.push({ section: "IAS 7 Financing Liability Movement Status", details: notes.financingLiabilityMovementStatus });
       notes.segmentReporting.forEach((line: any) => rows.push({ section: "Segment Reporting", name: line.segmentName, amount: line.result, details: `Revenue ${line.revenue}; expense ${line.expense}` }));
       notes.otherDisclosures.forEach((line: any) => rows.push({ section: "Other Disclosures", name: line.noteTitle, details: line.noteBody }));
     } else if (tab === "coverage" && dataCoverage.length > 0) {
@@ -1478,6 +1484,37 @@ export default function ReportsPage() {
                   <td className="text-right">{fmt(p.depreciationCharge)}</td><td className="text-right">{fmt(p.closingAccDep)}</td><td className="text-right font-medium">{fmt(p.closingNbv)}</td></tr>
               ))}</tbody>
             </table>
+          </div>
+
+          <div className="card overflow-x-auto">
+            <h3 className="font-semibold mb-2">2b. Financing Liabilities — IAS 7.44A–44E</h3>
+            <p className="text-sm text-slate-600 mb-3">{notes.financingLiabilityMovementStatus}</p>
+            <table className="table-base">
+              <thead><tr><th>Liability</th><th>Opening</th><th>Financing Cash Flows</th><th>FX Changes</th><th>Other Changes</th><th>Closing</th><th>Difference</th></tr></thead>
+              <tbody>{(notes.financingLiabilityMovements || []).map((line: any, i: number) => (
+                <tr key={line.accountCode || i}>
+                  <td>{line.accountCode} — {line.accountName}</td>
+                  <td className="text-right">{fmt(line.openingBalance)}</td>
+                  <td className="text-right">{fmt(line.financingCashFlows)}</td>
+                  <td className="text-right">{fmt(line.foreignExchangeChanges)}</td>
+                  <td className="text-right">{fmt(line.otherChanges)}</td>
+                  <td className="text-right font-medium">{fmt(line.closingBalance)}</td>
+                  <td className="text-right">{fmt(line.reconciliationDifference)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {(notes.financingLiabilityMovements || []).some((line: any) => line.requiresOtherChangeExplanation) && (
+              <div className="mt-3 space-y-2 text-sm">
+                {(notes.financingLiabilityMovements || []).filter((line: any) => line.requiresOtherChangeExplanation).map((line: any) => (
+                  <div key={line.accountCode}>
+                    <div className="font-medium">{line.accountCode} — explain other movements of {fmt(line.otherChanges)}</div>
+                    <ul className="list-disc pl-5 text-slate-600">
+                      {(line.otherChangeSourceReferences || []).map((reference: string, index: number) => <li key={index}>{reference}</li>)}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="card overflow-x-auto">
