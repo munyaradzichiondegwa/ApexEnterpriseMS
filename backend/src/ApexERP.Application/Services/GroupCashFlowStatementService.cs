@@ -143,10 +143,11 @@ public sealed class GroupCashFlowStatementService
             .ToDictionary(grouping => grouping.Key, grouping => (IReadOnlyCollection<GlAccount>)grouping.ToList());
         var usesIfrs18 = await UsesIfrs18CashFlowStartAsync(parentCompanyId, periodStart, ct);
         var presentations = new Dictionary<Guid, Ifrs18ProfitOrLossPresentation>();
-        if (usesIfrs18 && _ifrs18Presentation != null)
+        var ifrs18PresentationService = _ifrs18Presentation;
+        if (usesIfrs18 && ifrs18PresentationService != null)
         {
             foreach (var companyId in companyIds)
-                presentations[companyId] = await _ifrs18Presentation.GetPresentationAsync(
+                presentations[companyId] = await ifrs18PresentationService.GetPresentationAsync(
                     companyId, periodStart.Date, periodEnd.Date, ct);
         }
         var cashFlowResolutions = new Dictionary<(Guid CompanyId, DateTime Date), CashFlowCategoryResolution>();
@@ -429,4 +430,29 @@ public sealed class GroupCashFlowStatementService
             nonCashLines, exceptions, eliminations,
             rateEvidence.OrderBy(x => x.CompanyName).ThenBy(x => x.EffectiveDate).ToArray());
     }
+    private async Task<bool> UsesIfrs18CashFlowStartAsync(
+        Guid parentCompanyId, DateTime periodStart, CancellationToken ct)
+    {
+        // IFRS 18's consequential IAS 7 amendment applies to annual periods beginning
+        // on or after 1 January 2027. Earlier application is recognised only where the
+        // published effective-dated framework profile explicitly includes IFRS 18.
+        var jurisdiction = await _db.TenantJurisdictions
+            .Where(x => x.CompanyId == parentCompanyId)
+            .OrderByDescending(x => x.IsPrimary)
+            .ThenBy(x => x.CountryCode)
+            .Select(x => new { x.CountryCode, x.ReportingFramework })
+            .FirstOrDefaultAsync(ct);
+        if (jurisdiction == null ||
+            !string.Equals(jurisdiction.ReportingFramework, "IFRS", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (periodStart.Date >= new DateTime(2027, 1, 1)) return true;
+        if (string.IsNullOrWhiteSpace(jurisdiction.CountryCode) || _frameworkProfiles == null)
+            return false;
+
+        var effectiveStandards = await _frameworkProfiles.GetEffectiveStandardsAsync(
+            parentCompanyId, jurisdiction.CountryCode, "IFRS", periodStart.Date, ct);
+        return effectiveStandards.Any(x =>
+            string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase));
+    }
+
 }
