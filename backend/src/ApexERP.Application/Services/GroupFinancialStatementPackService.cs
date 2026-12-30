@@ -1987,9 +1987,16 @@ public sealed class GroupFinancialStatementPackService
                     .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
                         x.PeriodDate < endExclusive)
                     .ToListAsync(ct);
+            var componentTransfers = await _db.FixedAssetComponentAllocations.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.Status == "Posted" &&
+                    x.AllocationDate >= ReportingDates.StartInclusive(periodStart) &&
+                    x.AllocationDate < endExclusive)
+                .OrderBy(x => x.AllocationDate).ThenBy(x => x.BatchId).ThenBy(x => x.ComponentAssetId)
+                .ToListAsync(ct);
             var assetEventJournalIds = revaluations.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value)
                 .Concat(depreciation.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(componentTransfers.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Distinct().ToList();
             var assetEventJournals = assetEventJournalIds.Count == 0
                 ? new Dictionary<Guid, JournalEntry>()
@@ -2097,12 +2104,6 @@ public sealed class GroupFinancialStatementPackService
                     charge.Amount, "PPE depreciation movement", charge.FixedAssetId.ToString(),
                     "Depreciation transaction-date rate");
 
-            var componentTransfers = await _db.FixedAssetComponentAllocations.IgnoreQueryFilters()
-                .Where(x => x.CompanyId == company.Id && x.Status == "Posted" &&
-                    x.AllocationDate >= ReportingDates.StartInclusive(periodStart) &&
-                    x.AllocationDate < endExclusive)
-                .OrderBy(x => x.AllocationDate).ThenBy(x => x.BatchId).ThenBy(x => x.ComponentAssetId)
-                .ToListAsync(ct);
             foreach (var transfer in componentTransfers)
             {
                 if (!transfer.JournalEntryId.HasValue ||
