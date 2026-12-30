@@ -953,7 +953,7 @@ namespace ApexERP.Application.Services
                     return "A payroll source journal is not posted, balanced, or dated in the filing period.";
                 var payrollReversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
-                        payrollJournalIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
+                        payrollJournalIds.Contains(x.ReversalOfId.Value))
                     .ToListAsync(ct);
                 var filingPeriodEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
                 if (sourceRuns.Any(run =>
@@ -2120,8 +2120,7 @@ namespace ApexERP.Application.Services
                         .ToList();
                     var payrollReversals = await _db.JournalEntries.Include(j => j.Lines)
                         .Where(j => j.CompanyId == companyId && j.Source == JournalSource.Payroll &&
-                            j.Status == JournalStatus.Posted && j.ReversalOfId.HasValue &&
-                            journalIds.Contains(j.ReversalOfId.Value))
+                            j.ReversalOfId.HasValue && journalIds.Contains(j.ReversalOfId.Value))
                         .ToListAsync(ct);
                     var payrollReversalsByOriginal = payrollReversals
                         .GroupBy(j => j.ReversalOfId!.Value)
@@ -2180,6 +2179,10 @@ namespace ApexERP.Application.Services
                         // A currently reversed payroll source remains in historical balances
                         // until its exact posted compensating journal's effective date.
                         var sourceJournal = payrollJournalsById[journalId];
+                        var sourceReversals = payrollReversalsByOriginal.GetValueOrDefault(journalId) ??
+                            new List<JournalEntry>();
+                        if (!HasExactJournalReversalLifecycle(sourceJournal, sourceReversals))
+                            hasBlockingExceptions = true;
                         if (sourceJournal.EntryDate.Year != payrollRun.PeriodYear ||
                             sourceJournal.EntryDate.Month != payrollRun.PeriodMonth ||
                             sourceJournal.Reference is null ||
