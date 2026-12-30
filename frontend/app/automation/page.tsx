@@ -166,7 +166,7 @@ function Revenue() {
       </Section>
       <Section title="Contracts">
         {contracts.loading ? <Loading what="contracts" /> : <DataTable caption="Revenue contracts" rowKey={(r) => r.id} rows={contracts.data} columns={[
-          { header: "Contract", cell: (r) => r.contractNo }, { header: "Price", align: "right", cell: (r) => fmtMoney(r.transactionPrice, r.currency) }, { header: "Status", cell: (r) => <Badge text={r.status} /> },
+          { header: "Contract", cell: (r) => r.contractNo }, { header: "Price", align: "right", cell: (r) => fmtMoney(r.transactionPrice, r.currency ?? user?.functionalCurrency) }, { header: "Status", cell: (r) => <Badge text={r.status} /> },
           { header: "Action", cell: (r) => (
             <div className="flex gap-2 flex-wrap">
               {r.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => post(r.id, "approve", undefined, "Contract approved and active.")}>Approve</button>}
