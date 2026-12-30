@@ -577,5 +577,44 @@ namespace ApexERP.Tests
             Assert.Contains(persisted, x => x.Currency == "ZWG");
         }
 
+        [PostgresFact]
+        public async Task AP_invoice_capture_reads_supplier_only_after_company_configuration_lock_is_acquired()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+
+            await using var blocker = db.NewContext(f.CompanyId);
+            await using var held = await blocker.Database.BeginTransactionAsync();
+            await blocker.AcquireCompanyAccountingConfigurationLockAsync(f.CompanyId);
+
+            async Task<ApInvoice> Capture()
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                return await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Configuration race", 1m, 25m, null, f.ExpenseAccountId) });
+            }
+
+            var capture = Capture();
+            await Task.Delay(150);
+            Assert.False(capture.IsCompleted,
+                "AP invoice capture must wait for the shared company-accounting-configuration lock before reading its supplier.");
+
+            await using (var deactivate = db.NewContext(f.CompanyId))
+            {
+                var supplier = await deactivate.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+                supplier.IsActive = false;
+                await deactivate.SaveChangesAsync();
+            }
+
+            await held.CommitAsync();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => capture);
+            Assert.Contains("inactive supplier", error.Message, StringComparison.OrdinalIgnoreCase);
+
+            await using var verify = db.NewContext(f.CompanyId);
+            Assert.Empty(await verify.ApInvoices.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+        }
+
     }
 }
