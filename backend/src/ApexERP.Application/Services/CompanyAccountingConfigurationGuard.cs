@@ -44,6 +44,8 @@ public static class CompanyAccountingConfigurationGuard
                 db.EclProvisionRuns.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.AccrualSchedules.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ProjectCostJournals.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                // Project budgets are denominated in the company's functional-currency measurement basis.
+                db.Projects.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id && x.Budget > 0m) ||
                 db.MaterialityConfigurations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.PrepaymentSchedules.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.RevenueContracts.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
