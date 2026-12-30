@@ -801,10 +801,12 @@ namespace ApexERP.Application.Services
 
             var originalIds = selected.Select(journal => journal.ReversalOfId ?? journal.Id)
                 .Distinct().ToArray();
+            // Keep the tenant query filter active, but do not constrain this related
+            // population to the selected company: a foreign-company sibling pointing at
+            // the selected original is itself invalid reversal evidence.
             var related = await journalQuery.AsNoTracking().Include(journal => journal.Lines)
-                .Where(journal => journal.CompanyId == companyId &&
-                    (originalIds.Contains(journal.Id) ||
-                     (journal.ReversalOfId.HasValue && originalIds.Contains(journal.ReversalOfId.Value))))
+                .Where(journal => originalIds.Contains(journal.Id) ||
+                    (journal.ReversalOfId.HasValue && originalIds.Contains(journal.ReversalOfId.Value)))
                 .ToListAsync(ct);
             var invalid = FindInvalidSelectedJournalReversalEvidence(related, ids);
             if (invalid.Count > 0)
