@@ -156,10 +156,19 @@ namespace ApexERP.Application.Services
             return FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(population.Basis, population.Exposures, scenarios);
         }
 
+        /// <summary>
+        /// Returns the reporting-date AR exposure population for the legacy provision-matrix posting
+        /// workflow. This shares the same source-journal, receipt, credit-note, reversal and IAS 21
+        /// closing-rate reconstruction as the policy-driven IFRS 9 schedule engine.
+        /// </summary>
+        public Task<(SourceScheduleBasis Basis, IReadOnlyList<EclReceivable> Exposures)> GetReceivableCreditLossPopulationAsync(
+            Guid companyId, DateTime asOfDate, CancellationToken ct = default)
+            => GetReceivableCreditLossPopulationAsync(companyId, Guid.Empty, asOfDate, ct);
+
         public async Task<(SourceScheduleBasis Basis, IReadOnlyList<EclReceivable> Exposures)> GetReceivableCreditLossPopulationAsync(
             Guid companyId, Guid approvedPolicyRuleId, DateTime asOfDate, CancellationToken ct = default)
         {
-            if (companyId == Guid.Empty || approvedPolicyRuleId == Guid.Empty || asOfDate == default)
+            if (companyId == Guid.Empty || asOfDate == default)
                 throw new InvalidOperationException("A company, approved policy rule and reporting date are required.");
             using var crossTenant = _db.CrossTenantScope();
             var company = await _db.Companies.AsNoTracking().SingleOrDefaultAsync(x => x.Id == companyId, ct)
