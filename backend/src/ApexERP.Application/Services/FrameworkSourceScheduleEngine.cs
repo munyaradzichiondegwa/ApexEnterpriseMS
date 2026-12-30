@@ -162,7 +162,7 @@ public static class FrameworkSourceScheduleEngine
 
     public static void ValidateEclPolicyScenarios(IReadOnlyList<EclScenario> scenarios) =>
         _ = CalculateExpectedCreditLoss(
-            new SourceScheduleBasis(Guid.NewGuid(), "USD", new[] { "POLICY-VALIDATION" }, "Approved IFRS 9 provision matrix"),
+            new SourceScheduleBasis(Guid.NewGuid(), "XTS", new[] { "POLICY-VALIDATION" }, "Approved IFRS 9 provision matrix validation only (XTS is a test currency, not a posting currency)"),
             new[] { new EclReceivable("POLICY-VALIDATION", "POLICY", 0, 0m) }, scenarios);
 
     public static EclScheduleResult CalculateExpectedCreditLoss(SourceScheduleBasis basis,
