@@ -302,6 +302,7 @@ public sealed class GroupFinancialStatementPackService
                     else if (result is TaxScheduleResult tax)
                     {
                         amounts.Add(("Current tax payable closing", tax.CurrentTaxPayableClosing));
+                        amounts.Add(("Current tax receivable closing", tax.CurrentTaxReceivableClosing));
                         foreach (var t in tax.DeferredTax)
                         {
                             if (!t.Currency.Equals(basis.Currency, StringComparison.OrdinalIgnoreCase))
@@ -543,6 +544,15 @@ public sealed class GroupFinancialStatementPackService
                 ("Prior period tax adjustment", x.PriorPeriodAdjustment), ("Current tax paid", x.TaxPaid),
                 ("Current tax withholding credits", x.WithholdingCredits)
             };
+            var receivable = input.CurrentTaxReceivable
+                ?? throw new InvalidOperationException("Current-tax receivable roll-forward is required.");
+            var currentTaxReceivableMovements = new[]
+            {
+                ("Opening current tax receivable", receivable.OpeningReceivable),
+                ("Additional current tax prepayments", receivable.AdditionalPrepayments),
+                ("Current tax refunds received", receivable.RefundsReceived),
+                ("Current tax receivable applied against payable", receivable.AppliedAgainstPayable)
+            };
             var deferredTaxMovements = (input.DeferredTaxRollForwards ?? Array.Empty<DeferredTaxRollForward>())
                 .SelectMany(row => new[]
                 {
@@ -555,7 +565,8 @@ public sealed class GroupFinancialStatementPackService
                     ($"Deferred tax liability reversals {row.Jurisdiction}/{row.TaxAuthority}", row.LiabilityReversals),
                     ($"Deferred tax liability foreign exchange movement {row.Jurisdiction}/{row.TaxAuthority}", row.LiabilityForeignExchangeMovement)
                 });
-            return currentTaxMovements.Concat(deferredTaxMovements).ToArray();
+            return currentTaxMovements.Concat(currentTaxReceivableMovements)
+                .Concat(deferredTaxMovements).ToArray();
         }
         static IReadOnlyList<(string Caption, decimal Amount)> ActuarialMovements(ActuarialScheduleInput? input)
         {
