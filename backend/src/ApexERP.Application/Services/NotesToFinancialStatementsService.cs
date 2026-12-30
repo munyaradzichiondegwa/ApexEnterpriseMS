@@ -266,8 +266,9 @@ namespace ApexERP.Application.Services
             foreach (var row in rawAllocationRows)
             {
                 var reversals = receiptReversalsByOriginal.GetValueOrDefault(row.ReceiptJournalId);
+                JournalEntry? receiptJournal = null;
                 var hasReceiptJournal = row.JournalStatus != JournalStatus.Reversed ||
-                    receiptJournals.TryGetValue(row.ReceiptJournalId, out var receiptJournal);
+                    receiptJournals.TryGetValue(row.ReceiptJournalId, out receiptJournal);
                 if (!hasReceiptJournal ||
                     row.JournalSource != JournalSource.AR || row.JournalReference != row.ReceiptNo ||
                     row.JournalReversalOfId.HasValue || row.JournalEntryDate.Date != row.ReceiptDate.Date ||
@@ -328,8 +329,9 @@ namespace ApexERP.Application.Services
             foreach (var row in rawCreditNoteRows)
             {
                 var reversals = creditNoteReversalsByOriginal.GetValueOrDefault(row.JournalId);
+                JournalEntry? creditNoteJournal = null;
                 var hasCreditNoteJournal = row.JournalStatus != JournalStatus.Reversed ||
-                    creditNoteJournals.TryGetValue(row.JournalId, out var creditNoteJournal);
+                    creditNoteJournals.TryGetValue(row.JournalId, out creditNoteJournal);
                 var invoice = invoices.Single(x => x.Id == row.ArInvoiceId);
                 if (!hasCreditNoteJournal ||
                     row.JournalSource != JournalSource.AR || row.JournalReference != row.CreditNoteNo ||
