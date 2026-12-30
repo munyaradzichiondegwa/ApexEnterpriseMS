@@ -803,6 +803,10 @@ namespace ApexERP.Application.Services
             {
                 await _db.AcquireTransactionLockAsync(
                     $"payroll-statutory-rate:{companyId:N}:{code}:{currency}", token);
+                if (await _db.StatutoryRates.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Code == code && x.Currency == currency && x.EffectiveFrom == effectiveFrom.Date, token))
+                    throw new InvalidOperationException(
+                        $"A {code} rate for {currency} already exists with effective date {effectiveFrom:yyyy-MM-dd}.");
                 var r = new StatutoryRate
                 {
                     CompanyId = companyId, Code = code, RatePct = ratePct, Ceiling = ceiling,
@@ -827,13 +831,20 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Rate not found.");
                 var currency = JournalValidator.NormaliseCurrency(candidate.Currency)
                     ?? throw new InvalidOperationException("The proposed statutory rate has an invalid currency; correct the proposal before approval.");
+                var code = (candidate.Code ?? string.Empty).Trim().ToUpperInvariant();
+                if (!Codes.Contains(code) || candidate.RatePct is < 0m or > 100m ||
+                    candidate.Ceiling is <= 0m || candidate.EffectiveFrom == default ||
+                    string.IsNullOrWhiteSpace(candidate.SourceReference))
+                    throw new InvalidOperationException("The proposed statutory rate is incomplete or outside its permitted range; correct it before approval.");
                 await _db.AcquireTransactionLockAsync(
-                    $"payroll-statutory-rate:{companyId:N}:{candidate.Code}:{currency}", token);
+                    $"payroll-statutory-rate:{companyId:N}:{code}:{currency}", token);
 
                 // Re-read after the lock: another approver may have approved this row while we waited.
                 await _db.Entry(candidate).ReloadAsync(token);
                 if (candidate.ApprovedBy.HasValue)
                     throw new InvalidOperationException("This statutory rate has already been approved.");
+                candidate.Code = code;
+                candidate.EffectiveFrom = candidate.EffectiveFrom.Date;
                 if (candidate.CreatedBy == approver)
                     throw new InvalidOperationException("A statutory rate must be approved by someone other than its proposer.");
 
