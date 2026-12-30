@@ -42,7 +42,19 @@ namespace ApexERP.Application.Services
     {
         public AccrualService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
-        public async Task<AccrualSchedule> CreateAsync(Guid companyId, string description, decimal amount, string currency, DateTime accrualDate,
+        public Task<AccrualSchedule> CreateAsync(Guid companyId, string description, decimal amount, string currency,
+            DateTime accrualDate, Guid expenseAccountId, Guid liabilityAccountId, Guid? supplierId,
+            bool autoReverse, Guid? costCentreId, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateAccrualCoreAsync(companyId, description, amount, currency, accrualDate,
+                    expenseAccountId, liabilityAccountId, supplierId, autoReverse, costCentreId, userId, token);
+            }, ct);
+        }
+
+        private async Task<AccrualSchedule> CreateAccrualCoreAsync(Guid companyId, string description, decimal amount, string currency, DateTime accrualDate,
             Guid expenseAccountId, Guid liabilityAccountId, Guid? supplierId, bool autoReverse, Guid? costCentreId, Guid userId, CancellationToken ct = default)
         {
             if (amount <= 0) throw new InvalidOperationException("The accrual amount must be positive.");
@@ -146,7 +158,19 @@ namespace ApexERP.Application.Services
     {
         public PrepaymentService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
-        public async Task<PrepaymentSchedule> CreateAsync(Guid companyId, string description, decimal total, string currency, DateTime start, int months,
+        public Task<PrepaymentSchedule> CreateAsync(Guid companyId, string description, decimal total,
+            string currency, DateTime start, int months, Guid prepaidAssetAccountId, Guid expenseAccountId,
+            Guid? supplierId, Guid? costCentreId, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreatePrepaymentCoreAsync(companyId, description, total, currency, start, months,
+                    prepaidAssetAccountId, expenseAccountId, supplierId, costCentreId, userId, token);
+            }, ct);
+        }
+
+        private async Task<PrepaymentSchedule> CreatePrepaymentCoreAsync(Guid companyId, string description, decimal total, string currency, DateTime start, int months,
             Guid prepaidAssetAccountId, Guid expenseAccountId, Guid? supplierId, Guid? costCentreId, Guid userId, CancellationToken ct = default)
         {
             if (months < 1 || months > 120) throw new InvalidOperationException("The period must be between 1 and 120 months.");
@@ -237,7 +261,22 @@ namespace ApexERP.Application.Services
 
         private static int MonthsInclusive(DateTime a, DateTime b) => (b.Year - a.Year) * 12 + b.Month - a.Month + 1;
 
-        public async Task<RevenueContract> CreateContractAsync(Guid companyId, string contractNo, Guid customerId, DateTime start, DateTime? end, decimal transactionPrice,
+        public Task<RevenueContract> CreateContractAsync(Guid companyId, string contractNo, Guid customerId,
+            DateTime start, DateTime? end, decimal transactionPrice, string currency, Guid receivableAccountId,
+            Guid contractLiabilityAccountId, Guid? contractAssetAccountId,
+            IReadOnlyList<ObligationRequest> obligations, Guid userId, Guid? modifiedFrom = null,
+            string? modificationNote = null, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateRevenueContractCoreAsync(companyId, contractNo, customerId, start, end,
+                    transactionPrice, currency, receivableAccountId, contractLiabilityAccountId,
+                    contractAssetAccountId, obligations, userId, modifiedFrom, modificationNote, token);
+            }, ct);
+        }
+
+        private async Task<RevenueContract> CreateRevenueContractCoreAsync(Guid companyId, string contractNo, Guid customerId, DateTime start, DateTime? end, decimal transactionPrice,
             string currency, Guid receivableAccountId, Guid contractLiabilityAccountId, Guid? contractAssetAccountId, IReadOnlyList<ObligationRequest> obligations,
             Guid userId, Guid? modifiedFrom = null, string? modificationNote = null, CancellationToken ct = default)
         {
