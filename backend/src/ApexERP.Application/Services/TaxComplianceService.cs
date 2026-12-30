@@ -691,31 +691,8 @@ namespace ApexERP.Application.Services
             return true;
         }
 
-        private static bool HasExactOppositeLines(JournalEntry original, JournalEntry reversal)
-        {
-            if (original.Lines.Count == 0 || original.Lines.Count != reversal.Lines.Count)
-                return false;
-            var remaining = reversal.Lines.ToList();
-            foreach (var source in original.Lines)
-            {
-                var matches = remaining.Where(candidate =>
-                    candidate.GlAccountId == source.GlAccountId &&
-                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
-                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
-                    string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
-                    candidate.ExchangeRate == source.ExchangeRate &&
-                    candidate.CostCentreId == source.CostCentreId &&
-                    candidate.FundCentreId == source.FundCentreId &&
-                    candidate.GrantId == source.GrantId &&
-                    candidate.TaxCodeId == source.TaxCodeId &&
-                    candidate.ProjectId == source.ProjectId).ToList();
-                if (matches.Count != 1) return false;
-                remaining.Remove(matches[0]);
-            }
-            return remaining.Count == 0 &&
-                Math.Abs(reversal.Lines.Sum(x => x.Debit) - original.Lines.Sum(x => x.Credit)) <= 0.005m &&
-                Math.Abs(reversal.Lines.Sum(x => x.Credit) - original.Lines.Sum(x => x.Debit)) <= 0.005m;
-        }
+        private static bool HasExactOppositeLines(JournalEntry original, JournalEntry reversal) =>
+            ReconciliationService.JournalReversesExactly(original, reversal);
 
         private static (DateTime Start, DateTime EndExclusive) PeriodBounds(DateTime periodStart, DateTime periodEnd)
         {
