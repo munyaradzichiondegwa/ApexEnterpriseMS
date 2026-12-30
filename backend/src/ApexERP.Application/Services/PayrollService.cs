@@ -218,6 +218,12 @@ namespace ApexERP.Application.Services
                 .Where(r => r.CompanyId == companyId && r.Currency == currency && r.ApprovedBy != null &&
                     r.EffectiveFrom <= asOf && (r.EffectiveTo == null || r.EffectiveTo >= asOf))
                 .ToListAsync(ct);
+            var overlappingRates = rates.GroupBy(r => r.Code, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() > 1).Select(group => group.Key).OrderBy(code => code).ToList();
+            if (overlappingRates.Count > 0)
+                throw new InvalidOperationException(
+                    $"Payroll cannot calculate because multiple approved {currency} statutory rates overlap on {asOf:yyyy-MM-dd}: {string.Join(", ", overlappingRates)}. Correct the effective-dated rate history before recalculating.");
+
             var lines = new List<PayrollLine>();
             foreach (var employee in employees)
             {
