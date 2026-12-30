@@ -171,7 +171,8 @@ namespace ApexERP.Application.Services
             if (companyId == Guid.Empty || asOfDate == default)
                 throw new InvalidOperationException("A company, approved policy rule and reporting date are required.");
             using var crossTenant = _db.CrossTenantScope();
-            var company = await _db.Companies.AsNoTracking().SingleOrDefaultAsync(x => x.Id == companyId, ct)
+            var company = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == companyId && (_db.CurrentCompanyId == companyId || _db.AllowCrossTenant), ct)
                 ?? throw new InvalidOperationException("Company not found in the authorised tenant scope.");
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
             var postedInvoicesWithoutJournal = await _db.ArInvoices.IgnoreQueryFilters()
