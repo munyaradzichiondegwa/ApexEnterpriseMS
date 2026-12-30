@@ -585,6 +585,45 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Contains("statutory", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
+    [PostgresFact]
+    public async Task Payroll_calculation_fails_closed_when_approved_statutory_rate_ranges_overlap()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Overlapping statutory rate company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.Employees.Add(new Employee
+            {
+                CompanyId = companyId, EmployeeNo = "PAY-OVERLAP-01",
+                FirstName = "Rate", LastName = "Overlap",
+                StartDate = new DateTime(2025, 1, 1), BasicSalary = 1000m,
+                Currency = "USD", IsActive = true
+            });
+            AddPayrollStatutoryConfiguration(seed, companyId);
+            seed.StatutoryRates.Add(new StatutoryRate
+            {
+                CompanyId = companyId, Code = "NSSA_EMPLOYEE", RatePct = 5m,
+                Ceiling = 1000m, Currency = "USD", EffectiveFrom = new DateTime(2026, 2, 1),
+                CreatedBy = Guid.NewGuid(), ApprovedBy = Guid.NewGuid()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var payroll = new PayrollService(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.RunAsync(companyId, 3, 2026));
+
+        Assert.Contains("multiple approved USD statutory rates overlap", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await context.PayrollRuns.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
     private static void AddPayrollStatutoryConfiguration(
         ApexERP.Infrastructure.Data.ApexErpDbContext context, Guid companyId)
     {
