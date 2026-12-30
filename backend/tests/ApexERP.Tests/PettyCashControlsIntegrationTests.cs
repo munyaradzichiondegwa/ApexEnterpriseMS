@@ -77,6 +77,7 @@ public sealed class PettyCashControlsIntegrationTests
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = cashControlId, CompanyId = companyId, Code = "1010", Name = "Petty cash", Type = GlAccountType.Asset, Currency = "ZWG", IsActive = true, IsPostable = true },
                 new GlAccount { Id = bankGlId, CompanyId = companyId, Code = "1000", Name = "Operating bank", Type = GlAccountType.Asset, Currency = "ZWG", IsActive = true, IsPostable = true, IsBankAccount = true });
+            seed.BankAccounts.Add(new BankAccount { Id = Guid.NewGuid(), CompanyId = companyId, Name = "Operating bank", AccountNo = "PC-001", BankName = "Test Bank", Currency = "ZWG", GlAccountId = bankGlId });
             seed.PettyCashFunds.Add(new PettyCashFund
             {
                 Id = fundId, CompanyId = companyId, Name = "Office petty cash",
