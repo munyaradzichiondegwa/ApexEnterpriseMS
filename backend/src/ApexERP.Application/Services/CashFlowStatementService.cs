@@ -36,7 +36,7 @@ namespace ApexERP.Application.Services
     /// </summary>
     public class CashFlowStatementService
     {
-        internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status, DateTime? ReversalDate, bool ReversalEvidenceValid);
+        internal sealed record DepreciationJournalEvidence(DateTime EntryDate, JournalSource Source, JournalStatus Status, DateTime? ReversalDate, bool ReversalEvidenceValid, bool HasReversalRecord = false);
 
         internal sealed record Ifrs18CashFlowStartingPoint(
             decimal Amount, bool IsApplicable, bool IsComplete, string? Exception);
@@ -152,7 +152,9 @@ namespace ApexERP.Application.Services
 
                 if (journal.Status == JournalStatus.Posted)
                 {
-                    if (journal.ReversalDate.HasValue)
+                    // A draft, pending, duplicate or otherwise malformed reversal sibling
+                    // invalidates the source even when the original row still says Posted.
+                    if (journal.HasReversalRecord || journal.ReversalDate.HasValue)
                     {
                         if (relevantInPeriod) unsupported++;
                         continue;
@@ -163,7 +165,7 @@ namespace ApexERP.Application.Services
 
                 if (journal.Status == JournalStatus.Reversed)
                 {
-                    if (!journal.ReversalDate.HasValue || !journal.ReversalEvidenceValid ||
+                    if (!journal.HasReversalRecord || !journal.ReversalDate.HasValue || !journal.ReversalEvidenceValid ||
                         journal.ReversalDate.Value.Date < journal.EntryDate.Date)
                     {
                         if (relevantInPeriod) unsupported++;
@@ -278,7 +280,7 @@ namespace ApexERP.Application.Services
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var depreciationJournalRows = depreciationJournalIds.Length == 0
                 ? new List<JournalEntry>()
-                : await _db.JournalEntries
+                : await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
                     .Where(j => j.CompanyId == companyId &&
                         (depreciationJournalIds.Contains(j.Id) ||
                          (j.ReversalOfId.HasValue && depreciationJournalIds.Contains(j.ReversalOfId.Value))))
@@ -287,14 +289,19 @@ namespace ApexERP.Application.Services
                 .Where(j => depreciationJournalIds.Contains(j.Id))
                 .ToDictionary(j => j.Id, j =>
                 {
+                    // Include every direct sibling, regardless of status. Ignoring a Draft or
+                    // Pending sibling would let a forged duplicate reversal coexist with a
+                    // supposedly valid posted source or compensating journal.
                     var reversalRows = depreciationJournalRows.Where(reversal =>
-                        reversal.ReversalOfId == j.Id && reversal.CompanyId == companyId &&
-                        reversal.Status == JournalStatus.Posted).ToList();
+                        reversal.ReversalOfId == j.Id && reversal.CompanyId == companyId).ToList();
                     var reversal = reversalRows.Count == 1 ? reversalRows[0] : null;
-                    var validReversal = reversal != null && reversal.Source == JournalSource.Assets &&
-                        reversal.EntryDate.Date >= j.EntryDate.Date;
+                    var validReversal = reversal != null &&
+                        ReconciliationService.JournalReversesExactly(j, reversal);
+                    var reversalDate = reversalRows.Count > 0
+                        ? reversalRows.Min(x => x.EntryDate).Date
+                        : (DateTime?)null;
                     return new DepreciationJournalEvidence(j.EntryDate.Date, j.Source, j.Status,
-                        reversal?.EntryDate.Date, validReversal);
+                        reversalDate, validReversal, reversalRows.Count > 0);
                 });
 
             var depreciationResolution = ResolveDepreciationAddBack(
