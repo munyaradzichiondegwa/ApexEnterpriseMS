@@ -72,7 +72,12 @@ public sealed partial class FrameworkAccountingRuleService
             _ => false
         };
         if (!valid) throw new InvalidOperationException("Source schedule does not reconcile.");
-        var closingAmounts = draft.Kind switch
+        var closingAmounts = ResolveClosingAmounts(draft);
+        ScheduleLedgerReconciliation.ValidateMappings(basis.LedgerMappings, closingAmounts);
+    }
+
+    private static (string Caption, decimal Amount)[] ResolveClosingAmounts(SourceRegisterDraft draft) =>
+        draft.Kind switch
         {
             "credit-loss" => new[]
             {
@@ -88,8 +93,6 @@ public sealed partial class FrameworkAccountingRuleService
             "fair-value" => FairValueClosingAmounts(draft),
             _ => throw new InvalidOperationException("Unsupported source schedule.")
         };
-        ScheduleLedgerReconciliation.ValidateMappings(basis.LedgerMappings, closingAmounts);
-    }
 
     private static (string Caption, decimal Amount)[] LeaseClosingAmounts(SourceRegisterDraft draft)
     {
@@ -246,9 +249,14 @@ public sealed partial class FrameworkAccountingRuleService
                 _ => throw new InvalidOperationException("Invalid source register transition.")
             };
             if (next == "Published")
+            {
+                var closingAmounts = ResolveClosingAmounts(item.Draft);
+                await GroupFinancialStatementPackService.RequireScheduleLedgerBalancesAsync(
+                    _db, company, item.Draft.End, movementBasis, closingAmounts, token);
                 await GroupFinancialStatementPackService.RequireScheduleMovementLedgerBalancesAsync(
                     _db, company, item.Draft.Start, item.Draft.End, item.Draft.Kind,
                     item.Draft.Payload, movementBasis, token);
+            }
             if (next == "Published")
             {
                 await _db.AcquireTransactionLockAsync($"source-register-period:{company:N}:{item.Draft.PolicyId:N}:{item.Draft.Kind}", token);
