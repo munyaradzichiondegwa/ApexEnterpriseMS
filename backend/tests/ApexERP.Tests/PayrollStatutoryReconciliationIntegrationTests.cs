@@ -624,6 +624,72 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Empty(await context.PayrollRuns.Where(x => x.CompanyId == companyId).ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task PAYE_calculation_fails_closed_when_multiple_effective_schedules_overlap()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Overlapping PAYE schedule company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.PayeTaxBands.AddRange(
+                new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = "USD", LowerBound = 0m, UpperBound = null,
+                    Rate = 0.10m, Deduct = 0m, EffectiveFrom = new DateTime(2026, 1, 1)
+                },
+                new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = "USD", LowerBound = 0m, UpperBound = null,
+                    Rate = 0.12m, Deduct = 0m, EffectiveFrom = new DateTime(2026, 2, 1)
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var payroll = new PayrollService(context, null!);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.CalculatePayeAsync(companyId, 1000m, new DateTime(2026, 3, 31), "USD"));
+        Assert.Contains("Multiple approved PAYE band schedules overlap", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task PAYE_calculation_rejects_a_gross_amount_that_falls_between_tax_brackets()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "PAYE bracket gap company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.PayeTaxBands.AddRange(
+                new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = "USD", LowerBound = 0m, UpperBound = 100m,
+                    Rate = 0.10m, Deduct = 0m, EffectiveFrom = new DateTime(2026, 1, 1)
+                },
+                new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = "USD", LowerBound = 100.02m, UpperBound = null,
+                    Rate = 0.20m, Deduct = 10m, EffectiveFrom = new DateTime(2026, 1, 1)
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var payroll = new PayrollService(context, null!);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.CalculatePayeAsync(companyId, 100.01m, new DateTime(2026, 3, 31), "USD"));
+        Assert.Contains("no bracket covering gross pay", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void AddPayrollStatutoryConfiguration(
         ApexERP.Infrastructure.Data.ApexErpDbContext context, Guid companyId)
     {
