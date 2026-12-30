@@ -22,7 +22,7 @@ namespace ApexERP.Application.Services
 
         /// <summary>Dr Retained Earnings, Cr Dividends Payable -- recognises the liability at declaration.</summary>
         public Task<DividendDeclaration> DeclareAsync(Guid companyId, DateTime declarationDate, decimal amount,
-            string currency, Guid retainedEarningsAccountId, Guid dividendsPayableAccountId, CancellationToken ct = default,
+            string? currency, Guid retainedEarningsAccountId, Guid dividendsPayableAccountId, CancellationToken ct = default,
             DividendRecipientClassification recipientClassification = DividendRecipientClassification.Unclassified,
             Guid? recipientCompanyId = null)
         {
@@ -32,7 +32,11 @@ namespace ApexERP.Application.Services
                 await ValidateRecipientAsync(companyId, recipientClassification, recipientCompanyId, token);
                 if (declarationDate == default || amount <= 0m || string.IsNullOrWhiteSpace(currency))
                     throw new ArgumentException("A valid declaration date, positive amount and currency are required.");
-                var normalisedCurrency = JournalValidator.NormaliseCurrency(currency)
+                var functionalCurrency = JournalValidator.NormaliseCurrency(await _db.Companies
+                    .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token))
+                    ?? throw new InvalidOperationException("A valid company functional currency is required for dividend declaration.");
+                var normalisedCurrency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
                     ?? throw new ArgumentException("A valid three-letter dividend currency is required.");
                 var declarationRate = await ScheduleFunctionalCurrencyRate.ResolveAsync(
                     _db, companyId, normalisedCurrency, declarationDate, token);
@@ -116,6 +120,8 @@ namespace ApexERP.Application.Services
                     d => d.Id == dividendDeclarationId && d.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Dividend declaration not found.");
                 if (declaration.IsPaid) throw new InvalidOperationException("This dividend has already been paid.");
+                if (paymentDate.Date < declaration.DeclarationDate.Date)
+                    throw new InvalidOperationException("Dividend payment date cannot precede the declaration date.");
                 if (!declaration.DeclarationJournalEntryId.HasValue)
                     throw new InvalidOperationException("The dividend has no source declaration journal and cannot be paid.");
 
@@ -192,13 +198,13 @@ namespace ApexERP.Application.Services
                 };
                 if (settlement.Gain > 0m)
                 {
-                    var gainAccountId = await FxSettlementPosting.AccountAsync(_db, companyId, gain: true, token);
+                    var gainAccountId = await FxSettlementPosting.AccountAsync(_db, companyId, true, token);
                     paymentLines.Add(new GlLineRequest(gainAccountId, 0m, settlement.Gain,
                         functionalCurrency, 1m, null, "Realised FX gain on dividend settlement"));
                 }
                 else if (settlement.Gain < 0m)
                 {
-                    var lossAccountId = await FxSettlementPosting.AccountAsync(_db, companyId, gain: false, token);
+                    var lossAccountId = await FxSettlementPosting.AccountAsync(_db, companyId, false, token);
                     paymentLines.Add(new GlLineRequest(lossAccountId, -settlement.Gain, 0m,
                         functionalCurrency, 1m, null, "Realised FX loss on dividend settlement"));
                 }
