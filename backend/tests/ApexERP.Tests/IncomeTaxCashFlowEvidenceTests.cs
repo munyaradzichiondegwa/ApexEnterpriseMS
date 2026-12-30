@@ -8,8 +8,8 @@ namespace ApexERP.Tests;
 
 public sealed class IncomeTaxCashFlowEvidenceTests
 {
-    private sealed record Seed(Guid CompanyId, Guid TenantId, Guid TaxAccountId,
-        Guid CashAccountId, Guid TaxLineId);
+    private sealed record Seed(Guid CompanyId, Guid TenantId, Guid PeriodId, Guid JournalId,
+        Guid TaxAccountId, Guid CashAccountId, Guid TaxLineId);
 
     private static async Task<Seed> SeedAsync(TestDb db, CashFlowCategory cashCategory)
     {
@@ -67,7 +67,7 @@ public sealed class IncomeTaxCashFlowEvidenceTests
                 Currency = "USD", ExchangeRate = 1m
             });
         await seed.SaveChangesAsync();
-        return new Seed(companyId, tenantId, taxAccountId, cashAccountId, taxLineId);
+        return new Seed(companyId, tenantId, periodId, journalId, taxAccountId, cashAccountId, taxLineId);
     }
 
     private static (JsonElement Payload, SourceScheduleBasis Basis) TaxSchedule(Seed seed)
@@ -89,7 +89,7 @@ public sealed class IncomeTaxCashFlowEvidenceTests
             25m, 0m, new CurrentTaxRollForward(100m, 100m, 0m, 100m, 25m, 75m),
             Array.Empty<TaxTemporaryDifference>())
         {
-            CurrentTaxReceivable = new CurrentTaxReceivableRollForward(0m, 0m, 0m, 25m, 0m)
+            CurrentTaxReceivable = new CurrentTaxReceivableRollForward(25m, 0m, 0m, 25m, 0m)
         };
         return (JsonSerializer.SerializeToElement(input,
             new JsonSerializerOptions(JsonSerializerDefaults.Web)), basis);
@@ -105,6 +105,45 @@ public sealed class IncomeTaxCashFlowEvidenceTests
 
         await GroupFinancialStatementPackService.RequireIncomeTaxCashCounterpartEvidenceAsync(
             context, seed.CompanyId, new DateTime(2026, 6, 1), new DateTime(2026, 6, 30),
+            payload, basis, CancellationToken.None);
+    }
+
+    [PostgresFact]
+    public async Task Same_period_tax_journal_reversal_requires_exact_cash_counterparts_on_both_sides()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seed = await SeedAsync(db, CashFlowCategory.CashAndCashEquivalents);
+        await using (var context = db.NewContext(seed.CompanyId, tenantId: seed.TenantId))
+        {
+            var original = await context.JournalEntries.SingleAsync(x => x.Id == seed.JournalId);
+            original.Status = JournalStatus.Reversed;
+            context.JournalEntries.Add(new JournalEntry
+            {
+                Id = Guid.NewGuid(), CompanyId = seed.CompanyId, PeriodId = seed.PeriodId,
+                EntryNo = "TAX-CASH-REV-001", EntryDate = new DateTime(2026, 6, 20),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted,
+                ReversalOfId = seed.JournalId,
+                Lines = new List<JournalLine>
+                {
+                    new()
+                    {
+                        GlAccountId = seed.TaxAccountId, Debit = 0m, Credit = 100m,
+                        BaseDebit = 0m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m
+                    },
+                    new()
+                    {
+                        GlAccountId = seed.CashAccountId, Debit = 100m, Credit = 0m,
+                        BaseDebit = 100m, BaseCredit = 0m, Currency = "USD", ExchangeRate = 1m
+                    }
+                }
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var verification = db.NewContext(seed.CompanyId, tenantId: seed.TenantId);
+        var (payload, basis) = TaxSchedule(seed);
+        await GroupFinancialStatementPackService.RequireIncomeTaxCashCounterpartEvidenceAsync(
+            verification, seed.CompanyId, new DateTime(2026, 6, 1), new DateTime(2026, 6, 30),
             payload, basis, CancellationToken.None);
     }
 
