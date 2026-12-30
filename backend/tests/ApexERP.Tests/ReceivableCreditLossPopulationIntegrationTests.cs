@@ -186,8 +186,9 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         var invoiceDate = new DateTime(2026, 12, 1);
         var asOf = new DateTime(2026, 12, 20);
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId, Name = "Foreign-currency ECL company",
@@ -268,7 +269,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var context = db.NewContext(companyId, userId);
+        await using var context = db.NewContext(companyId, userId, companyId);
         var audit = new AuditService(context);
         var settings = new SettingsService(context);
         var governance = new GovernanceService(context, audit, settings);
