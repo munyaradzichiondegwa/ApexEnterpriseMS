@@ -158,16 +158,42 @@ public sealed class GroupCashFlowStatementService
                 ((entry.PeriodDate >= start && entry.PeriodDate < endExclusive) ||
                  depreciationSourceIds.Contains(entry.JournalEntryId!.Value))
             select entry.JournalEntryId!.Value).Distinct().ToListAsync(ct);
-        var knownDepreciationJournalIds = depreciationEntryJournalIds.ToHashSet();
+        var knownDepreciationJournalIds = new HashSet<Guid>();
         if (depreciationEntryJournalIds.Count > 0)
         {
-            var depreciationReversalIds = await _db.JournalEntries.IgnoreQueryFilters()
-                .Where(j => companyIds.Contains(j.CompanyId) && j.Status == JournalStatus.Posted &&
-                    j.Source == JournalSource.Assets && j.ReversalOfId.HasValue &&
-                    depreciationEntryJournalIds.Contains(j.ReversalOfId.Value) &&
-                    j.EntryDate >= start && j.EntryDate < endExclusive)
-                .Select(j => j.Id).ToListAsync(ct);
-            knownDepreciationJournalIds.UnionWith(depreciationReversalIds);
+            // Resolve each source and every direct reversal sibling together. A Posted
+            // pointer alone is not sufficient: cash-flow history must use the same exact
+            // line, currency, carrying-value, dimension and chronology validator as the
+            // ledger, tax, settlement and reconciliation paths.
+            var depreciationJournalRows = await _db.JournalEntries.IgnoreQueryFilters()
+                .AsNoTracking().Include(j => j.Lines)
+                .Where(j => companyIds.Contains(j.CompanyId) &&
+                    (depreciationEntryJournalIds.Contains(j.Id) ||
+                     (j.ReversalOfId.HasValue && depreciationEntryJournalIds.Contains(j.ReversalOfId.Value))))
+                .ToListAsync(ct);
+            var sourceJournals = depreciationJournalRows
+                .Where(j => depreciationEntryJournalIds.Contains(j.Id))
+                .ToList();
+            foreach (var source in sourceJournals)
+            {
+                var reversalSiblings = depreciationJournalRows
+                    .Where(j => j.CompanyId == source.CompanyId && j.ReversalOfId == source.Id)
+                    .ToList();
+                if (source.Status == JournalStatus.Posted && reversalSiblings.Count == 0)
+                {
+                    knownDepreciationJournalIds.Add(source.Id);
+                    continue;
+                }
+
+                if (source.Status == JournalStatus.Reversed && reversalSiblings.Count == 1 &&
+                    ReconciliationService.JournalReversesExactly(source, reversalSiblings[0]))
+                {
+                    knownDepreciationJournalIds.Add(source.Id);
+                    var reversal = reversalSiblings[0];
+                    if (reversal.EntryDate >= start && reversal.EntryDate < endExclusive)
+                        knownDepreciationJournalIds.Add(reversal.Id);
+                }
+            }
         }
 
         var rows = await (
