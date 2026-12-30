@@ -707,6 +707,40 @@ namespace ApexERP.Application.Services
                     Math.Abs(line.BaseCredit - Math.Round(line.Credit * exchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
         }
 
+        internal static async Task<int> CountInvalidJournalReversalEvidenceAsync(
+            IQueryable<JournalEntry> journalQuery, IReadOnlyCollection<Guid> companyIds, CancellationToken ct)
+        {
+            if (companyIds.Count == 0 || companyIds.Any(id => id == Guid.Empty))
+                throw new ArgumentException("A non-empty list of valid company IDs is required.", nameof(companyIds));
+
+            var reversed = await journalQuery.AsNoTracking().Include(j => j.Lines)
+                .Where(j => companyIds.Contains(j.CompanyId) && j.Status == JournalStatus.Reversed)
+                .ToListAsync(ct);
+            var reversals = await journalQuery.AsNoTracking().Include(j => j.Lines)
+                .Where(j => companyIds.Contains(j.CompanyId) && j.ReversalOfId.HasValue)
+                .ToListAsync(ct);
+            var reversedById = reversed.ToDictionary(j => j.Id);
+            var reversalsByOriginal = reversals.GroupBy(j => j.ReversalOfId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+            var invalidOriginals = reversed.Count(original =>
+                !reversalsByOriginal.TryGetValue(original.Id, out var matches) ||
+                matches.Count != 1 || !JournalReversesExactly(original, matches[0]));
+            var invalidReversals = reversals.Count(reversal =>
+                !reversedById.TryGetValue(reversal.ReversalOfId!.Value, out var original) ||
+                !JournalReversesExactly(original, reversal));
+            return invalidOriginals + invalidReversals;
+        }
+
+        internal static async Task EnsureExactJournalReversalEvidenceAsync(
+            IQueryable<JournalEntry> journalQuery, IReadOnlyCollection<Guid> companyIds,
+            CancellationToken ct, string context)
+        {
+            var invalid = await CountInvalidJournalReversalEvidenceAsync(journalQuery, companyIds, ct);
+            if (invalid > 0)
+                throw new InvalidOperationException(
+                    $"{context} is blocked by {invalid} missing, duplicate, cross-company or non-exact journal reversal evidence issue(s).");
+        }
+
         internal static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false, bool requireGrantDimension = false)
         {
             if (original.Id == reversal.Id || original.ReversalOfId.HasValue ||
