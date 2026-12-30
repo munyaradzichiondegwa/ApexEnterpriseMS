@@ -242,6 +242,7 @@ namespace ApexERP.API.Controllers
         private readonly ApprovalChainService _approvalChains;
         private readonly CashFlowStatementService _cashFlow;
         private readonly Ifrs18PresentationService? _ifrs18Presentation;
+        private readonly ReportingFrameworkProfileService? _frameworkProfiles;
         private readonly AuditService _audit;
 
         public PublicSectorController(ApexErpDbContext db, PublicSectorService publicSector, TenderService tender,
@@ -250,7 +251,8 @@ namespace ApexERP.API.Controllers
             CashFlowStatementService cashFlow, AuditService audit,
             ZimbabweProcurementCalendarService? procurementCalendar = null,
             ProcurementMethodCatalogueService? procurementMethodCatalogue = null,
-            Ifrs18PresentationService? ifrs18Presentation = null)
+            Ifrs18PresentationService? ifrs18Presentation = null,
+            ReportingFrameworkProfileService? frameworkProfiles = null)
         {
             _db = db;
             _publicSector = publicSector;
@@ -262,6 +264,7 @@ namespace ApexERP.API.Controllers
             _approvalChains = approvalChains;
             _cashFlow = cashFlow;
             _ifrs18Presentation = ifrs18Presentation;
+            _frameworkProfiles = frameworkProfiles;
             _audit = audit;
         }
 
@@ -2451,16 +2454,24 @@ namespace ApexERP.API.Controllers
 
             // The budget-to-cash-flow bridge must use the legal entity's selected framework;
             // never inherit the CashFlowStatementService's legacy IFRS default in a sector report.
-            var selectedFramework = await _db.TenantJurisdictions
+            var selectedJurisdiction = await _db.TenantJurisdictions
                 .Where(x => x.CompanyId == CompanyId)
                 .OrderByDescending(x => x.IsPrimary)
                 .ThenBy(x => x.CountryCode)
-                .Select(x => x.ReportingFramework)
+                .Select(x => new { x.CountryCode, x.ReportingFramework })
                 .FirstOrDefaultAsync(ct);
-            var reportingFrameworkCode = string.IsNullOrWhiteSpace(selectedFramework)
-                ? null : selectedFramework.Trim().ToUpperInvariant();
+            var reportingFrameworkCode = string.IsNullOrWhiteSpace(selectedJurisdiction?.ReportingFramework)
+                ? null : selectedJurisdiction.ReportingFramework.Trim().ToUpperInvariant();
             var requiresIfrs18 = reportingFrameworkCode == "IFRS" &&
                 version.PeriodStart.Date >= new DateTime(2027, 1, 1);
+            if (reportingFrameworkCode == "IFRS" && !requiresIfrs18 &&
+                !string.IsNullOrWhiteSpace(selectedJurisdiction?.CountryCode) && _frameworkProfiles != null)
+            {
+                var effectiveStandards = await _frameworkProfiles.GetEffectiveStandardsAsync(
+                    CompanyId, selectedJurisdiction.CountryCode, "IFRS", version.PeriodStart.Date, ct);
+                requiresIfrs18 = effectiveStandards.Any(x =>
+                    string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase));
+            }
             var ifrs18Presentation = requiresIfrs18 && _ifrs18Presentation != null
                 ? await _ifrs18Presentation.GetPresentationAsync(
                     CompanyId, version.PeriodStart.Date, version.PeriodEnd.AddTicks(-1), ct)
