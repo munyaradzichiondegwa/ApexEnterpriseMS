@@ -128,7 +128,8 @@ public sealed class GroupCashFlowStatementService
             .Where(a => companyIds.Contains(a.CompanyId)).ToListAsync(ct);
         var accountsByCompany = accounts.GroupBy(account => account.CompanyId)
             .ToDictionary(grouping => grouping.Key, grouping => (IReadOnlyCollection<GlAccount>)grouping.ToList());
-        var usesIfrs18 = await UsesIfrs18CashFlowStartAsync(parentCompanyId, periodStart, ct);
+        var (reportingFrameworkCode, usesIfrs18) =
+            await ResolveCashFlowFrameworkAsync(parentCompanyId, periodStart, ct);
         var presentations = new Dictionary<Guid, Ifrs18ProfitOrLossPresentation>();
         var ias7PoliciesByCompany = new Dictionary<Guid, IReadOnlyList<Ias7CashFlowPolicyRecord>>();
         var ifrs18PresentationService = _ifrs18Presentation;
@@ -139,7 +140,7 @@ public sealed class GroupCashFlowStatementService
                 if (usesIfrs18)
                     presentations[companyId] = await ifrs18PresentationService.GetPresentationAsync(
                         companyId, periodStart.Date, periodEnd.Date, ct);
-                else
+                else if (reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" or "IPSAS_CASH")
                     ias7PoliciesByCompany[companyId] =
                         await ifrs18PresentationService.GetIas7CashFlowPoliciesAsync(companyId, ct);
             }
@@ -155,7 +156,8 @@ public sealed class GroupCashFlowStatementService
                 var presentation = presentations.GetValueOrDefault(companyId);
                 resolution = Ias7CashFlowCategoryResolver.Resolve(companyAccounts, date.Date, presentation,
                     requireIfrs18Profile: usesIfrs18 && presentation == null,
-                    ias7Policies: ias7PoliciesByCompany.GetValueOrDefault(companyId));
+                    ias7Policies: ias7PoliciesByCompany.GetValueOrDefault(companyId),
+                    reportingFrameworkCode: reportingFrameworkCode);
                 cashFlowResolutions[key] = resolution;
                 cashFlowClassificationExceptions.AddRange(resolution.Exceptions.Select(message =>
                     $"{companies[companyId].Name}: {message}"));
@@ -512,29 +514,29 @@ public sealed class GroupCashFlowStatementService
             nonCashLines, exceptions, eliminations,
             rateEvidence.OrderBy(x => x.CompanyName).ThenBy(x => x.EffectiveDate).ToArray());
     }
-    private async Task<bool> UsesIfrs18CashFlowStartAsync(
+    private async Task<(string? FrameworkCode, bool UsesIfrs18)> ResolveCashFlowFrameworkAsync(
         Guid parentCompanyId, DateTime periodStart, CancellationToken ct)
     {
-        // IFRS 18's consequential IAS 7 amendment applies to annual periods beginning
-        // on or after 1 January 2027. Earlier application is recognised only where the
-        // published effective-dated framework profile explicitly includes IFRS 18.
+        // Resolve framework identity independently from IFRS 18 applicability so a US GAAP
+        // group cannot inherit IAS 7 classification elections.
         var jurisdiction = await _db.TenantJurisdictions
             .Where(x => x.CompanyId == parentCompanyId)
             .OrderByDescending(x => x.IsPrimary)
             .ThenBy(x => x.CountryCode)
             .Select(x => new { x.CountryCode, x.ReportingFramework })
             .FirstOrDefaultAsync(ct);
-        if (jurisdiction == null ||
-            !string.Equals(jurisdiction.ReportingFramework, "IFRS", StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (periodStart.Date >= new DateTime(2027, 1, 1)) return true;
-        if (string.IsNullOrWhiteSpace(jurisdiction.CountryCode) || _frameworkProfiles == null)
-            return false;
+        var frameworkCode = string.IsNullOrWhiteSpace(jurisdiction?.ReportingFramework)
+            ? null
+            : jurisdiction.ReportingFramework.Trim().ToUpperInvariant();
+        if (frameworkCode != "IFRS") return (frameworkCode, false);
+        if (periodStart.Date >= new DateTime(2027, 1, 1)) return (frameworkCode, true);
+        if (string.IsNullOrWhiteSpace(jurisdiction!.CountryCode) || _frameworkProfiles == null)
+            return (frameworkCode, false);
 
         var effectiveStandards = await _frameworkProfiles.GetEffectiveStandardsAsync(
             parentCompanyId, jurisdiction.CountryCode, "IFRS", periodStart.Date, ct);
-        return effectiveStandards.Any(x =>
-            string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase));
+        return (frameworkCode, effectiveStandards.Any(x =>
+            string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase)));
     }
 
 }

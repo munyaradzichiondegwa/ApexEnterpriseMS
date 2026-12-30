@@ -729,15 +729,18 @@ namespace ApexERP.API.Controllers
         {
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
-            var requireIfrs18Profile = await UsesIfrs18CashFlowStartAsync(from, ct);
+            var (reportingFrameworkCode, requireIfrs18Profile) =
+                await ResolveCashFlowFrameworkAsync(from, ct);
             var ifrs18Presentation = requireIfrs18Profile
                 ? await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct)
                 : null;
-            var ias7Policies = requireIfrs18Profile
-                ? Array.Empty<Ias7CashFlowPolicyRecord>()
-                : await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct);
+            var usesIas7PolicyChoices = reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" or "IPSAS_CASH";
+            var ias7Policies = usesIas7PolicyChoices && !requireIfrs18Profile
+                ? await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct)
+                : Array.Empty<Ias7CashFlowPolicyRecord>();
             var result = await _cashFlow.GetStatementAsync(
-                CompanyId, from, to, ct, ifrs18Presentation, requireIfrs18Profile, ias7Policies);
+                CompanyId, from, to, ct, ifrs18Presentation, requireIfrs18Profile, ias7Policies,
+                reportingFrameworkCode);
             return Ok(result);
         }
 
@@ -1479,28 +1482,30 @@ namespace ApexERP.API.Controllers
             return (pack, context, snapshot, null);
         }
 
-        private async Task<bool> UsesIfrs18CashFlowStartAsync(DateTime from, CancellationToken ct)
+        private async Task<(string? FrameworkCode, bool UsesIfrs18)> ResolveCashFlowFrameworkAsync(
+            DateTime from, CancellationToken ct)
         {
-            // IFRS 18's consequential IAS 7 amendment applies to annual periods beginning
-            // on or after 1 January 2027. Other frameworks retain their own starting subtotal.
+            // Resolve framework identity independently from IFRS 18 applicability. A US GAAP
+            // report must not inherit IAS 7 elections merely because IFRS 18 is not applicable.
             var jurisdiction = await _db.TenantJurisdictions
                 .Where(x => x.CompanyId == CompanyId)
                 .OrderByDescending(x => x.IsPrimary)
                 .ThenBy(x => x.CountryCode)
                 .Select(x => new { x.CountryCode, x.ReportingFramework })
                 .FirstOrDefaultAsync(ct);
-            if (jurisdiction == null ||
-                !string.Equals(jurisdiction.ReportingFramework, "IFRS", StringComparison.OrdinalIgnoreCase))
-                return false;
-            if (from.Date >= new DateTime(2027, 1, 1)) return true;
+            var frameworkCode = string.IsNullOrWhiteSpace(jurisdiction?.ReportingFramework)
+                ? null
+                : jurisdiction.ReportingFramework.Trim().ToUpperInvariant();
+            if (frameworkCode != "IFRS") return (frameworkCode, false);
+            if (from.Date >= new DateTime(2027, 1, 1)) return (frameworkCode, true);
 
-            // Early application is permitted; recognise it only when the published,
-            // effective-dated framework profile explicitly includes IFRS 18 for this period.
-            if (string.IsNullOrWhiteSpace(jurisdiction.CountryCode)) return false;
+            // Early application is permitted only when the published, effective-dated
+            // framework profile explicitly includes IFRS 18 for this period.
+            if (string.IsNullOrWhiteSpace(jurisdiction!.CountryCode)) return (frameworkCode, false);
             var effectiveStandards = await _frameworkProfiles.GetEffectiveStandardsAsync(
                 CompanyId, jurisdiction.CountryCode, "IFRS", from.Date, ct);
-            return effectiveStandards.Any(x =>
-                string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase));
+            return (frameworkCode, effectiveStandards.Any(x =>
+                string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase)));
         }
 
         private async Task<StatementPack> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
@@ -1511,13 +1516,15 @@ namespace ApexERP.API.Controllers
             var notes = await _notes.GetNotesAsync(CompanyId, from, to, ct);
             var managementPerformanceMeasures = await _managementPerformanceMeasures.ListAsync(CompanyId, from, to, ct);
             var ifrs18ProfitOrLossPresentation = await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
-            var usesIfrs18CashFlowStart = await UsesIfrs18CashFlowStartAsync(from, ct);
-            var ias7Policies = usesIfrs18CashFlowStart
-                ? Array.Empty<Ias7CashFlowPolicyRecord>()
-                : await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct);
+            var (reportingFrameworkCode, usesIfrs18CashFlowStart) =
+                await ResolveCashFlowFrameworkAsync(from, ct);
+            var usesIas7PolicyChoices = reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" or "IPSAS_CASH";
+            var ias7Policies = usesIas7PolicyChoices && !usesIfrs18CashFlowStart
+                ? await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct)
+                : Array.Empty<Ias7CashFlowPolicyRecord>();
             var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct,
                 usesIfrs18CashFlowStart ? ifrs18ProfitOrLossPresentation : null,
-                usesIfrs18CashFlowStart, ias7Policies);
+                usesIfrs18CashFlowStart, ias7Policies, reportingFrameworkCode);
             var ifrs18OperatingExpensePresentation = await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct);
             var trialBalance = await _reports.GetTrialBalanceAsync(CompanyId, to, ct);
             var reconciliation = FinancialStatementReconciliationService.Evaluate(

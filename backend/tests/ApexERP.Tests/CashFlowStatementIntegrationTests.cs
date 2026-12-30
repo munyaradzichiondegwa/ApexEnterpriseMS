@@ -350,6 +350,51 @@ public sealed class CashFlowStatementIntegrationTests
     }
 
     [Fact]
+    public void US_GAAP_cash_flow_classification_is_fixed_and_ignores_conflicting_IAS7_policy()
+    {
+        var accounts = new[]
+        {
+            new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid },
+            new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived },
+            new GlAccount { Id = Guid.NewGuid(), Code = "3101", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.DividendsPaid },
+            new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived }
+        };
+        var conflictingIas7Policy = new Ias7CashFlowPolicyRecord(
+            Guid.NewGuid(), "Financing", "Investing", "Investing", "Operating",
+            new DateTime(2026, 1, 1), null, "Conflicting policy used to prove US GAAP does not inherit IAS 7 elections.",
+            new[] { "US-GAAP-ASC230-REGRESSION-001" }, "Approved", Guid.NewGuid(), DateTime.UtcNow,
+            Guid.NewGuid(), DateTime.UtcNow);
+
+        var result = Ias7CashFlowCategoryResolver.Resolve(
+            accounts, new DateTime(2026, 6, 30), presentation: null,
+            ias7Policies: new[] { conflictingIas7Policy }, reportingFrameworkCode: "US_GAAP");
+
+        Assert.Equal(CashFlowCategory.Operating, result.Categories[accounts[0].Id]);
+        Assert.Equal(CashFlowCategory.Operating, result.Categories[accounts[1].Id]);
+        Assert.Equal(CashFlowCategory.Financing, result.Categories[accounts[2].Id]);
+        Assert.Equal(CashFlowCategory.Operating, result.Categories[accounts[3].Id]);
+        Assert.Empty(result.Exceptions);
+    }
+
+    [Fact]
+    public void Special_cash_flow_natures_fail_closed_when_reporting_framework_is_unconfigured()
+    {
+        var account = new GlAccount
+        {
+            Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense,
+            CashFlowCategory = CashFlowCategory.InterestPaid
+        };
+
+        var result = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { account }, new DateTime(2026, 6, 30), presentation: null,
+            reportingFrameworkCode: null);
+
+        Assert.Equal(CashFlowCategory.NotApplicable, result.Categories[account.Id]);
+        Assert.Contains(result.Exceptions, message =>
+            message.Contains("explicitly selected reporting framework", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void Pre_IFRS18_IAS7_policy_ignores_drafts_and_policies_outside_the_effective_date()
     {
         var account = new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid };

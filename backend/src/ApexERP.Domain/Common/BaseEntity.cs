@@ -218,9 +218,8 @@ namespace ApexERP.Domain.Common
         Investing,
         Financing,
         CashAndCashEquivalents,
-        // IAS 7 / IFRS 18 special cash-flow natures. These are resolved to
-        // Operating, Investing or Financing at report date using the approved
-        // main-business-activity profile and related IFRS 18 P&L category.
+        // IAS 7 / IPSAS 2 / IFRS 18 / ASC 230 special cash-flow natures.
+        // Resolution is framework-specific and may require an approved policy or profile.
         InterestPaid,
         InterestReceived,
         DividendsPaid,

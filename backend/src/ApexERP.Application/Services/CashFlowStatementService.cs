@@ -204,7 +204,8 @@ namespace ApexERP.Application.Services
         public async Task<CashFlowStatementResult> GetStatementAsync(
             Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default,
             Ifrs18ProfitOrLossPresentation? ifrs18Presentation = null, bool requireIfrs18Profile = false,
-            IReadOnlyList<Ias7CashFlowPolicyRecord>? ias7Policies = null)
+            IReadOnlyList<Ias7CashFlowPolicyRecord>? ias7Policies = null,
+            string? reportingFrameworkCode = "IFRS")
         {
             if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
                 throw new ArgumentException("A valid cash-flow reporting period is required.");
@@ -258,7 +259,7 @@ namespace ApexERP.Application.Services
                 if (!cashFlowCategoryResolutions.TryGetValue(key, out var resolution))
                 {
                     resolution = Ias7CashFlowCategoryResolver.Resolve(
-                        accounts, key, ifrs18Presentation, requireIfrs18Profile, ias7Policies);
+                        accounts, key, ifrs18Presentation, requireIfrs18Profile, ias7Policies, reportingFrameworkCode);
                     cashFlowCategoryResolutions[key] = resolution;
                     cashFlowCategoryExceptions.AddRange(resolution.Exceptions);
                 }
@@ -664,7 +665,11 @@ namespace ApexERP.Application.Services
                     ? ifrs18StartingPoint.IsComplete
                         ? "Operating profit or loss (IFRS 18 / IAS 7)"
                         : "IFRS 18 operating profit or loss (required; mapping incomplete)"
-                    : "Profit or loss",
+                    : string.Equals(reportingFrameworkCode, "US_GAAP", StringComparison.OrdinalIgnoreCase)
+                        ? "Net income"
+                        : string.Equals(reportingFrameworkCode, "IPSAS_ACCRUAL", StringComparison.OrdinalIgnoreCase)
+                            ? "Surplus or deficit"
+                            : "Profit or loss",
                 IncomeTaxCashMovement = incomeTaxCashMovement,
                 IncomeTaxCashFlowEvidenceComplete = incomeTaxEvidenceComplete,
                 IncomeTaxCashMovementEvidenceCount = incomeTaxCashMovements.Count
@@ -706,7 +711,8 @@ namespace ApexERP.Application.Services
             DateTime asOfDate,
             Ifrs18ProfitOrLossPresentation? presentation,
             bool requireIfrs18Profile = false,
-            IReadOnlyList<Ias7CashFlowPolicyRecord>? ias7Policies = null)
+            IReadOnlyList<Ias7CashFlowPolicyRecord>? ias7Policies = null,
+            string? reportingFrameworkCode = "IFRS")
         {
             var categories = accounts.ToDictionary(account => account.Id, account => account.CashFlowCategory);
             var exceptions = new List<string>();
@@ -726,6 +732,7 @@ namespace ApexERP.Application.Services
             // An uncovered or overlapping profile period is an accounting exception, not
             // an invitation to throw from SingleOrDefault or silently use an unrelated profile.
             var segment = applicableSegments.Length == 1 ? applicableSegments[0] : null;
+            var normalizedFrameworkCode = reportingFrameworkCode?.Trim().ToUpperInvariant();
 
             foreach (var group in specialGroups)
             {
@@ -742,6 +749,34 @@ namespace ApexERP.Application.Services
                 if (!expectedTypeValid)
                 {
                     AddException(groupAccounts, "has an account type inconsistent with its interest/dividend cash-flow nature");
+                    continue;
+                }
+
+                if (normalizedFrameworkCode == "US_GAAP")
+                {
+                    // ASC 230 fixes the classification; IAS 7 policy elections and IFRS 18
+                    // main-business-activity profiles must never override US GAAP.
+                    var usGaapCategory = nature switch
+                    {
+                        CashFlowCategory.InterestPaid => CashFlowCategory.Operating,
+                        CashFlowCategory.InterestReceived => CashFlowCategory.Operating,
+                        CashFlowCategory.DividendsReceived => CashFlowCategory.Operating,
+                        CashFlowCategory.DividendsPaid => CashFlowCategory.Financing,
+                        _ => CashFlowCategory.NotApplicable
+                    };
+                    SetGroupCategory(groupAccounts, usGaapCategory);
+                    continue;
+                }
+
+                if (normalizedFrameworkCode == null)
+                {
+                    AddException(groupAccounts, "requires an explicitly selected reporting framework before special interest/dividend cash-flow classification");
+                    continue;
+                }
+
+                if (normalizedFrameworkCode is not ("IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" or "IPSAS_CASH"))
+                {
+                    AddException(groupAccounts, $"is not supported by the cash-flow classification engine for framework {normalizedFrameworkCode}");
                     continue;
                 }
 
