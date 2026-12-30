@@ -226,6 +226,38 @@ namespace ApexERP.Domain.Entities
         public decimal AmountApplied { get; set; }
     }
 
+    /// <summary>Contractual supplier-finance arrangement disclosed under IAS 7.44F–44H.</summary>
+    public class SupplierFinanceArrangement : TenantEntity
+    {
+        public string ArrangementReference { get; set; } = string.Empty;
+        public string FinanceProviderName { get; set; } = string.Empty;
+        public string TermsAndConditions { get; set; } = string.Empty;
+        public string? SecurityAndGuarantees { get; set; }
+        public DateTime EffectiveFrom { get; set; }
+        public DateTime? EffectiveTo { get; set; }
+        public bool IsActive { get; set; } = true;
+    }
+
+    /// <summary>Links a posted AP liability to a supplier-finance arrangement.</summary>
+    public class SupplierFinanceLiability : TenantEntity
+    {
+        public Guid ArrangementId { get; set; }
+        public Guid ApInvoiceId { get; set; }
+        public DateTime EntityPaymentDueDate { get; set; }
+        public string StatementOfFinancialPositionLineItem { get; set; } = "Trade and other payables";
+        public string? EvidenceReference { get; set; }
+    }
+
+    /// <summary>Individual finance-provider settlements of a supplier invoice; kept as events for historical disclosure.</summary>
+    public class SupplierFinanceProviderPayment : TenantEntity
+    {
+        public Guid SupplierFinanceLiabilityId { get; set; }
+        public decimal Amount { get; set; }
+        public DateTime PaymentDate { get; set; }
+        public string ProviderReference { get; set; } = string.Empty;
+        public string? EvidenceReference { get; set; }
+    }
+
     public class BankAccount : TenantEntity
     {
         public string Name { get; set; } = string.Empty;

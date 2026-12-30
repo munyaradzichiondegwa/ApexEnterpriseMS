@@ -83,6 +83,9 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ApSupplierCreditApplication> ApSupplierCreditApplications => Set<ApSupplierCreditApplication>();
         public DbSet<ApInvoiceLine> ApInvoiceLines => Set<ApInvoiceLine>();
         public DbSet<ApPayment> ApPayments => Set<ApPayment>();
+        public DbSet<SupplierFinanceArrangement> SupplierFinanceArrangements => Set<SupplierFinanceArrangement>();
+        public DbSet<SupplierFinanceLiability> SupplierFinanceLiabilities => Set<SupplierFinanceLiability>();
+        public DbSet<SupplierFinanceProviderPayment> SupplierFinanceProviderPayments => Set<SupplierFinanceProviderPayment>();
         public DbSet<ZimbabweDswtWithholdingRecord> ZimbabweDswtWithholdingRecords => Set<ZimbabweDswtWithholdingRecord>();
         public DbSet<ZimbabweDswtFiling> ZimbabweDswtFilings => Set<ZimbabweDswtFiling>();
         public DbSet<ZimbabweElectronicCommerceOperator> ZimbabweElectronicCommerceOperators => Set<ZimbabweElectronicCommerceOperator>();
@@ -812,6 +815,10 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ArInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
             modelBuilder.Entity<ApInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
             modelBuilder.Entity<ApInvoice>().HasIndex(i => i.ReversalJournalEntryId).IsUnique();
+            modelBuilder.Entity<SupplierFinanceArrangement>().HasIndex(x => new { x.CompanyId, x.ArrangementReference }).IsUnique();
+            modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => new { x.CompanyId, x.ApInvoiceId }).IsUnique();
+            modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => new { x.CompanyId, x.ArrangementId });
+            modelBuilder.Entity<SupplierFinanceProviderPayment>().HasIndex(x => new { x.CompanyId, x.SupplierFinanceLiabilityId, x.ProviderReference }).IsUnique();
             modelBuilder.Entity<JournalEntry>().HasIndex(j => new { j.CompanyId, j.EntryNo }).IsUnique();
 
             // ---- Integrity safeguards (repository audit findings 4, 5, 8; design doc "essential database safeguards") ----
