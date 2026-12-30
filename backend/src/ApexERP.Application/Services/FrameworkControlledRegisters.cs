@@ -15,6 +15,10 @@ public sealed record CreditLossAllowanceRollForward(
 public sealed record CreditLossRegisterInput(SourceScheduleBasis Basis, string Method, string ApprovalEvidence, IReadOnlyList<CreditLossExposure> Exposures)
 {
     public CreditLossAllowanceRollForward? RollForward { get; init; }
+    /// <summary>Explicitly confirms the entity assessed and found no in-scope receivable exposures.</summary>
+    public bool NoExposurePopulationConfirmed { get; init; }
+    /// <summary>Evidence reference supporting the documented nil-exposure assessment.</summary>
+    public string? NoExposurePopulationEvidenceReference { get; init; }
 }
 public sealed record FrameworkSourceRegister(Guid Id, Guid CompanyId, SourceRegisterDraft Draft,
     string Status, Guid CreatedBy, DateTime CreatedAt, Guid? ReviewedBy, Guid? ApprovedBy,
@@ -163,11 +167,17 @@ public sealed partial class FrameworkAccountingRuleService
     {
         var input = draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)
             ?? throw new InvalidOperationException("Missing credit-loss schedule.");
-        if (input.Exposures == null || input.Exposures.Count == 0 ||
+        if (input.Exposures == null ||
+            (input.Exposures.Count == 0 &&
+                (!input.NoExposurePopulationConfirmed ||
+                 string.IsNullOrWhiteSpace(input.NoExposurePopulationEvidenceReference) ||
+                 !input.Basis.SourceEvidenceReferences.Contains(
+                     input.NoExposurePopulationEvidenceReference, StringComparer.Ordinal))) ||
+            (input.Exposures.Count > 0 && input.NoExposurePopulationConfirmed) ||
             input.Exposures.Any(x => !string.Equals(x.Currency, input.Basis.Currency, StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(x.MeasurementEvidence) ||
                 !input.Basis.SourceEvidenceReferences.Contains(x.MeasurementEvidence, StringComparer.Ordinal)))
-            throw new InvalidOperationException("Every credit-loss exposure must use the register currency and resolve its measurement evidence to the controlled source register.");
+            throw new InvalidOperationException("Every credit-loss exposure must use the register currency and resolve its measurement evidence to the controlled source register; an empty population requires an independently evidenced nil-exposure assessment.");
         var measured = FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(draft.PolicyId, draft.Framework,
             input.Method, input.ApprovalEvidence), input.Exposures);
         _ = FrameworkCreditLossModel.ReconcileAllowanceRollForward(
