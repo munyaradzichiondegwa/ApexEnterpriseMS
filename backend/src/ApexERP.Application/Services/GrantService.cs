@@ -986,7 +986,7 @@ namespace ApexERP.Application.Services
                             x.Source == JournalSource.AP && x.Status == JournalStatus.Posted &&
                             x.Reference == payment.PaymentNo && x.ReversalOfId == null &&
                             !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
-                                reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted), token);
+                                reversal.ReversalOfId == x.Id), token);
                         if (paymentJournal == null || paymentJournal.Lines.Count < 2 ||
                             Math.Abs(paymentJournal.Lines.Sum(x => x.Debit) - payment.Amount) > 0.01m ||
                             Math.Abs(paymentJournal.Lines.Sum(x => x.Credit) - payment.Amount) > 0.01m ||
