@@ -103,7 +103,7 @@ namespace ApexERP.Application.Services
                     if (sourceJournal.Source != JournalSource.AP || sourceJournal.ReversalOfId.HasValue ||
                         sourceJournal.Reference != invoice.InvoiceNo ||
                         await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                            x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
+                            x.ReversalOfId == sourceJournal.Id, token))
                         throw new InvalidOperationException("The source AP invoice journal must be the exact, unreversed AP journal for this invoice.");
                     if (creditNoteDate.Date < invoice.InvoiceDate.Date || invoice.Subtotal <= 0m ||
                         invoice.PurchaseOrderId != supplierReturn.PurchaseOrderId)
@@ -407,7 +407,7 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value && x.Status == JournalStatus.Posted, token)
                     ?? throw new InvalidOperationException("The original AP invoice journal is no longer posted.");
                 if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                    x.ReversalOfId == sourceJournal.Id && x.Status == JournalStatus.Posted, token))
+                    x.ReversalOfId == sourceJournal.Id, token))
                     throw new InvalidOperationException("The original AP invoice journal has already been reversed.");
                 Guid? projectCostCentreId = null;
                 if (invoice.ProjectId.HasValue)
@@ -574,8 +574,7 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, token)
                     : null;
                 var noteJournalHasReversal = noteJournal != null && await _db.JournalEntries.AnyAsync(x =>
-                    x.CompanyId == companyId && x.ReversalOfId == noteJournal.Id &&
-                    x.Status == JournalStatus.Posted, token);
+                    x.CompanyId == companyId && x.ReversalOfId == noteJournal.Id, token);
                 var noteJournalPosted = noteJournal != null &&
                     noteJournal.Status == JournalStatus.Posted &&
                     noteJournal.Source == JournalSource.AP &&
@@ -622,8 +621,7 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, token)
                     : null;
                 var targetJournalHasReversal = targetJournal != null && await _db.JournalEntries.AnyAsync(x =>
-                    x.CompanyId == companyId && x.ReversalOfId == targetJournal.Id &&
-                    x.Status == JournalStatus.Posted, token);
+                    x.CompanyId == companyId && x.ReversalOfId == targetJournal.Id, token);
                 var targetJournalPosted = targetJournal != null &&
                     targetJournal.Status == JournalStatus.Posted &&
                     targetJournal.Source == JournalSource.AP &&
@@ -784,8 +782,7 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, token)
                     : null;
                 var noteJournalHasReversal = noteJournal != null && await _db.JournalEntries.AnyAsync(x =>
-                    x.CompanyId == companyId && x.ReversalOfId == noteJournal.Id &&
-                    x.Status == JournalStatus.Posted, token);
+                    x.CompanyId == companyId && x.ReversalOfId == noteJournal.Id, token);
                 var noteJournalPosted = noteJournal != null &&
                     noteJournal.Status == JournalStatus.Posted && noteJournal.Source == JournalSource.AP &&
                     noteJournal.ReversalOfId == null && noteJournal.Reference == note.CreditNoteNo &&
@@ -809,8 +806,7 @@ namespace ApexERP.Application.Services
                         x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, token)
                     : null;
                 var targetJournalHasReversal = targetJournal != null && await _db.JournalEntries.AnyAsync(x =>
-                    x.CompanyId == companyId && x.ReversalOfId == targetJournal.Id &&
-                    x.Status == JournalStatus.Posted, token);
+                    x.CompanyId == companyId && x.ReversalOfId == targetJournal.Id, token);
                 var targetJournalPosted = targetJournal != null &&
                     targetJournal.Status == JournalStatus.Posted && targetJournal.Source == JournalSource.AP &&
                     targetJournal.ReversalOfId == null && targetJournal.Reference == invoice.InvoiceNo &&
@@ -1077,8 +1073,7 @@ namespace ApexERP.Application.Services
                 var originalJournalPosted = await _db.JournalEntries.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == note.JournalEntryId.Value && x.Status == JournalStatus.Posted, token);
                 if (!originalJournalPosted || await _db.JournalEntries.AnyAsync(x =>
-                    x.CompanyId == companyId && x.ReversalOfId == note.JournalEntryId.Value &&
-                    x.Status == JournalStatus.Posted, token))
+                    x.CompanyId == companyId && x.ReversalOfId == note.JournalEntryId.Value, token))
                     throw new InvalidOperationException("The original supplier credit journal is not in a reversible posted state.");
                 var reversal = await _gl.ReverseAsync(companyId, note.JournalEntryId.Value, reversalDate,
                     "AP supplier credit note " + note.CreditNoteNo + " reversal: " + reason.Trim(), token, reversedBy);
