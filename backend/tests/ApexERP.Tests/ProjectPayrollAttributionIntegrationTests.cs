@@ -242,7 +242,7 @@ public sealed class ProjectPayrollAttributionIntegrationTests
         var draftSiblingError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.AllocateApprovedTimesheetLabourAsync(
                 companyId, timesheetId, payrollRunId, 100m, allocatorId));
-        Assert.Contains("payroll journal is missing or invalid", draftSiblingError.Message,
+        Assert.Contains("already attributed to project", draftSiblingError.Message,
             StringComparison.OrdinalIgnoreCase);
         context.JournalEntries.Remove(draftReversal);
         await context.SaveChangesAsync();
