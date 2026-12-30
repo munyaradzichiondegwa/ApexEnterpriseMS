@@ -1113,7 +1113,6 @@ namespace ApexERP.Infrastructure.Data
                 .OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<Vendor>().Property(v => v.IsBlacklisted).HasDefaultValue(false);
-            modelBuilder.Entity<PayrollRun>().Property(p => p.Currency).HasDefaultValue("USD");
             modelBuilder.Entity<PayrollRun>()
                 .HasMany(p => p.Lines)
                 .WithOne()
