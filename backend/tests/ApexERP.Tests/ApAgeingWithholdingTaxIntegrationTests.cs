@@ -242,6 +242,25 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
                     Source = JournalSource.AP, Status = JournalStatus.Posted,
                     ReversalOfId = reversedPaymentJournalId, Reference = "AP-REV-AGE-PAY-1"
                 });
+            // Reversal evidence must contain the original balanced lines, not just journal headers.
+            var control = new GlAccount { CompanyId = companyId, Code = "2100", Name = "AP control", Type = GlAccountType.Liability };
+            var offset = new GlAccount { CompanyId = companyId, Code = "1000", Name = "Offset", Type = GlAccountType.Asset };
+            seed.GlAccounts.AddRange(control, offset);
+            void AddPair(Guid journalId, decimal amount, bool debitControl)
+            {
+                seed.JournalLines.AddRange(
+                    new JournalLine { JournalEntryId = journalId, GlAccountId = control.Id, Currency = "USD", ExchangeRate = 1m,
+                        Debit = debitControl ? amount : 0m, BaseDebit = debitControl ? amount : 0m,
+                        Credit = debitControl ? 0m : amount, BaseCredit = debitControl ? 0m : amount },
+                    new JournalLine { JournalEntryId = journalId, GlAccountId = offset.Id, Currency = "USD", ExchangeRate = 1m,
+                        Debit = debitControl ? 0m : amount, BaseDebit = debitControl ? 0m : amount,
+                        Credit = debitControl ? amount : 0m, BaseCredit = debitControl ? amount : 0m });
+            }
+            AddPair(reversedInvoiceJournalId, 40m, false);
+            AddPair(invoiceReversalJournalId, 40m, true);
+            AddPair(activeInvoiceJournalId, 100m, false);
+            AddPair(reversedPaymentJournalId, 30m, true);
+            AddPair(paymentReversalJournalId, 30m, false);
             seed.ApInvoices.AddRange(
                 new ApInvoice
                 {
