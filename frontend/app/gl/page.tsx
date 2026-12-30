@@ -31,7 +31,7 @@ const STATUS_STYLE: Record<JournalStatus, string> = {
   Cancelled: "bg-slate-200 text-slate-500",
 };
 
-const emptyLine = () => ({ glAccountId: "", debit: "", credit: "", currency: "USD", exchangeRate: "1", narrative: "" });
+const emptyLine = () => ({ glAccountId: "", debit: "", credit: "", currency: "", exchangeRate: "1", narrative: "" });
 
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -42,7 +42,7 @@ export default function GlPage() {
   const [tab, setTab] = useState<"accounts" | "journals" | "fx-rates">("accounts");
   const [fxRates, setFxRates] = useState<FxRate[]>([]);
   const [fxRateDraft, setFxRateDraft] = useState({
-    fromCurrency: "USD", toCurrency: "ZWG", rateDate: new Date().toISOString().slice(0, 10),
+    fromCurrency: "", toCurrency: "", rateDate: new Date().toISOString().slice(0, 10),
     rate: "", isManualOverride: false, rateSource: "Manual entry", sourceReference: "",
   });
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +53,7 @@ export default function GlPage() {
   const [reason, setReason] = useState("");
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [newAccount, setNewAccount] = useState({ code: "", name: "", type: "Asset", currency: "USD", isBankAccount: false, isControlAccount: false });
+  const [newAccount, setNewAccount] = useState({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false });
   const [draft, setDraft] = useState({ entryDate: new Date().toISOString().slice(0, 10), description: "", reference: "", lines: [emptyLine(), emptyLine()] });
 
   function load() {
