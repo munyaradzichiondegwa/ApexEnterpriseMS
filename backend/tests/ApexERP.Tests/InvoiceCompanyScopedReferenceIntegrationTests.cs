@@ -510,6 +510,75 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
 
 
     [PostgresFact]
+    public async Task Notes_include_IAS7_financing_liability_rollforward_reconciled_to_posted_GL()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        var cashId = Guid.NewGuid();
+        var financingLiabilityId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var loanJournalId = Guid.NewGuid();
+        var fxJournalId = Guid.NewGuid();
+        var otherJournalId = Guid.NewGuid();
+        await using (var seed = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = f.CompanyA, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = f.CompanyA, Code = "1000-CASH", Name = "Cash at bank",
+                    Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = financingLiabilityId, CompanyId = f.CompanyA, Code = "2500-LOAN", Name = "Term loan",
+                    Type = GlAccountType.Liability, CashFlowCategory = CashFlowCategory.Financing },
+                new GlAccount { Id = expenseId, CompanyId = f.CompanyA, Code = "7100-FX", Name = "FX loss",
+                    Type = GlAccountType.Expense },
+                new GlAccount { Id = assetId, CompanyId = f.CompanyA, Code = "1600-ASSET", Name = "Equipment",
+                    Type = GlAccountType.Asset, CashFlowCategory = CashFlowCategory.Investing });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = loanJournalId, CompanyId = f.CompanyA, EntryNo = "IAS7-LOAN-001",
+                    EntryDate = new DateTime(2026, 2, 1), PeriodId = periodId, Source = JournalSource.Bank,
+                    Reference = "LOAN-DRAW-001", Status = JournalStatus.Posted },
+                new JournalEntry { Id = fxJournalId, CompanyId = f.CompanyA, EntryNo = "IAS7-FX-001",
+                    EntryDate = new DateTime(2026, 6, 30), PeriodId = periodId, Source = JournalSource.FxRevaluation,
+                    Reference = "LOAN-FX-REVAL", Status = JournalStatus.Posted },
+                new JournalEntry { Id = otherJournalId, CompanyId = f.CompanyA, EntryNo = "IAS7-NONCASH-001",
+                    EntryDate = new DateTime(2026, 9, 30), PeriodId = periodId, Source = JournalSource.Assets,
+                    Reference = "LOAN-CAPITALISATION", Status = JournalStatus.Posted });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = loanJournalId, GlAccountId = cashId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
+                new JournalLine { JournalEntryId = loanJournalId, GlAccountId = financingLiabilityId, Credit = 100m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 100m },
+                new JournalLine { JournalEntryId = fxJournalId, GlAccountId = expenseId, Debit = 10m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 10m },
+                new JournalLine { JournalEntryId = fxJournalId, GlAccountId = financingLiabilityId, Credit = 10m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 10m },
+                new JournalLine { JournalEntryId = otherJournalId, GlAccountId = assetId, Debit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m },
+                new JournalLine { JournalEntryId = otherJournalId, GlAccountId = financingLiabilityId, Credit = 5m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 5m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(f.CompanyA, tenantId: f.TenantA);
+        var gl = Gl(context);
+        var notes = new NotesToFinancialStatementsService(context, new ArService(context, gl), new ApService(context, gl));
+        var result = await notes.GetNotesAsync(f.CompanyA, new DateTime(2026, 1, 1), new DateTime(2026, 12, 31));
+
+        var movement = Assert.Single(result.FinancingLiabilityMovements);
+        Assert.Equal("2500-LOAN", movement.AccountCode);
+        Assert.Equal(0m, movement.OpeningBalance);
+        Assert.Equal(100m, movement.FinancingCashFlows);
+        Assert.Equal(10m, movement.ForeignExchangeChanges);
+        Assert.Equal(5m, movement.OtherChanges);
+        Assert.Equal(115m, movement.ClosingBalance);
+        Assert.Equal(0m, movement.ReconciliationDifference);
+        Assert.True(movement.RequiresOtherChangeExplanation);
+        Assert.Contains(movement.OtherChangeSourceReferences, x => x.Contains("IAS7-NONCASH-001"));
+        Assert.Contains("require preparer explanation", result.FinancingLiabilityMovementStatus,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Ap_ageing_reconstructs_historical_balance_from_posted_payment_allocations()
     {
         await using var db = await TestDb.CreateAsync();
