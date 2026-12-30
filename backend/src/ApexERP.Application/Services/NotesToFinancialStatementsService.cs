@@ -7,7 +7,22 @@ namespace ApexERP.Application.Services
 {
     public record PpeMovementLine(string CategoryName, decimal OpeningCost, decimal Additions, decimal DisposalsAtCost,
         decimal Revaluations, decimal ClosingCost, decimal OpeningAccDep, decimal DepreciationCharge,
-        decimal AccDepOnDisposals, decimal ClosingAccDep, decimal ClosingNbv);
+        decimal AccDepOnDisposals, decimal ClosingAccDep, decimal ClosingNbv)
+    {
+        public decimal ComponentCostTransfersIn { get; init; }
+        public decimal ComponentCostTransfersOut { get; init; }
+        public decimal ComponentAccumulatedDepreciationTransfersIn { get; init; }
+        public decimal ComponentAccumulatedDepreciationTransfersOut { get; init; }
+        public decimal ComponentRevaluationSurplusTransfersIn { get; init; }
+        public decimal ComponentRevaluationSurplusTransfersOut { get; init; }
+        public decimal CostMovementReconciliationDifference { get; init; }
+        public decimal AccumulatedDepreciationMovementReconciliationDifference { get; init; }
+        public IReadOnlyList<string> ComponentTransferSourceReferences { get; init; } = Array.Empty<string>();
+        public IReadOnlyList<string> ComponentTransferEvidenceExceptions { get; init; } = Array.Empty<string>();
+        public bool IsReconciled => Math.Abs(CostMovementReconciliationDifference) < 0.01m &&
+            Math.Abs(AccumulatedDepreciationMovementReconciliationDifference) < 0.01m &&
+            ComponentTransferEvidenceExceptions.Count == 0;
+    }
     public record InventoryNoteLine(Guid ItemId, string ItemName, string ValuationMethod, decimal QuantityOnHand,
         decimal AverageCost, decimal TotalValue, bool MovementHistoryComplete);
     public record ShareCapitalNoteLine(DateTime Date, string Description, decimal Amount);
@@ -57,6 +72,8 @@ namespace ApexERP.Application.Services
         public List<FinancingLiabilityMovementLine> FinancingLiabilityMovements { get; init; } = new();
         public string FinancingLiabilityMovementStatus { get; init; } =
             "No financing-liability movement schedule has been generated.";
+        public string PpeMovementStatus { get; init; } =
+            "No PPE movement reconciliation has been generated.";
         /// <summary>IAS 7.44F–44H supplier-finance arrangements, provider settlements and payment-date ranges.</summary>
         public List<SupplierFinanceArrangementDisclosureLine> SupplierFinanceArrangements { get; init; } = new();
         public string SupplierFinanceDisclosureStatus { get; init; } =
@@ -191,7 +208,10 @@ namespace ApexERP.Application.Services
                         ? "Opening and closing balances reconcile to the general ledger. Other non-cash movements are sourced to posted journals but require preparer explanation and independent review before approval."
                         : "Opening and closing balances reconcile to the general ledger; no other movements were identified.",
                 SupplierFinanceArrangements = supplierFinance.Lines,
-                SupplierFinanceDisclosureStatus = supplierFinance.Status
+                SupplierFinanceDisclosureStatus = supplierFinance.Status,
+                PpeMovementStatus = ppe.Any(x => !x.IsReconciled)
+                    ? "PPE gross-cost, accumulated-depreciation or component-transfer evidence does not reconcile. Financial-statement approval must remain blocked pending investigation."
+                    : "PPE gross-cost, accumulated-depreciation and component-transfer movements reconcile to the asset register and posted transfer journals."
             };
         }
 
