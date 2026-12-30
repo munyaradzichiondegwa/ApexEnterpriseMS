@@ -881,8 +881,9 @@ namespace ApexERP.Application.Services
                 else if (status == "Reversed" || journalStatus == "Reversed")
                 {
                     if (journalStatus != "Reversed" || !HasPostedReversal(invoice.JournalEntryId))
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed without a posted compensating journal.");
-                    reversedInvoices.Add(invoice);
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed without one exact posted compensating journal; it is excluded from reversed payables totals.");
+                    else
+                        reversedInvoices.Add(invoice);
                 }
                 else if (journalStatus == "Posted")
                     exceptions.Add($"AP invoice {invoice.InvoiceNo} has a posted journal but remains in {status} status.");
@@ -1076,9 +1077,10 @@ namespace ApexERP.Application.Services
                 else if (paymentJournalStatus == "Reversed")
                 {
                     if (!HasPostedReversal(payment.JournalEntryId))
-                        exceptions.Add($"AP payment {payment.PaymentNo} is reversed without a posted compensating journal.");
-                    reversedPaymentAppliedAmount += payment.Allocations
-                        .Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AmountApplied);
+                        exceptions.Add($"AP payment {payment.PaymentNo} is reversed without one exact posted compensating journal; its allocations are excluded from reversed settlement totals.");
+                    else
+                        reversedPaymentAppliedAmount += payment.Allocations
+                            .Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AmountApplied);
                 }
                 else if (paymentJournalStatus == "Posted")
                     exceptions.Add($"AP payment {payment.PaymentNo} remains Posted but has a direct reversal sibling; its allocations are excluded from active settlement evidence.");
