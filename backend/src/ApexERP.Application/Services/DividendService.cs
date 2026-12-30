@@ -129,6 +129,9 @@ namespace ApexERP.Application.Services
                     declarationJournal.Lines.Count(x => x.GlAccountId == dividendsPayableAccountId &&
                         x.Debit == 0m && x.Credit == declaration.Amount) != 1)
                     throw new InvalidOperationException("Dividend payment requires the exact posted, unreversed source declaration journal and its original dividends-payable account.");
+                if (await _db.JournalEntries.AsNoTracking().AnyAsync(x =>
+                    x.CompanyId == companyId && x.ReversalOfId == declarationJournal.Id, token))
+                    throw new InvalidOperationException("A dividend declaration with a reversal record cannot be paid.");
 
                 // A dividend cash movement must enter the same registered bank/cashbook population
                 // consumed by statement matching, reconciliation and cash-basis reporting.
