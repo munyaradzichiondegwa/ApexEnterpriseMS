@@ -315,6 +315,9 @@ public sealed class GroupFinancialStatementPackService
                     await RequireScheduleLedgerBalancesAsync(_db, entity.CompanyId, end, basis, amounts, ct);
                     await RequireScheduleMovementLedgerBalancesAsync(_db, entity.CompanyId, start, end,
                         d.Kind, d.Payload, basis, ct);
+                    if (d.Kind == "income-tax")
+                        await RequireIncomeTaxCashCounterpartEvidenceAsync(
+                            _db, entity.CompanyId, start, end, d.Payload, basis, ct);
                     evidence.Add(new(entity.CompanyId, register.Id, policy.RuleId, d.Kind, basis.Currency,
                         d.SourceReference, d.LedgerReference, result));
                     var from = entity.FunctionalCurrency.Trim().ToUpperInvariant();
