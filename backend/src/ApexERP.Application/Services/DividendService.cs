@@ -30,8 +30,8 @@ namespace ApexERP.Application.Services
             {
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await ValidateRecipientAsync(companyId, recipientClassification, recipientCompanyId, token);
-                if (declarationDate == default || amount <= 0m || string.IsNullOrWhiteSpace(currency))
-                    throw new ArgumentException("A valid declaration date, positive amount and currency are required.");
+                if (declarationDate == default || amount <= 0m)
+                    throw new ArgumentException("A valid declaration date and positive amount are required; currency defaults to the company functional currency.");
                 var functionalCurrency = JournalValidator.NormaliseCurrency(await _db.Companies
                     .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token))
                     ?? throw new InvalidOperationException("A valid company functional currency is required for dividend declaration.");
