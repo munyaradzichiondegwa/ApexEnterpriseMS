@@ -18,13 +18,13 @@ export default function ApPage() {
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [inventoryItems, setInventoryItems] = useState<any[]>([]);
   const [tab, setTab] = useState<"invoices" | "suppliers" | "payments" | "controls">("invoices");
-  const [invoiceForm,setInvoiceForm]=useState({supplierId:"",purchaseOrderId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:"",inventoryItemId:"",purchaseOrderLineId:""}]});
+  const [invoiceForm,setInvoiceForm]=useState({supplierId:"",purchaseOrderId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:"",inventoryItemId:"",purchaseOrderLineId:""}]});
   const [postAccounts,setPostAccounts]=useState({apControlAccountId:"",vatInputAccountId:"",whtPayableAccountId:""});
-  const [paymentForm,setPaymentForm]=useState({supplierId:"",paymentDate:new Date().toISOString().slice(0,10),currency:"USD",allocations:{} as Record<string,number>,bankGlAccountId:"",apControlAccountId:"",bankReference:""});
+  const [paymentForm,setPaymentForm]=useState({supplierId:"",paymentDate:new Date().toISOString().slice(0,10),currency:"",allocations:{} as Record<string,number>,bankGlAccountId:"",apControlAccountId:"",bankReference:""});
   const [paymentComponents,setPaymentComponents]=useState<Record<string,any>>({});
   const [paymentComponentAmounts,setPaymentComponentAmounts]=useState<Record<string,Record<string,number>>>({});
   const [error, setError] = useState<string | null>(null);
-  const [newSupplier, setNewSupplier] = useState({ code: "", name: "", email: "", currency: "USD", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
+  const [newSupplier, setNewSupplier] = useState({ code: "", name: "", email: "", currency: "", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
 
   function load() {
     api.get("/ap/suppliers").then((r) => setSuppliers(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -42,7 +42,7 @@ export default function ApPage() {
     e.preventDefault();
     try {
       await api.post("/ap/suppliers", newSupplier);
-      setNewSupplier({ code: "", name: "", email: "", currency: "USD", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
+      setNewSupplier({ code: "", name: "", email: "", currency: "", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -179,7 +179,7 @@ export default function ApPage() {
             <form onSubmit={createInvoice} className="card space-y-3 xl:col-span-2">
               <h2 className="font-semibold">Create draft supplier invoice</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div><label className="label">Supplier</label><select className="input" required value={invoiceForm.supplierId} onChange={e=>{const s=suppliers.find(x=>x.id===e.target.value);setInvoiceForm({...invoiceForm,supplierId:e.target.value,currency:s?.currency||"USD"})}}><option value="">Select supplier</option>{suppliers.filter(s=>s.isActive).map(s=><option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}</select></div>
+                <div><label className="label">Supplier</label><select className="input" required value={invoiceForm.supplierId} onChange={e=>{const s=suppliers.find(x=>x.id===e.target.value);setInvoiceForm({...invoiceForm,supplierId:e.target.value,currency:s?.currency||""})}}><option value="">Select supplier</option>{suppliers.filter(s=>s.isActive).map(s=><option key={s.id} value={s.id}>{s.code} — {s.name}</option>)}</select></div>
                 <div><label className="label">Supplier invoice reference</label><input className="input" value={invoiceForm.supplierInvoiceNo} onChange={e=>setInvoiceForm({...invoiceForm,supplierInvoiceNo:e.target.value})}/></div>
                 <div><label className="label">Purchase order (optional)</label><select className="input" value={invoiceForm.purchaseOrderId} onChange={e=>{const po=purchaseOrders.find(x=>x.id===e.target.value);setInvoiceForm({...invoiceForm,purchaseOrderId:e.target.value,currency:po?.currency||invoiceForm.currency,lines:invoiceForm.lines.map(line=>({...line,inventoryItemId:"",purchaseOrderLineId:""}))})}}><option value="">Direct / non-PO invoice</option>{purchaseOrders.filter(po=>po.status!=="Draft"&&po.status!=="Cancelled").map(po=><option key={po.id} value={po.id}>{po.poNo} — {po.currency} — {po.status}</option>)}</select></div>
                 <div><label className="label">Invoice date</label><input className="input" type="date" required value={invoiceForm.invoiceDate} onChange={e=>setInvoiceForm({...invoiceForm,invoiceDate:e.target.value})}/></div>
@@ -260,7 +260,7 @@ export default function ApPage() {
           <section className="card overflow-x-auto xl:col-span-2"><h2 className="font-semibold mb-3">Supplier payment register</h2><table className="table-base"><thead><tr><th>Date</th><th>Supplier</th><th>Payment</th><th>Reference</th><th className="text-right">Amount</th><th>Currency</th><th>Reversal</th></tr></thead><tbody>{payments.map(p=><tr key={p.id}><td>{new Date(p.paymentDate).toLocaleDateString()}</td><td>{suppliers.find(s=>s.id===p.supplierId)?.name||p.supplierId}</td><td>{p.paymentNo||p.id}</td><td>{p.bankReference||"—"}</td><td className="text-right">{Number(p.amount).toFixed(2)}</td><td>{p.currency}</td><td>{p.canReverse && can("gl.journals.reverse") ? <button type="button" className="btn-secondary text-xs" onClick={()=>void reversePayment(p.id)}>Reverse payment</button> : <span className="text-xs text-slate-500">{p.canReverse ? "Reversal permission required" : "Not reversible"}</span>}</td></tr>)}</tbody></table></section>
           <form onSubmit={createPayment} className="card space-y-3">
             <h2 className="font-semibold">Pay and allocate supplier invoices</h2>
-            <div><label className="label">Supplier</label><select className="input" required value={paymentForm.supplierId} onChange={e=>{const s=suppliers.find(x=>x.id===e.target.value);setPaymentForm({...paymentForm,supplierId:e.target.value,currency:s?.currency||"USD",allocations:{}})}}><option value="">Select supplier</option>{suppliers.filter(s=>s.isActive).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+            <div><label className="label">Supplier</label><select className="input" required value={paymentForm.supplierId} onChange={e=>{const s=suppliers.find(x=>x.id===e.target.value);setPaymentForm({...paymentForm,supplierId:e.target.value,currency:s?.currency||"",allocations:{}})}}><option value="">Select supplier</option>{suppliers.filter(s=>s.isActive).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
             <div><label className="label">Payment date</label><input className="input" type="date" required value={paymentForm.paymentDate} onChange={e=>setPaymentForm({...paymentForm,paymentDate:e.target.value})}/></div>
             <div><label className="label">Currency</label><input className="input" maxLength={3} value={paymentForm.currency} onChange={e=>setPaymentForm({...paymentForm,currency:e.target.value.toUpperCase(),allocations:{}})}/></div>
             <div className="space-y-2"><h3 className="font-medium">Open invoices</h3>{openPaymentInvoices.length===0?<p className="text-sm text-slate-500">No payable invoices in this supplier and currency.</p>:openPaymentInvoices.map(i=><div key={i.id} className="rounded border p-2 space-y-1"><div className="flex justify-between gap-2 text-sm"><span>{i.invoiceNo} · outstanding {Number(i.outstanding).toFixed(2)} {i.currency}</span><span>{i.status}</span></div><input aria-label={`Allocation for ${i.invoiceNo}`} className="input" type="number" min="0" max={i.outstanding} step="0.01" placeholder="Amount to allocate" value={paymentForm.allocations[i.id]??""} onChange={e=>{setPaymentForm({...paymentForm,allocations:{...paymentForm.allocations,[i.id]:Number(e.target.value)}});if(Number(e.target.value)>0&&(Number(i.vatAmount||0)>0||Number(i.whtAmount||0)>0||(Number(e.target.value)<Number(i.outstanding)&&(i.lines||[]).length>1)))loadPaymentComponents(i.id)}}/></div>)}</div>
