@@ -294,6 +294,8 @@ namespace ApexERP.Application.Services
                 var selectedCurrency = JournalValidator.NormaliseCurrency(
                     string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
                     ?? throw new InvalidOperationException("A valid revenue-contract currency is required.");
+                if (start.Date <= DateTime.UtcNow.Date)
+                    await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, selectedCurrency, start, token);
                 return await CreateRevenueContractCoreAsync(companyId, contractNo, customerId, start, end,
                     transactionPrice, selectedCurrency, receivableAccountId, contractLiabilityAccountId,
                     contractAssetAccountId, obligations, userId, modifiedFrom, modificationNote, token);
