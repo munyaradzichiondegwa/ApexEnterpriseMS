@@ -46,6 +46,8 @@ namespace ApexERP.Application.Services
 
         public async Task<List<TrialBalanceLine>> GetTrialBalanceAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
+            await ReconciliationService.EnsureExactJournalReversalEvidenceAsync(
+                _db.JournalEntries, new[] { companyId }, ct, "Trial balance");
             // No IsActive filter: see class remarks. Accounts with no activity at all are skipped below anyway.
             var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId).ToListAsync(ct);
 
@@ -79,6 +81,8 @@ namespace ApexERP.Application.Services
         {
             if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
                 throw new ArgumentException("A valid income-statement reporting period is required.");
+            await ReconciliationService.EnsureExactJournalReversalEvidenceAsync(
+                _db.JournalEntries, new[] { companyId }, ct, "Income statement");
             var accounts = await _db.GlAccounts
                 .Where(a => a.CompanyId == companyId && (a.Type == GlAccountType.Income || a.Type == GlAccountType.Expense))
                 .ToListAsync(ct);
@@ -212,6 +216,8 @@ namespace ApexERP.Application.Services
         {
             if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
                 throw new ArgumentException("A valid financial-trend reporting period is required.");
+            await ReconciliationService.EnsureExactJournalReversalEvidenceAsync(
+                _db.JournalEntries, new[] { companyId }, ct, "Financial trend");
             var start = ReportingDates.StartInclusive(fromDate);
             var endExclusive = ReportingDates.EndExclusive(toDate);
             var grouped = await (
