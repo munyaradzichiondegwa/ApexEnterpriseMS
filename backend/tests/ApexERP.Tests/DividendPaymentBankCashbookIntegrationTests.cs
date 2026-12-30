@@ -83,9 +83,11 @@ public sealed class DividendPaymentBankCashbookIntegrationTests
         var secondDeclaration = await service.DeclareAsync(companyId, paymentDate, 50m, "USD",
             retainedEarningsId, dividendsPayableId);
         var secondDeclarationJournalId = secondDeclaration.DeclarationJournalEntryId!.Value;
+        var secondDeclarationJournal = await context.JournalEntries.SingleAsync(x =>
+            x.Id == secondDeclarationJournalId);
         context.JournalEntries.Add(new JournalEntry
         {
-            Id = Guid.NewGuid(), CompanyId = companyId,
+            Id = Guid.NewGuid(), CompanyId = companyId, PeriodId = secondDeclarationJournal.PeriodId,
             EntryNo = "DIV-DECLARATION-INVALID-REVERSAL",
             Reference = "DIV-DECLARATION-INVALID-REVERSAL",
             EntryDate = paymentDate, Source = JournalSource.Manual,
