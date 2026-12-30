@@ -578,6 +578,7 @@ namespace ApexERP.Application.Services
                     arrangementExceptions.Add("Arrangement reference, finance provider and contractual terms must all be recorded.");
                 if (arrangementLiabilities.Count == 0)
                     arrangementExceptions.Add("No AP liabilities are linked to this supplier-finance arrangement.");
+                arrangementExceptions.Add("The supplier-finance register does not yet record a complete non-cash movement roll-forward or a separately reconciled provider-liability carrying amount. IAS 7.44H cannot be certified from AP balances and provider-payment events alone; link the provider liability and its opening, closing and non-cash movement evidence to the ledger before approval.");
 
                 foreach (var liability in arrangementLiabilities)
                 {
