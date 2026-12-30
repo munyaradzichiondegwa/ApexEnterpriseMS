@@ -348,7 +348,7 @@ public sealed class GroupCashFlowStatementService
                 unclassifiedNonCashExceptions.Add(
                     $"Journal {journal.Key.EntryNo} contains non-cash balance-sheet movements without an explicit cash-flow classification or recognised non-cash source.");
             }
-            if (cash != 0m || nonCash != 0m)
+            if (cash != 0m || nonCash != 0m || incomeTaxCashMovement != 0m)
                 journals[journal.Key.JournalId] = new CashJournal(journal.Key.JournalId, journal.Key.CompanyId,
                     journal.Key.EntryDate, journal.Key.EntryNo, cash,
                     cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate), incomeTaxCashMovement,
