@@ -1023,8 +1023,9 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         await using var reporting = db.NewContext(group.ParentId, tenantId: group.TenantId);
         var consolidation = new ConsolidationService(reporting, new ReportingService(reporting), new GroupScopeService(reporting));
         var ifrs18Presentation = new Ifrs18PresentationService(reporting, new AuditService(reporting));
+        var frameworkRules = new FrameworkAccountingRuleService(reporting, new AuditService(reporting));
         var service = new GroupCashFlowStatementService(reporting, consolidation,
-            ifrs18Presentation: ifrs18Presentation);
+            ifrs18Presentation: ifrs18Presentation, frameworkRules: frameworkRules);
         var result = await service.GetStatementAsync(
             group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
 
@@ -1035,7 +1036,11 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal(1000m, result.CashAtStart);
         Assert.Equal(1010m, result.CashAtEnd);
         Assert.Equal(0m, result.ReconciliationDifference);
-        Assert.Empty(result.ClassificationExceptions);
+        // This fixture exercises interest/dividend classification, not tax-register publication.
+        // Missing independently published tax evidence must remain visible, not silently bypassed.
+        Assert.NotEmpty(result.ClassificationExceptions);
+        Assert.All(result.ClassificationExceptions, exception =>
+            Assert.Contains("One independently published income-tax source register for the exact reporting period is required.", exception));
     }
 
     [PostgresFact]
