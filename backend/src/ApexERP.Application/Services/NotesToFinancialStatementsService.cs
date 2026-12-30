@@ -187,11 +187,11 @@ namespace ApexERP.Application.Services
             var invoiceJournalById = invoiceJournalRows.ToDictionary(x => x.Id);
             var reversedInvoiceJournalIds = invoiceJournalRows
                 .Where(x => x.Status == JournalStatus.Reversed).Select(x => x.Id).ToList();
-            var reversedInvoiceJournals = await _db.JournalEntries.IgnoreQueryFilters()
+            var reversedInvoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && reversedInvoiceJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
-            var invoiceReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
+            var invoiceReversalRows = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     candidateInvoiceJournalIds.Contains(x.ReversalOfId.Value))
@@ -252,11 +252,11 @@ namespace ApexERP.Application.Services
             var reversedReceiptJournalIds = rawAllocationRows
                 .Where(x => x.JournalStatus == JournalStatus.Reversed)
                 .Select(x => x.ReceiptJournalId).Distinct().ToList();
-            var receiptJournals = await _db.JournalEntries.IgnoreQueryFilters()
+            var receiptJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && reversedReceiptJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
-            var receiptReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
+            var receiptReversalRows = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     receiptJournalIds.Contains(x.ReversalOfId.Value))
@@ -315,11 +315,11 @@ namespace ApexERP.Application.Services
             var reversedCreditNoteJournalIds = rawCreditNoteRows
                 .Where(x => x.JournalStatus == JournalStatus.Reversed)
                 .Select(x => x.JournalId).Distinct().ToList();
-            var creditNoteJournals = await _db.JournalEntries.IgnoreQueryFilters()
+            var creditNoteJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && reversedCreditNoteJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
-            var creditNoteReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
+            var creditNoteReversalRows = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     creditNoteJournalIds.Contains(x.ReversalOfId.Value))
