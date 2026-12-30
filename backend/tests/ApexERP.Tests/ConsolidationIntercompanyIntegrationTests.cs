@@ -1024,7 +1024,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         var consolidation = new ConsolidationService(reporting, new ReportingService(reporting), new GroupScopeService(reporting));
         var ifrs18Presentation = new Ifrs18PresentationService(reporting, new AuditService(reporting));
         var service = new GroupCashFlowStatementService(reporting, consolidation,
-            ifrs18PresentationService: ifrs18Presentation);
+            ifrs18Presentation: ifrs18Presentation);
         var result = await service.GetStatementAsync(
             group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
 
