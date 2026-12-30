@@ -454,5 +454,30 @@ namespace ApexERP.Tests
             Assert.Single(persisted);
         }
 
+        [PostgresFact]
+        public async Task AP_invoice_numbers_are_unique_under_concurrent_creation_without_supplier_reference()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            var invoiceDate = new DateTime(2026, 12, 20);
+
+            async Task<ApInvoice> Create()
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                return await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    invoiceDate, "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 30m, null, f.ExpenseAccountId) });
+            }
+
+            var created = await Task.WhenAll(Create(), Create());
+            Assert.Equal(2, created.Select(x => x.InvoiceNo).Distinct(StringComparer.Ordinal).Count());
+
+            await using var verify = db.NewContext(f.CompanyId);
+            var persisted = await verify.ApInvoices.Where(x =>
+                x.CompanyId == f.CompanyId && created.Select(y => y.Id).Contains(x.Id)).ToListAsync();
+            Assert.Equal(2, persisted.Count);
+        }
+
     }
 }
