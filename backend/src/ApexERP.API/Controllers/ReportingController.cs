@@ -28,7 +28,10 @@ namespace ApexERP.API.Controllers
         string FinancingActivityRationale,
         IReadOnlyList<string> FinancingActivityEvidenceReferences,
         DateTime EffectiveFrom,
-        DateTime? EffectiveTo);
+        DateTime? EffectiveTo,
+        string? InterestPaidCashFlowCategory = null,
+        string? InterestReceivedCashFlowCategory = null,
+        string? DividendsReceivedCashFlowCategory = null);
     public sealed record ApproveIfrs18BusinessActivityProfileRequest(Guid ProfileId);
     public sealed record SaveIfrs18OperatingExpenseMappingsRequest(
         string Basis, IReadOnlyDictionary<Guid, Ifrs18ExpenseAllocation> Allocations,
@@ -150,7 +153,10 @@ namespace ApexERP.API.Controllers
                 request.ProvidesFinancingToCustomersAsMainBusinessActivity.Value,
                 request.InvestmentActivityRationale, request.InvestmentActivityEvidenceReferences,
                 request.FinancingActivityRationale, request.FinancingActivityEvidenceReferences,
-                request.EffectiveFrom, request.EffectiveTo, ct);
+                request.EffectiveFrom, request.EffectiveTo, ct,
+                request.InterestPaidCashFlowCategory,
+                request.InterestReceivedCashFlowCategory,
+                request.DividendsReceivedCashFlowCategory);
             return Ok(result);
         }
 
