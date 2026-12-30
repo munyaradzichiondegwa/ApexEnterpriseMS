@@ -755,6 +755,20 @@ namespace ApexERP.Application.Services
                 JournalReversesExactly(original, directReversals.Single());
         }
 
+        internal static bool HasExactJournalReversalLifecycle(
+            JournalEntry original, IReadOnlyCollection<JournalEntry> directReversals,
+            Guid? linkedReversalId)
+        {
+            if (original.ReversalOfId.HasValue)
+                return false;
+            if (original.Status == JournalStatus.Posted)
+                return directReversals.Count == 0 && !linkedReversalId.HasValue;
+            return original.Status == JournalStatus.Reversed &&
+                directReversals.Count == 1 &&
+                linkedReversalId == directReversals.Single().Id &&
+                JournalReversesExactly(original, directReversals.Single());
+        }
+
         public static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false, bool requireGrantDimension = false)
         {
             if (original.Id == reversal.Id || original.ReversalOfId.HasValue ||
