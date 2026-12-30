@@ -126,18 +126,21 @@ public static class FxSettlementPosting
         var reversals = ids.Length == 0
             ? new List<JournalEntry>()
             : await db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
-                x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
-                x.ReversalOfId.HasValue && ids.Contains(x.ReversalOfId.Value)).ToListAsync(ct);
-        var reversalsByOriginal = reversals.ToDictionary(x => x.ReversalOfId!.Value);
+                x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                ids.Contains(x.ReversalOfId.Value)).ToListAsync(ct);
+        var reversalsByOriginal = reversals.GroupBy(x => x.ReversalOfId!.Value)
+            .ToDictionary(x => x.Key, x => x.ToList());
         var expectedSource = receivable ? JournalSource.AR : JournalSource.AP;
         foreach (var journal in journals)
         {
             var expectedDocument = expectedDocuments[journal.Id];
-            var hasReversal = reversalsByOriginal.TryGetValue(journal.Id, out var reversal);
+            var linkedReversals = reversalsByOriginal.GetValueOrDefault(journal.Id) ?? new List<JournalEntry>();
+            var reversal = linkedReversals.Count == 1 ? linkedReversals[0] : null;
             var lifecycleIsValid = journal.Status == JournalStatus.Posted
-                ? !hasReversal
-                : journal.Status == JournalStatus.Reversed && hasReversal &&
-                    reversal!.EntryDate.Date < settlementDate.Date &&
+                ? linkedReversals.Count == 0
+                : journal.Status == JournalStatus.Reversed && reversal != null &&
+                    reversal.Status == JournalStatus.Posted &&
+                    reversal.EntryDate.Date < settlementDate.Date &&
                     JournalReversesExactly(journal, reversal);
             var settlementLines = journal.Lines.Where(line =>
                 line.GlAccountId == control && line.Narrative == label).ToList();
