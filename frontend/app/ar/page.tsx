@@ -17,13 +17,13 @@ export default function ArPage() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [taxCodes, setTaxCodes] = useState<any[]>([]);
   const [tab, setTab] = useState<"customers" | "invoices" | "receipts" | "credit-notes" | "ageing" | "controls">("invoices");
-  const [invoiceForm,setInvoiceForm]=useState({customerId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,vatControlAccountId:"",lines:[{description:"",quantity:1,unitPrice:0,glAccountId:"",taxCodeId:""}]});
+  const [invoiceForm,setInvoiceForm]=useState({customerId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"",exchangeRate:1,vatControlAccountId:"",lines:[{description:"",quantity:1,unitPrice:0,glAccountId:"",taxCodeId:""}]});
   const [postAccounts,setPostAccounts]=useState({arControlAccountId:"",vatOutputAccountId:"",fiscaliseWithFdms:false});
-  const [receiptForm,setReceiptForm]=useState({customerId:"",receiptDate:new Date().toISOString().slice(0,10),currency:"USD",allocations:{} as Record<string,number>,bankGlAccountId:"",arControlAccountId:"",reference:""});
+  const [receiptForm,setReceiptForm]=useState({customerId:"",receiptDate:new Date().toISOString().slice(0,10),currency:"",allocations:{} as Record<string,number>,bankGlAccountId:"",arControlAccountId:"",reference:""});
   const [receiptComponents,setReceiptComponents]=useState<Record<string,any>>({});
   const [receiptComponentAmounts,setReceiptComponentAmounts]=useState<Record<string,Record<string,number>>>({});
   const [error, setError] = useState<string | null>(null);
-  const [newCustomer, setNewCustomer] = useState({ code: "", name: "", email: "", currency: "USD", creditLimit: 0, paymentTermsDays: 30 });
+  const [newCustomer, setNewCustomer] = useState({ code: "", name: "", email: "", currency: "", creditLimit: 0, paymentTermsDays: 30 });
 
   function load() {
     api.get("/ar/customers").then((r) => setCustomers(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -40,7 +40,7 @@ export default function ArPage() {
     e.preventDefault();
     try {
       await api.post("/ar/customers", newCustomer);
-      setNewCustomer({ code: "", name: "", email: "", currency: "USD", creditLimit: 0, paymentTermsDays: 30 });
+      setNewCustomer({ code: "", name: "", email: "", currency: "", creditLimit: 0, paymentTermsDays: 30 });
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -169,7 +169,7 @@ export default function ArPage() {
             <form onSubmit={createInvoice} className="card space-y-3 xl:col-span-2">
               <h2 className="font-semibold">Create draft customer invoice</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div><label className="label">Customer</label><select className="input" required value={invoiceForm.customerId} onChange={e=>{const customer=customers.find(x=>x.id===e.target.value);setInvoiceForm({...invoiceForm,customerId:e.target.value,currency:customer?.currency||"USD"})}}><option value="">Select customer</option>{customers.filter(x=>x.isActive).map(x=><option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></div>
+                <div><label className="label">Customer</label><select className="input" required value={invoiceForm.customerId} onChange={e=>{const customer=customers.find(x=>x.id===e.target.value);setInvoiceForm({...invoiceForm,customerId:e.target.value,currency:customer?.currency||""})}}><option value="">Select customer</option>{customers.filter(x=>x.isActive).map(x=><option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></div>
                 <div><label className="label">Invoice date</label><input className="input" type="date" required value={invoiceForm.invoiceDate} onChange={e=>setInvoiceForm({...invoiceForm,invoiceDate:e.target.value})}/></div>
                 <div><label className="label">Currency</label><input className="input" value={invoiceForm.currency} onChange={e=>setInvoiceForm({...invoiceForm,currency:e.target.value.toUpperCase()})}/></div>
                 <div><label className="label">Exchange rate to functional currency</label><input className="input" type="number" min="0.0000001" step="0.0000001" value={invoiceForm.exchangeRate} onChange={e=>setInvoiceForm({...invoiceForm,exchangeRate:Number(e.target.value)})}/></div>
@@ -225,7 +225,7 @@ export default function ArPage() {
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
           <section className="card overflow-x-auto xl:col-span-2"><h2 className="font-semibold mb-3">Customer receipt register</h2><table className="table-base"><thead><tr><th>Date</th><th>Customer</th><th>Reference</th><th>Amount</th><th>Currency</th></tr></thead><tbody>{receipts.map(r=><tr key={r.id}><td>{new Date(r.receiptDate).toLocaleDateString()}</td><td>{customers.find(c=>c.id===r.customerId)?.name||r.customerId}</td><td>{r.reference||"—"}</td><td className="text-right">{Number(r.amount).toFixed(2)}</td><td>{r.currency}</td></tr>)}</tbody></table></section>
           <form onSubmit={createReceipt} className="card space-y-3"><h2 className="font-semibold">Receive and allocate customer receipts</h2>
-            <div><label className="label">Customer</label><select className="input" required value={receiptForm.customerId} onChange={e=>{const x=customers.find(c=>c.id===e.target.value);setReceiptForm({...receiptForm,customerId:e.target.value,currency:x?.currency||"USD",allocations:{}})}}><option value="">Select customer</option>{customers.filter(c=>c.isActive).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            <div><label className="label">Customer</label><select className="input" required value={receiptForm.customerId} onChange={e=>{const x=customers.find(c=>c.id===e.target.value);setReceiptForm({...receiptForm,customerId:e.target.value,currency:x?.currency||"",allocations:{}})}}><option value="">Select customer</option>{customers.filter(c=>c.isActive).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
             <div><label className="label">Receipt date</label><input className="input" type="date" required value={receiptForm.receiptDate} onChange={e=>setReceiptForm({...receiptForm,receiptDate:e.target.value})}/></div>
             <div><label className="label">Currency</label><input className="input" maxLength={3} value={receiptForm.currency} onChange={e=>setReceiptForm({...receiptForm,currency:e.target.value.toUpperCase(),allocations:{}})}/></div>
             <div className="space-y-2"><h3 className="font-medium">Open invoices</h3>{openReceiptInvoices.length===0?<p className="text-sm text-slate-500">No receivable invoices in this customer and currency.</p>:openReceiptInvoices.map(i=><div key={i.id} className="rounded border p-2 space-y-1"><div className="flex justify-between gap-2 text-sm"><span>{i.invoiceNo} · outstanding {Number(i.outstanding).toFixed(2)} {i.currency}</span><span>{i.status}</span></div><input aria-label={`Receipt allocation for ${i.invoiceNo}`} className="input" type="number" min="0" max={i.outstanding} step="0.01" placeholder="Amount to allocate" value={receiptForm.allocations[i.id]??""} onChange={e=>{setReceiptForm({...receiptForm,allocations:{...receiptForm.allocations,[i.id]:Number(e.target.value)}});if(Number(e.target.value)>0&&(Number(i.vatAmount||0)>0||(Number(e.target.value)<Number(i.outstanding)&&(i.lines||[]).length>1)))loadReceiptComponents(i.id)}}/></div>)}</div>
