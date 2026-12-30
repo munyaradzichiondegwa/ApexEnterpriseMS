@@ -739,4 +739,69 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Empty(result.ClassificationExceptions);
     }
 
+    [PostgresFact]
+    public async Task Cash_flow_rejects_historical_cash_journal_with_a_draft_reversal_sibling()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var clearingId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Cash Reversal Evidence Entity",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = cashId, CompanyId = companyId, Code = "1000", Name = "Bank",
+                    Type = GlAccountType.Asset, IsBankAccount = true,
+                    CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
+                },
+                new GlAccount
+                {
+                    Id = clearingId, CompanyId = companyId, Code = "2100", Name = "Clearing",
+                    Type = GlAccountType.Liability, CashFlowCategory = CashFlowCategory.Operating
+                });
+            var original = new JournalEntry
+            {
+                Id = journalId, CompanyId = companyId, EntryNo = "CASH-001",
+                EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual,
+                Reference = "CASH-001", Status = JournalStatus.Posted
+            };
+            var draftReversal = new JournalEntry
+            {
+                CompanyId = companyId, EntryNo = "CASH-001-DRAFT-REV",
+                EntryDate = new DateTime(2026, 1, 16), Source = JournalSource.Manual,
+                Reference = "CASH-001", Status = JournalStatus.Draft, ReversalOfId = journalId
+            };
+            seed.JournalEntries.AddRange(original, draftReversal);
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = journalId, GlAccountId = cashId,
+                    Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = journalId, GlAccountId = clearingId,
+                    Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ReconciliationService.EnsureCashJournalReversalEvidenceAsync(
+                context.JournalEntries, context.JournalLines, context.GlAccounts,
+                companyId, new[] { cashId }, new DateTime(2026, 2, 1),
+                CancellationToken.None, "IAS 7 cash-flow test"));
+
+        Assert.Contains("invalid reversal evidence", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
 }
