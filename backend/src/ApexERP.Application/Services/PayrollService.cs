@@ -32,7 +32,7 @@ namespace ApexERP.Application.Services
         public async Task<decimal> CalculatePayeAsync(Guid companyId, decimal monthlyGross, DateTime asOf, string? currency = null, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(currency))
-                currency = await _db.Companies.Where(c => c.Id == companyId)
+                currency = await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId && _db.CurrentCompanyId == companyId)
                     .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(ct);
             currency = JournalValidator.NormaliseCurrency(currency)
                 ?? throw new InvalidOperationException("A valid company functional or requested PAYE currency is required.");
@@ -129,7 +129,7 @@ namespace ApexERP.Application.Services
                 // only after acquiring the same lock used by currency-change protection.
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var selectedCurrency = string.IsNullOrWhiteSpace(currency)
-                    ? await _db.Companies.Where(c => c.Id == companyId)
+                    ? await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId && _db.CurrentCompanyId == companyId)
                         .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token)
                     : currency;
                 var payrollCurrency = JournalValidator.NormaliseCurrency(selectedCurrency)
@@ -216,7 +216,7 @@ namespace ApexERP.Application.Services
                 if (project.GrantId.HasValue && project.GrantId != department.GrantId)
                     throw new InvalidOperationException($"Department grant must match project {project.ProjectNo}.");
             }
-            var company = await _db.Companies.FirstAsync(x => x.Id == companyId, ct);
+            var company = await _db.Companies.IgnoreQueryFilters().FirstAsync(x => x.Id == companyId && _db.CurrentCompanyId == companyId, ct);
             var companyIsPublicSector = company.IsPublicSectorEntity;
             var financialYear = FiscalCalendar.FiscalYearStart(
                 new DateTime(year, month, DateTime.DaysInMonth(year, month)), company.FiscalYearStartMonth).Year;
