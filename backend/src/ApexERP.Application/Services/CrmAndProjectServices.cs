@@ -50,7 +50,18 @@ namespace ApexERP.Application.Services
             return lead;
         }
 
-        public async Task<SalesOrder> CreateSalesOrderAsync(Guid companyId, Guid customerId, DateTime orderDate,
+        public Task<SalesOrder> CreateSalesOrderAsync(Guid companyId, Guid customerId, DateTime orderDate,
+            IEnumerable<SalesOrderLineRequest> lines, CancellationToken ct = default)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                // Sales orders are currency-bearing records in the company-configuration guard.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateSalesOrderCoreAsync(companyId, customerId, orderDate, lines, token);
+            }, ct);
+        }
+
+        private async Task<SalesOrder> CreateSalesOrderCoreAsync(Guid companyId, Guid customerId, DateTime orderDate,
             IEnumerable<SalesOrderLineRequest> lines, CancellationToken ct = default)
         {
             var requestedLines = lines.ToList();
@@ -102,6 +113,8 @@ namespace ApexERP.Application.Services
         {
             return await _db.InTransactionAsync(async token =>
             {
+                // Global lock order: accounting configuration before the sales-order document lock.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // The order-state check, invoice creation and order transition form one atomic
                 // operation. Serialise retries across API instances so two concurrent requests
                 // cannot both convert the same confirmed order into separate AR invoices.
