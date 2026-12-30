@@ -38,7 +38,21 @@ namespace ApexERP.Application.Services
             _inventory = inventory;
         }
 
-        public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
+        public Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
+            DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null,
+            Guid? grantId = null, CancellationToken ct = default, Guid? projectId = null)
+        {
+            // Purchase orders are currency-bearing source records in the company-configuration guard.
+            // Hold the shared lock before reading vendor currency, company settings or project dimensions.
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreatePurchaseOrderCoreAsync(companyId, vendorId, issueDate, expectedDelivery,
+                    lines, fundCentreId, grantId, token, projectId);
+            }, ct);
+        }
+
+        private async Task<PurchaseOrder> CreatePurchaseOrderCoreAsync(Guid companyId, Guid vendorId, DateTime issueDate,
             DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default, Guid? projectId = null)
         {
             if (lines == null) throw new ArgumentNullException(nameof(lines));
