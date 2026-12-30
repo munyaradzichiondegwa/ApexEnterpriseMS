@@ -116,12 +116,17 @@ namespace ApexERP.Application.Services
                 (line.GlAccountId == Guid.Empty)))
                 throw new InvalidOperationException("AP invoice lines require a description, positive quantity, non-negative unit cost and valid account references.");
 
+            string? normalizedSupplierInvoiceNo = null;
             if (!string.IsNullOrWhiteSpace(supplierInvoiceNo))
             {
-                // Duplicate control (spec 16): same supplier + same invoice number (ignoring case/punctuation/leading zeros), or same amount and date.
+                // Duplicate control: supplier invoice identity is normalized across case,
+                // punctuation and leading zeroes. The final check is repeated under a
+                // transaction-scoped lock immediately before persistence.
+                normalizedSupplierInvoiceNo = ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(supplierInvoiceNo);
+                if (string.IsNullOrWhiteSpace(normalizedSupplierInvoiceNo))
+                    throw new InvalidOperationException("The supplier invoice number must contain at least one letter or digit.");
                 var existing = await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.SupplierId == supplierId && i.Status != InvoiceStatus.Cancelled).ToListAsync(ct);
-                var normalised = ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(supplierInvoiceNo);
-                var clash = existing.FirstOrDefault(i => ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(i.SupplierInvoiceNo) == normalised);
+                var clash = existing.FirstOrDefault(i => ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(i.SupplierInvoiceNo) == normalizedSupplierInvoiceNo);
                 if (clash != null)
                     throw new InvalidOperationException($"Supplier invoice {supplierInvoiceNo} has already been captured as {clash.InvoiceNo}.");
             }
@@ -215,8 +220,26 @@ namespace ApexERP.Application.Services
                 MatchStatus = purchaseOrderId.HasValue ? "Pending" : "NotRequired",
                 Lines = lines
             };
-            _db.ApInvoices.Add(invoice);
-            await _db.SaveChangesAsync(ct);
+            await _db.InTransactionAsync(async token =>
+            {
+                if (normalizedSupplierInvoiceNo != null)
+                {
+                    await _db.AcquireTransactionLockAsync(
+                        $"ap-supplier-invoice:{companyId:N}:{supplierId:N}:{normalizedSupplierInvoiceNo}", token);
+                    var supplierInvoices = await _db.ApInvoices.Where(i =>
+                        i.CompanyId == companyId && i.SupplierId == supplierId &&
+                        i.Status != InvoiceStatus.Cancelled).ToListAsync(token);
+                    var concurrentDuplicate = supplierInvoices.FirstOrDefault(i =>
+                        ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(i.SupplierInvoiceNo) ==
+                        normalizedSupplierInvoiceNo);
+                    if (concurrentDuplicate != null)
+                        throw new InvalidOperationException(
+                            $"Supplier invoice {supplierInvoiceNo} has already been captured as {concurrentDuplicate.InvoiceNo}.");
+                }
+
+                _db.ApInvoices.Add(invoice);
+                await _db.SaveChangesAsync(token);
+            }, ct);
             return invoice;
         }
 
