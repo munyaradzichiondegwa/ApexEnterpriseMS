@@ -34,11 +34,13 @@ namespace ApexERP.Application.Services
                     throw new ArgumentException("A valid declaration date, positive amount and currency are required.");
                 var normalisedCurrency = JournalValidator.NormaliseCurrency(currency)
                     ?? throw new ArgumentException("A valid three-letter dividend currency is required.");
+                var declarationRate = await ScheduleFunctionalCurrencyRate.ResolveAsync(
+                    _db, companyId, normalisedCurrency, declarationDate, token);
                 var je = await _gl.PostAsync(companyId, declarationDate, JournalSource.Manual, "Dividend declaration", null,
                     new[]
                     {
-                        new GlLineRequest(retainedEarningsAccountId, amount, 0m, normalisedCurrency, 1m, null, "Dividend declared"),
-                        new GlLineRequest(dividendsPayableAccountId, 0m, amount, normalisedCurrency, 1m, null, "Dividends payable to shareholders")
+                        new GlLineRequest(retainedEarningsAccountId, amount, 0m, normalisedCurrency, declarationRate, null, "Dividend declared"),
+                        new GlLineRequest(dividendsPayableAccountId, 0m, amount, normalisedCurrency, declarationRate, null, "Dividends payable to shareholders")
                     }, token);
 
                 var declaration = new DividendDeclaration
@@ -127,8 +129,9 @@ namespace ApexERP.Application.Services
                     declarationJournal.Lines.Sum(x => x.Debit) != declaration.Amount ||
                     declarationJournal.Lines.Any(x => !string.Equals(x.Currency, declaration.Currency, StringComparison.OrdinalIgnoreCase)) ||
                     declarationJournal.Lines.Count(x => x.GlAccountId == dividendsPayableAccountId &&
-                        x.Debit == 0m && x.Credit == declaration.Amount) != 1)
-                    throw new InvalidOperationException("Dividend payment requires the exact posted, unreversed source declaration journal and its original dividends-payable account.");
+                        x.Debit == 0m && x.Credit == declaration.Amount) != 1 ||
+                    declarationJournal.Lines.Sum(x => x.BaseDebit) != declarationJournal.Lines.Sum(x => x.BaseCredit))
+                    throw new InvalidOperationException("Dividend payment requires the exact posted, unreversed, functionally balanced source declaration journal and its original dividends-payable account.");
                 if (await _db.JournalEntries.AsNoTracking().AnyAsync(x =>
                     x.CompanyId == companyId && x.ReversalOfId == declarationJournal.Id, token))
                     throw new InvalidOperationException("A dividend declaration with a reversal record cannot be paid.");
@@ -167,6 +170,39 @@ namespace ApexERP.Application.Services
                     !string.Equals(bankAccount.Currency, declaration.Currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The selected bank account, mapped GL account and dividend currencies must match.");
 
+                var payableLine = declarationJournal.Lines.Single(x =>
+                    x.GlAccountId == dividendsPayableAccountId && x.Debit == 0m && x.Credit == declaration.Amount);
+                if (payableLine.ExchangeRate <= 0m ||
+                    Math.Abs(payableLine.BaseCredit - JournalValidator.Round(declaration.Amount * payableLine.ExchangeRate)) > 0.01m)
+                    throw new InvalidOperationException("The original dividend payable carrying amount does not reconcile to its declaration-date exchange rate.");
+
+                var functionalCurrency = JournalValidator.NormaliseCurrency(await _db.Companies
+                    .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token))
+                    ?? throw new InvalidOperationException("A valid company functional currency is required for dividend settlement.");
+                var settlementRate = await ScheduleFunctionalCurrencyRate.ResolveAsync(
+                    _db, companyId, declaration.Currency, paymentDate, token);
+                var settlement = RealisedFxSettlement.Calculate(declaration.Amount, payableLine.BaseCredit,
+                    declaration.Amount, settlementRate, receivable: false);
+                var paymentLines = new List<GlLineRequest>
+                {
+                    new(dividendsPayableAccountId, declaration.Amount, 0m, declaration.Currency,
+                        payableLine.ExchangeRate, null, "Dividends payable settled at original carrying rate"),
+                    new(bankGlAccount.Id, 0m, declaration.Amount, declaration.Currency,
+                        settlementRate, null, "Cash paid to shareholders at settlement-date rate")
+                };
+                if (settlement.Gain > 0m)
+                {
+                    var gainAccountId = await FxSettlementPosting.AccountAsync(_db, companyId, gain: true, token);
+                    paymentLines.Add(new GlLineRequest(gainAccountId, 0m, settlement.Gain,
+                        functionalCurrency, 1m, null, "Realised FX gain on dividend settlement"));
+                }
+                else if (settlement.Gain < 0m)
+                {
+                    var lossAccountId = await FxSettlementPosting.AccountAsync(_db, companyId, gain: false, token);
+                    paymentLines.Add(new GlLineRequest(lossAccountId, -settlement.Gain, 0m,
+                        functionalCurrency, 1m, null, "Realised FX loss on dividend settlement"));
+                }
+
                 var beforePayment = new
                 {
                     declaration.IsPaid,
@@ -175,11 +211,7 @@ namespace ApexERP.Application.Services
                 };
                 var paymentReference = $"DIV-{declaration.Id:N}";
                 var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.Bank, "Dividend payment",
-                    paymentReference, new[]
-                    {
-                        new GlLineRequest(dividendsPayableAccountId, declaration.Amount, 0m, declaration.Currency, 1m, null, "Dividends payable settled"),
-                        new GlLineRequest(bankGlAccount.Id, 0m, declaration.Amount, declaration.Currency, 1m, null, "Cash paid to shareholders")
-                    }, token);
+                    paymentReference, paymentLines, token);
                 declaration.IsPaid = true;
                 declaration.PaymentDate = paymentDate;
                 declaration.PaymentJournalEntryId = je.Id;
@@ -198,7 +230,9 @@ namespace ApexERP.Application.Services
                 _audit.Record(companyId, _db.CurrentUserId, "Dividend.Paid", "Equity",
                     nameof(DividendDeclaration), declaration.Id, beforePayment,
                     new { IsPaid = true, PaymentDate = paymentDate, PaymentJournalEntryId = je.Id,
-                        BankAccountId = bankAccount.Id, BankTransactionReference = paymentReference });
+                        BankAccountId = bankAccount.Id, BankTransactionReference = paymentReference,
+                        SettlementRate = settlementRate, FunctionalCarryingReleased = settlement.CarryingReleased,
+                        CashFunctionalAmount = settlement.CashBase, RealisedFxGain = settlement.Gain });
                 await _db.SaveChangesAsync(token);
                 return declaration;
             }, ct);
