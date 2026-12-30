@@ -616,5 +616,52 @@ namespace ApexERP.Tests
             Assert.Empty(await verify.ApInvoices.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
         }
 
+        [PostgresFact]
+        public async Task AP_posting_preserves_captured_WHT_amount_when_supplier_rate_changes_after_draft()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+
+            Guid invoiceId;
+            decimal capturedWht;
+            await using (var capture = db.NewContext(f.CompanyId))
+            {
+                var supplier = await capture.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+                supplier.WhtApplicable = true;
+                supplier.WhtRate = 0.05m;
+                await capture.SaveChangesAsync();
+
+                var (ap, _) = Services(capture);
+                var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 100m, null, f.ExpenseAccountId) });
+                invoiceId = invoice.Id;
+                capturedWht = invoice.WhtAmount;
+                Assert.Equal(5m, capturedWht);
+                Assert.Equal(95m, invoice.Outstanding);
+            }
+
+            await using (var rateChange = db.NewContext(f.CompanyId))
+            {
+                var supplier = await rateChange.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+                supplier.WhtRate = 0.10m;
+                await rateChange.SaveChangesAsync();
+            }
+
+            await using var posting = db.NewContext(f.CompanyId);
+            var (postingService, _) = Services(posting);
+            var posted = await postingService.PostInvoiceAsync(f.CompanyId, invoiceId,
+                f.ApControlAccountId, f.VatAccountId, f.WhtAccountId);
+            Assert.Equal(InvoiceStatus.Posted, posted.Status);
+            Assert.Equal(capturedWht, posted.WhtAmount);
+
+            var journal = await posting.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == posted.JournalEntryId);
+            Assert.Equal(capturedWht, journal.Lines.Where(x => x.GlAccountId == f.WhtAccountId)
+                .Sum(x => x.Credit));
+            Assert.Equal(95m, journal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId)
+                .Sum(x => x.Credit));
+        }
+
     }
 }
