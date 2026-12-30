@@ -698,7 +698,7 @@ namespace ApexERP.Application.Services
                 .Distinct().ToList();
             var journals = journalIds.Count == 0
                 ? new List<JournalEntry>()
-                : await _db.JournalEntries.Include(x => x.Lines)
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId &&
                         (journalIds.Contains(x.Id) ||
                          (x.ReversalOfId.HasValue && journalIds.Contains(x.ReversalOfId.Value))))
@@ -711,8 +711,13 @@ namespace ApexERP.Application.Services
                 id.HasValue && journalById.TryGetValue(id.Value, out var journal)
                     ? journal.Status.ToString() : null;
             bool HasPostedReversal(Guid? originalId) =>
-                originalId.HasValue && reversalsByOriginal.TryGetValue(originalId.Value, out var reversals) &&
-                reversals.Any(x => x.Status.ToString() == "Posted");
+                originalId.HasValue &&
+                journalById.TryGetValue(originalId.Value, out var original) &&
+                original.Status == JournalStatus.Reversed &&
+                reversalsByOriginal.TryGetValue(originalId.Value, out var reversals) &&
+                reversals.Count == 1 &&
+                reversals[0].Status == JournalStatus.Posted &&
+                ReconciliationService.JournalReversesExactly(original, reversals[0]);
 
             var purchaseOrderLineAmount = po.Lines.Sum(x => x.LineTotal);
             if (Math.Abs(po.Total - purchaseOrderLineAmount) > tolerance)
