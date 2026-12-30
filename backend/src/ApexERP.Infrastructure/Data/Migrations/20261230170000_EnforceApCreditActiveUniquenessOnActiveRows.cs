@@ -82,6 +82,14 @@ CREATE OR REPLACE FUNCTION fn_guard_ap_supplier_credit_note_company()
             END;
             $function$;
 """);
+            // The trigger provides descriptive integrity errors; the filtered unique index is the
+            // concurrency-safe backstop when two independent sessions create credits simultaneously.
+            migrationBuilder.Sql("""
+DROP INDEX IF EXISTS "IX_ApSupplierCreditNotes_CompanyId_SupplierReturnId_ApInvoiceId";
+CREATE UNIQUE INDEX "IX_ApSupplierCreditNotes_CompanyId_SupplierReturnId_ApInvoiceId"
+    ON "ApSupplierCreditNotes" ("CompanyId", "SupplierReturnId", "ApInvoiceId")
+    WHERE "Status" <> 2;
+""");
         }
 
         protected override void Down(MigrationBuilder migrationBuilder)
@@ -155,6 +163,11 @@ CREATE OR REPLACE FUNCTION fn_guard_ap_supplier_credit_note_company()
                 RETURN NEW;
             END;
             $function$;
+""");
+            migrationBuilder.Sql("""
+DROP INDEX IF EXISTS "IX_ApSupplierCreditNotes_CompanyId_SupplierReturnId_ApInvoiceId";
+CREATE INDEX "IX_ApSupplierCreditNotes_CompanyId_SupplierReturnId_ApInvoiceId"
+    ON "ApSupplierCreditNotes" ("CompanyId", "SupplierReturnId", "ApInvoiceId");
 """);
         }
     }
