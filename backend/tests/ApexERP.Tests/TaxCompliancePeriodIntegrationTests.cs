@@ -286,15 +286,19 @@ public sealed class TaxCompliancePeriodIntegrationTests
         Assert.Equal(-3m, reversalWht.WhtAmount);
         Assert.True(reversalWht.IsReversal);
 
-        var invalidatedReversalLine = await context.JournalLines.FirstAsync(x =>
-            x.JournalEntryId == apReversalJournalId && x.GlAccountId == vatInputAccountId);
-        invalidatedReversalLine.Credit = 6m;
-        invalidatedReversalLine.BaseCredit = 6m;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
-        context.Entry(invalidatedReversalLine).State = EntityState.Unchanged;
+        await using (var tamperContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var invalidatedReversalLine = await tamperContext.JournalLines.FirstAsync(x =>
+                x.JournalEntryId == apReversalJournalId && x.GlAccountId == vatInputAccountId);
+            invalidatedReversalLine.Credit = 6m;
+            invalidatedReversalLine.BaseCredit = 6m;
+            var immutabilityError = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => tamperContext.SaveChangesAsync());
+            Assert.Contains("immutable", immutabilityError.Message, StringComparison.OrdinalIgnoreCase);
+        }
 
-        // The attempted mutation must not alter the immutable posted reversal. The valid
-        // February reversal remains visible in the tax return after the rejected write.
+        // The attempted mutation was rejected in an isolated context. The reporting context
+        // remains clean and the valid February reversal remains visible in the tax return.
         var preservedReversalVat = await tax.GenerateVatReturnAsync(companyId,
             new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
         Assert.Equal(-7m, preservedReversalVat.InputVat);
