@@ -13,16 +13,18 @@ public sealed class PettyCashBankCashbookIntegrationTests
     {
         await using var database = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         var bankGlId = Guid.NewGuid();
         var pettyCashGlId = Guid.NewGuid();
         var bankAccountId = Guid.NewGuid();
         var userId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 29, 0, 0, 0, DateTimeKind.Utc);
 
-        await using var context = database.NewContext(companyId, userId);
+        await using var context = database.NewContext(companyId, userId, tenantId);
+        context.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Test tenant" });
         context.Companies.Add(new Company
         {
-            Id = companyId,
+            Id = companyId, TenantId = tenantId,
             Name = "Petty cash bank-link test company",
             BaseCurrency = "USD",
             FunctionalCurrency = "USD"
@@ -73,15 +75,17 @@ public sealed class PettyCashBankCashbookIntegrationTests
     {
         await using var database = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         var bankGlId = Guid.NewGuid();
         var pettyCashGlId = Guid.NewGuid();
         var userId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 29, 0, 0, 0, DateTimeKind.Utc);
 
-        await using var context = database.NewContext(companyId, userId);
+        await using var context = database.NewContext(companyId, userId, tenantId);
+        context.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Test tenant" });
         context.Companies.Add(new Company
         {
-            Id = companyId,
+            Id = companyId, TenantId = tenantId,
             Name = "Petty cash missing bank-link test company",
             BaseCurrency = "USD",
             FunctionalCurrency = "USD"
