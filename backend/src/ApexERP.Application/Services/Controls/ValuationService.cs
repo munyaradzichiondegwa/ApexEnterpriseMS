@@ -773,16 +773,34 @@ namespace ApexERP.Application.Services
             var rates = await Db.EclLossRates.Where(r => r.CompanyId == companyId && r.IsActive).OrderBy(r => r.FromDays).ToListAsync(ct);
             if (rates.Count == 0) throw new InvalidOperationException("Configure the loss-rate matrix first.");
             await EnsureAccountsAsync(companyId, ct, badDebtExpenseAccountId, allowanceAccountId);
-            var open = await Db.ArInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct);
+            // Use the same historical source-evidence and IAS 21 closing-rate population
+            // as the IFRS 9 disclosure engine. Current invoice.Outstanding values are not a
+            // reporting-date population when receipts or credit notes were posted later.
+            var populationService = new NotesToFinancialStatementsService(
+                Db, new ArService(Db, Gl), new ApService(Db, Gl));
+            var population = await populationService.GetReceivableCreditLossPopulationAsync(companyId, asOf.Date, ct);
             var lastBucketEnd = rates.Max(r => r.ToDays);
-            var balances = open.Select(i => new ReceivableBalance(i.CustomerId.ToString(), Math.Min(Math.Max(0, (asOf.Date - i.DueDate.Date).Days), lastBucketEnd), i.Outstanding)).ToList();
+            var balances = population.Exposures.Select(x => new ReceivableBalance(
+                x.CustomerId, Math.Min(Math.Max(0, x.DaysPastDue), lastBucketEnd), x.Exposure)).ToList();
             var matrix = rates.Select(r => new AgeingBucket(r.FromDays, r.ToDays, r.LossRatePct)).ToList();
             var required = ExpectedCreditLoss.Provision(balances, matrix);
-            var previous = await Db.EclProvisionRuns.Where(r => r.CompanyId == companyId && r.Status == "Posted").OrderByDescending(r => r.AsOfDate).Select(r => (decimal?)r.RequiredAllowance).FirstOrDefaultAsync(ct) ?? 0m;
+            var totalReceivables = population.Exposures.Sum(x => x.Exposure);
+            var previous = await Db.EclProvisionRuns.Where(r => r.CompanyId == companyId && r.Status == "Posted")
+                .OrderByDescending(r => r.AsOfDate).Select(r => (decimal?)r.RequiredAllowance)
+                .FirstOrDefaultAsync(ct) ?? 0m;
             var run = new EclProvisionRun
             {
-                CompanyId = companyId, AsOfDate = asOf.Date, TotalReceivables = open.Sum(i => i.Outstanding), RequiredAllowance = required, PreviousAllowance = previous, Movement = required - previous,
-                MatrixSnapshotJson = JsonSerializer.Serialize(matrix), BadDebtExpenseAccountId = badDebtExpenseAccountId, AllowanceAccountId = allowanceAccountId, CreatedBy = userId
+                CompanyId = companyId, AsOfDate = asOf.Date, TotalReceivables = totalReceivables,
+                RequiredAllowance = required, PreviousAllowance = previous, Movement = required - previous,
+                MatrixSnapshotJson = JsonSerializer.Serialize(new
+                {
+                    functionalCurrency = population.Basis.FunctionalCurrency,
+                    lossRateMatrix = matrix,
+                    sourceBasis = population.Basis,
+                    exposures = population.Exposures
+                }),
+                BadDebtExpenseAccountId = badDebtExpenseAccountId, AllowanceAccountId = allowanceAccountId,
+                CreatedBy = userId
             };
             Db.EclProvisionRuns.Add(run);
             Audit.Record(companyId, userId, "Ecl.Calculated", "AR", nameof(EclProvisionRun), run.Id, null, new { required, previous });
@@ -807,12 +825,19 @@ namespace ApexERP.Application.Services
                 if (r.Status != "Approved") throw new InvalidOperationException("Only approved runs can be posted.");
                 if (r.Movement != 0m)
                 {
+                    var functionalCurrency = await Db.Companies.Where(c => c.Id == companyId)
+                        .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                    if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+                        functionalCurrency.Trim().Length != 3 ||
+                        functionalCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z'))
+                        throw new InvalidOperationException("A valid company functional currency is required for ECL posting.");
+                    functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
                     var amt = Math.Abs(r.Movement); var increase = r.Movement > 0;
                     var je = await Gl.PostAsync(companyId, r.AsOfDate, JournalSource.Provision, "Expected credit loss allowance", $"ECL-{r.AsOfDate:yyyyMMdd}-{r.Id.ToString("N")[..6]}",
                         new[]
                         {
-                            new GlLineRequest(increase ? r.BadDebtExpenseAccountId!.Value : r.AllowanceAccountId!.Value, amt, 0, "USD", 1m, null, "ECL movement"),
-                            new GlLineRequest(increase ? r.AllowanceAccountId!.Value : r.BadDebtExpenseAccountId!.Value, 0, amt, "USD", 1m, null, "ECL movement")
+                            new GlLineRequest(increase ? r.BadDebtExpenseAccountId!.Value : r.AllowanceAccountId!.Value, amt, 0, functionalCurrency, 1m, null, "ECL movement"),
+                            new GlLineRequest(increase ? r.AllowanceAccountId!.Value : r.BadDebtExpenseAccountId!.Value, 0, amt, functionalCurrency, 1m, null, "ECL movement")
                         }, token, userId);
                     r.JournalEntryId = je.Id;
                 }
