@@ -221,6 +221,9 @@ namespace ApexERP.Application.Services
                 .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
                 .ToList();
             var cashAccountIds = cashAccounts.Select(a => a.Id).ToHashSet();
+            await ReconciliationService.EnsureCashJournalReversalEvidenceAsync(
+                _db.JournalEntries, _db.JournalLines, _db.GlAccounts,
+                companyId, cashAccountIds, endExclusive, ct, "IAS 7 entity cash-flow statement");
             var incomeTaxCashMovements = new List<IncomeTaxCashFlowMovement>();
             var taxControlAccountIds = new HashSet<Guid>();
             var incomeTaxCashControlCategories = new Dictionary<Guid, CashFlowCategory>();
