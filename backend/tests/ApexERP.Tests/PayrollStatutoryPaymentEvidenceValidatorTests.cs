@@ -160,5 +160,22 @@ public sealed class PayrollStatutoryPaymentEvidenceValidatorTests
             context, companyId, filingId, new[] { payrollRunId }, currency, "ZIMRA",
             102m, date, "ZIMRA-PAY-001", bankTransactionId);
         Assert.False(wrongAmount.IsValid);
+
+        // A stray posted reversal pointer invalidates the bank outflow even if the
+        // original journal has not been transitioned out of Posted status.
+        context.JournalEntries.Add(new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, PeriodId = periodId,
+            EntryNo = "TAX-PAY-ZIMRA-001-REV-INVALID",
+            Reference = $"PAYROLL-STATUTORY:{filingId:N}:ZIMRA",
+            EntryDate = date.Date, Source = JournalSource.Manual,
+            Status = JournalStatus.Posted, ReversalOfId = paymentJournalId
+        });
+        await context.SaveChangesAsync();
+        var invalidReversal = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+            context, companyId, filingId, new[] { payrollRunId }, currency, "ZIMRA",
+            103m, date, "ZIMRA-PAY-001", bankTransactionId);
+        Assert.False(invalidReversal.IsValid);
+        Assert.Contains("reversal", invalidReversal.Error!, StringComparison.OrdinalIgnoreCase);
     }
 }
