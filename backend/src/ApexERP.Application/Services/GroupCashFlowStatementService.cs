@@ -175,6 +175,13 @@ public sealed class GroupCashFlowStatementService
         if (cashAccountIds.Count == 0)
             throw new InvalidOperationException("The group has no bank or cash-and-cash-equivalents GL accounts.");
 
+        foreach (var companyId in companyIds)
+            await ReconciliationService.EnsureCashJournalReversalEvidenceAsync(
+                _db.JournalEntries.IgnoreQueryFilters(),
+                _db.JournalLines.IgnoreQueryFilters(),
+                _db.GlAccounts.IgnoreQueryFilters(),
+                companyId, cashAccountIds, endExclusive, ct, "IAS 7 group cash-flow statement");
+
         var incomeTaxMovementsByJournal = new Dictionary<(Guid CompanyId, Guid JournalId), List<IncomeTaxCashFlowMovement>>();
         var incomeTaxControlLineCategories = new Dictionary<(Guid CompanyId, Guid LineId), CashFlowCategory>();
         if (_frameworkRules != null)
