@@ -1160,8 +1160,8 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(75m, afterReturn.InventoryReceiptJournalAmount);
         Assert.Equal(75m, afterReturn.PostedApInvoiceBaseAmount);
 
-        // A posted pointer is not sufficient: procurement reconciliation must reject
-        // an altered compensating journal even when its status and ReversalOfId remain valid.
+        // Posted compensating journals are immutable. A rejected tamper attempt must
+        // leave the source reversal evidence and procurement reconciliation unchanged.
         await using (var tamperContext = db.NewContext(companyId, managerId))
         {
             var alteredReversalLine = await tamperContext.JournalLines.FirstAsync(x =>
