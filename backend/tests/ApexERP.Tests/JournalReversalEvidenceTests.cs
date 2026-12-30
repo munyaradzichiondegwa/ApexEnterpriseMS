@@ -104,4 +104,24 @@ public sealed class JournalReversalEvidenceTests
         reversal.Lines.Remove(reversal.Lines.First());
         Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
     }
+
+    [Fact]
+    public void Grant_reversal_requires_grant_attribution_and_source_reference()
+    {
+        var (original, reversal) = Pair(false);
+        Assert.True(ReconciliationService.JournalReversesExactly(original, reversal));
+        Assert.False(ReconciliationService.JournalReversesExactly(
+            original, reversal, requireGrantDimension: true));
+
+        var grantId = Guid.NewGuid();
+        foreach (var line in original.Lines) line.GrantId = grantId;
+        foreach (var line in reversal.Lines) line.GrantId = grantId;
+        Assert.True(ReconciliationService.JournalReversesExactly(
+            original, reversal, requireGrantDimension: true));
+
+        original.Reference = null;
+        reversal.Reference = null;
+        Assert.False(ReconciliationService.JournalReversesExactly(
+            original, reversal, requireGrantDimension: true));
+    }
 }
