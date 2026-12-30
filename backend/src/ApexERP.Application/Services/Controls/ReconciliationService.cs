@@ -3747,6 +3747,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A bank account and valid statement date are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"bank-reconciliation:{companyId:N}:{bankAccountId:N}", token);
                 var bank = await _db.BankAccounts.FirstOrDefaultAsync(b =>
                     b.Id == bankAccountId && b.CompanyId == companyId, token)
@@ -3846,9 +3847,21 @@ namespace ApexERP.Application.Services
             await _db.SaveChangesAsync(ct); return f;
         }
 
-        public async Task<PettyCashVoucher> CreateVoucherAsync(Guid companyId, Guid fundId, DateTime date, decimal amount, Guid expenseAccountId, string description, Guid userId, CancellationToken ct = default)
+        public Task<PettyCashVoucher> CreateVoucherAsync(Guid companyId, Guid fundId, DateTime date, decimal amount, Guid expenseAccountId, string description, Guid userId, CancellationToken ct = default)
         {
-            var fund = await _db.PettyCashFunds.FirstOrDefaultAsync(f => f.Id == fundId && f.CompanyId == companyId && f.IsActive, ct) ?? throw new InvalidOperationException("Fund not found.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateVoucherCoreAsync(companyId, fundId, date, amount, expenseAccountId,
+                    description, userId, token);
+            }, ct);
+        }
+
+        private async Task<PettyCashVoucher> CreateVoucherCoreAsync(Guid companyId, Guid fundId, DateTime date,
+            decimal amount, Guid expenseAccountId, string description, Guid userId, CancellationToken ct)
+        {
+            var fund = await _db.PettyCashFunds.FirstOrDefaultAsync(f => f.Id == fundId && f.CompanyId == companyId && f.IsActive, ct)
+                ?? throw new InvalidOperationException("Fund not found.");
             if (date == default || amount <= 0) throw new InvalidOperationException("A valid voucher date and positive amount are required.");
             if (amount > fund.ImprestAmount) throw new InvalidOperationException("A single voucher cannot exceed the imprest amount.");
             if (string.IsNullOrWhiteSpace(description)) throw new InvalidOperationException("A description is required.");
@@ -3856,12 +3869,17 @@ namespace ApexERP.Application.Services
                 a.Id == expenseAccountId && a.CompanyId == companyId && a.IsActive && a.IsPostable, ct);
             if (expenseAccount == null || expenseAccount.Type != GlAccountType.Expense)
                 throw new InvalidOperationException("A petty-cash voucher must use an active, postable same-company Expense account.");
-            var v = new PettyCashVoucher { CompanyId = companyId, PettyCashFundId = fundId, VoucherDate = date.Date, Amount = amount, ExpenseAccountId = expenseAccountId, Description = description.Trim(), PreparedBy = userId, CreatedBy = userId };
-            _db.PettyCashVouchers.Add(v);
-            _audit.Record(companyId, userId, "PettyCash.VoucherCreated", "Bank", nameof(PettyCashVoucher), v.Id, null, new { amount });
-            await _db.SaveChangesAsync(ct); return v;
+            var voucher = new PettyCashVoucher
+            {
+                CompanyId = companyId, PettyCashFundId = fundId, VoucherDate = date.Date, Amount = amount,
+                ExpenseAccountId = expenseAccountId, Description = description.Trim(), PreparedBy = userId, CreatedBy = userId
+            };
+            _db.PettyCashVouchers.Add(voucher);
+            _audit.Record(companyId, userId, "PettyCash.VoucherCreated", "Bank", nameof(PettyCashVoucher),
+                voucher.Id, null, new { amount });
+            await _db.SaveChangesAsync(ct);
+            return voucher;
         }
-
         public Task<PettyCashVoucher> ApproveAndPostVoucherAsync(Guid companyId, Guid voucherId, Guid approver, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
