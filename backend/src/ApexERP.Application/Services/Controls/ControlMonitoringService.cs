@@ -263,27 +263,12 @@ namespace ApexERP.Application.Services
             var empty = await posted.Where(j => !j.Lines.Any()).CountAsync(ct);
             results.Add(new("F", "No posted journal is missing its lines", empty == 0, empty == 0 ? "All posted journals have lines." : $"{empty} posted journal(s) have no lines."));
 
-            // G. Reversals: validate the complete same-company source/reversal pair, not just pointer counts.
-            var reversedJournals = await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
-                .Where(j => j.CompanyId == companyId && j.Status == JournalStatus.Reversed)
-                .ToListAsync(ct);
-            var reversalJournals = await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
-                .Where(j => j.CompanyId == companyId && j.ReversalOfId.HasValue)
-                .ToListAsync(ct);
-            var reversedById = reversedJournals.ToDictionary(j => j.Id);
-            var reversalsByOriginal = reversalJournals
-                .GroupBy(j => j.ReversalOfId!.Value)
-                .ToDictionary(g => g.Key, g => g.ToList());
-            var invalidOriginals = reversedJournals.Count(original =>
-                !reversalsByOriginal.TryGetValue(original.Id, out var matches) ||
-                matches.Count != 1 ||
-                !ReconciliationService.JournalReversesExactly(original, matches[0]));
-            var invalidReversals = reversalJournals.Count(reversal =>
-                !reversal.ReversalOfId.HasValue ||
-                !reversedById.TryGetValue(reversal.ReversalOfId.Value, out var original) ||
-                !ReconciliationService.JournalReversesExactly(original, reversal));
-            var badRev = invalidOriginals + invalidReversals;
-            results.Add(new("G", "Every reversal is recorded exactly once with exact source evidence", badRev == 0, badRev == 0 ? "Every reversed journal has one exact, balanced, same-company posted reversal." : $"{badRev} reversal evidence inconsistency(ies)."));
+            // G. Reversals: validate exact source/reversal evidence, not just pointer counts.
+            var badRev = await ReconciliationService.CountInvalidJournalReversalEvidenceAsync(
+                _db.JournalEntries, new[] { companyId }, ct);
+            results.Add(new("G", "Every reversal is recorded exactly once with exact source evidence", badRev == 0,
+                badRev == 0 ? "Every reversed journal has one exact, balanced, same-company posted reversal." :
+                    $"{badRev} reversal evidence inconsistency(ies)."));
 
             // H. The ledger as a whole balances
             var totals = await _db.JournalEntries.Where(j => j.CompanyId == companyId && (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
