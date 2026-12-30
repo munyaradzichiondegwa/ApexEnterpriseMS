@@ -193,7 +193,9 @@ namespace ApexERP.Application.Services
             _reporting = reporting;
         }
 
-        public async Task<CashFlowStatementResult> GetStatementAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default, Ifrs18ProfitOrLossPresentation? ifrs18Presentation = null)
+        public async Task<CashFlowStatementResult> GetStatementAsync(
+            Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default,
+            Ifrs18ProfitOrLossPresentation? ifrs18Presentation = null, bool requireIfrs18Profile = false)
         {
             if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
                 throw new ArgumentException("A valid cash-flow reporting period is required.");
@@ -211,7 +213,8 @@ namespace ApexERP.Application.Services
                 var key = date.Date;
                 if (!cashFlowCategoryResolutions.TryGetValue(key, out var resolution))
                 {
-                    resolution = Ias7CashFlowCategoryResolver.Resolve(accounts, key, ifrs18Presentation);
+                    resolution = Ias7CashFlowCategoryResolver.Resolve(
+                        accounts, key, ifrs18Presentation, requireIfrs18Profile);
                     cashFlowCategoryResolutions[key] = resolution;
                     cashFlowCategoryExceptions.AddRange(resolution.Exceptions);
                 }
@@ -247,7 +250,10 @@ namespace ApexERP.Application.Services
                     StringComparison.Ordinal)).ToList();
             var totalTaxAccountEffect = taxPnlLines.Sum(line => line.BaseCredit - line.BaseDebit);
             var ifrs18StartingPoint = ifrs18Presentation == null
-                ? new Ifrs18CashFlowStartingPoint(netProfit, false, true, null)
+                ? requireIfrs18Profile
+                    ? new Ifrs18CashFlowStartingPoint(netProfit, true, false,
+                        "This reporting period requires an effective IFRS 18 presentation, but no complete presentation was supplied.")
+                    : new Ifrs18CashFlowStartingPoint(netProfit, false, true, null)
                 : ResolveIfrs18CashFlowStartingPoint(netProfit, true,
                     ifrs18Presentation.MappingComplete && pnlLines.All(line => line.Ifrs18Category != null),
                     ifrs18Presentation.OperatingProfitOrLoss,
@@ -605,8 +611,10 @@ namespace ApexERP.Application.Services
                 ClassificationExceptions = classificationExceptions.Distinct(StringComparer.Ordinal).ToList(),
                 FxEffectOnCash = fxEffectOnCash,
                 OperatingProfitStartingPoint = ifrs18StartingPoint.Amount,
-                OperatingProfitStartingPointLabel = ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
-                    ? "Operating profit or loss (IFRS 18 / IAS 7)"
+                OperatingProfitStartingPointLabel = ifrs18StartingPoint.IsApplicable
+                    ? ifrs18StartingPoint.IsComplete
+                        ? "Operating profit or loss (IFRS 18 / IAS 7)"
+                        : "IFRS 18 operating profit or loss (required; mapping incomplete)"
                     : "Profit or loss"
             };
         }
