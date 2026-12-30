@@ -181,10 +181,16 @@ namespace ApexERP.Application.Services
             var candidateInvoiceJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value)
                 .Distinct().ToList();
             var invoiceJournalRows = await _db.JournalEntries.IgnoreQueryFilters()
-                .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && candidateInvoiceJournalIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Source, x.Reference, x.EntryDate, x.Status, x.ReversalOfId })
                 .ToListAsync(ct);
             var invoiceJournalById = invoiceJournalRows.ToDictionary(x => x.Id);
+            var reversedInvoiceJournalIds = invoiceJournalRows
+                .Where(x => x.Status == JournalStatus.Reversed).Select(x => x.Id).ToList();
+            var reversedInvoiceJournals = await _db.JournalEntries.IgnoreQueryFilters()
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && reversedInvoiceJournalIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
             var invoiceReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
@@ -208,7 +214,8 @@ namespace ApexERP.Application.Services
                         reversals[0].Source != JournalSource.AR || reversals[0].ReversalOfId != sourceJournal.Id ||
                         reversals[0].Reference != invoice.InvoiceNo ||
                         reversals[0].EntryDate.Date < sourceJournal.EntryDate.Date ||
-                        !ReconciliationService.JournalReversesExactly(sourceJournal, reversals[0]))
+                        (!reversedInvoiceJournals.TryGetValue(sourceJournal.Id, out var reversalSource) ||
+                            !ReconciliationService.JournalReversesExactly(reversalSource, reversals[0])))
                         throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has an incomplete or ambiguous source-journal reversal chain.");
                     if (reversals[0].EntryDate < endExclusive) continue;
                 }
@@ -242,9 +249,12 @@ namespace ApexERP.Application.Services
             if (allocationCounts.Any(x => rawAllocationRows.Count(row => row.ArInvoiceId == x.Key) != x.Value))
                 throw new InvalidOperationException("AR receipt allocations without complete receipt journal evidence prevent an ECL population.");
             var receiptJournalIds = rawAllocationRows.Select(x => x.ReceiptJournalId).Distinct().ToList();
+            var reversedReceiptJournalIds = rawAllocationRows
+                .Where(x => x.JournalStatus == JournalStatus.Reversed)
+                .Select(x => x.ReceiptJournalId).Distinct().ToList();
             var receiptJournals = await _db.JournalEntries.IgnoreQueryFilters()
                 .Include(x => x.Lines)
-                .Where(x => x.CompanyId == companyId && receiptJournalIds.Contains(x.Id))
+                .Where(x => x.CompanyId == companyId && reversedReceiptJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
             var receiptReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
                 .Include(x => x.Lines)
@@ -256,7 +266,8 @@ namespace ApexERP.Application.Services
             foreach (var row in rawAllocationRows)
             {
                 var reversals = receiptReversalsByOriginal.GetValueOrDefault(row.ReceiptJournalId);
-                var hasReceiptJournal = receiptJournals.TryGetValue(row.ReceiptJournalId, out var receiptJournal);
+                var hasReceiptJournal = row.JournalStatus != JournalStatus.Reversed ||
+                    receiptJournals.TryGetValue(row.ReceiptJournalId, out var receiptJournal);
                 if (!hasReceiptJournal ||
                     row.JournalSource != JournalSource.AR || row.JournalReference != row.ReceiptNo ||
                     row.JournalReversalOfId.HasValue || row.JournalEntryDate.Date != row.ReceiptDate.Date ||
@@ -268,7 +279,7 @@ namespace ApexERP.Application.Services
                          reversals[0].ReversalOfId != row.ReceiptJournalId ||
                          reversals[0].Reference != row.ReceiptNo ||
                          reversals[0].EntryDate.Date < row.JournalEntryDate.Date ||
-                         !ReconciliationService.JournalReversesExactly(receiptJournal!, reversals[0])))
+                         (!hasReceiptJournal || !ReconciliationService.JournalReversesExactly(receiptJournal!, reversals[0]))))
                     throw new InvalidOperationException("An AR receipt allocation has incomplete or ambiguous source/reversal journal evidence.");
             }
             var allocationRows = rawAllocationRows.Select(row => new
@@ -300,9 +311,12 @@ namespace ApexERP.Application.Services
             if (creditNoteCounts.Any(x => rawCreditNoteRows.Count(row => row.ArInvoiceId == x.Key) != x.Value))
                 throw new InvalidOperationException("AR credit notes without complete source journal evidence prevent an ECL population.");
             var creditNoteJournalIds = rawCreditNoteRows.Select(x => x.JournalId).Distinct().ToList();
+            var reversedCreditNoteJournalIds = rawCreditNoteRows
+                .Where(x => x.JournalStatus == JournalStatus.Reversed)
+                .Select(x => x.JournalId).Distinct().ToList();
             var creditNoteJournals = await _db.JournalEntries.IgnoreQueryFilters()
                 .Include(x => x.Lines)
-                .Where(x => x.CompanyId == companyId && creditNoteJournalIds.Contains(x.Id))
+                .Where(x => x.CompanyId == companyId && reversedCreditNoteJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
             var creditNoteReversalRows = await _db.JournalEntries.IgnoreQueryFilters()
                 .Include(x => x.Lines)
@@ -314,7 +328,8 @@ namespace ApexERP.Application.Services
             foreach (var row in rawCreditNoteRows)
             {
                 var reversals = creditNoteReversalsByOriginal.GetValueOrDefault(row.JournalId);
-                var hasCreditNoteJournal = creditNoteJournals.TryGetValue(row.JournalId, out var creditNoteJournal);
+                var hasCreditNoteJournal = row.JournalStatus != JournalStatus.Reversed ||
+                    creditNoteJournals.TryGetValue(row.JournalId, out var creditNoteJournal);
                 var invoice = invoices.Single(x => x.Id == row.ArInvoiceId);
                 if (!hasCreditNoteJournal ||
                     row.JournalSource != JournalSource.AR || row.JournalReference != row.CreditNoteNo ||
@@ -327,7 +342,7 @@ namespace ApexERP.Application.Services
                          reversals[0].ReversalOfId != row.JournalId ||
                          reversals[0].Reference != row.CreditNoteNo ||
                          reversals[0].EntryDate.Date < row.JournalEntryDate.Date ||
-                         !ReconciliationService.JournalReversesExactly(creditNoteJournal!, reversals[0])))
+                         (!hasCreditNoteJournal || !ReconciliationService.JournalReversesExactly(creditNoteJournal!, reversals[0]))))
                     throw new InvalidOperationException("An AR credit note has incomplete or ambiguous source/reversal journal evidence.");
             }
             var creditNoteRows = rawCreditNoteRows.Select(row => new
