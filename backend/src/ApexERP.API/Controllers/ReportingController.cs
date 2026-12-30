@@ -33,6 +33,12 @@ namespace ApexERP.API.Controllers
         string? InterestReceivedCashFlowCategory = null,
         string? DividendsReceivedCashFlowCategory = null);
     public sealed record ApproveIfrs18BusinessActivityProfileRequest(Guid ProfileId);
+    public sealed record SaveIas7CashFlowPolicyRequest(
+        string InterestPaidCategory, string InterestReceivedCategory,
+        string DividendsReceivedCategory, string DividendsPaidCategory,
+        DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale,
+        IReadOnlyList<string> EvidenceReferences);
+    public sealed record ApproveIas7CashFlowPolicyRequest(Guid PolicyId);
     public sealed record SaveIfrs18OperatingExpenseMappingsRequest(
         string Basis, IReadOnlyDictionary<Guid, Ifrs18ExpenseAllocation> Allocations,
         DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
@@ -166,6 +172,30 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> ApproveIfrs18BusinessActivityProfile(
             [FromBody] ApproveIfrs18BusinessActivityProfileRequest request, CancellationToken ct) =>
             Ok(await _ifrs18Presentation.ApproveBusinessActivityDraftAsync(CompanyId, request.ProfileId, UserId, ct));
+
+        [HttpGet("ias7/cash-flow-policies")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIas7CashFlowPolicies(CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct));
+
+        [HttpPost("ias7/cash-flow-policies")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> CreateIas7CashFlowPolicy(
+            [FromBody] SaveIas7CashFlowPolicyRequest request, CancellationToken ct)
+        {
+            var policy = await _ifrs18Presentation.CreateIas7CashFlowPolicyDraftAsync(
+                CompanyId, UserId, request.InterestPaidCategory, request.InterestReceivedCategory,
+                request.DividendsReceivedCategory, request.DividendsPaidCategory,
+                request.EffectiveFrom, request.EffectiveTo, request.Rationale, request.EvidenceReferences, ct);
+            return Ok(policy);
+        }
+
+        [HttpPost("ias7/cash-flow-policies/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIas7CashFlowPolicy(
+            [FromBody] ApproveIas7CashFlowPolicyRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.ApproveIas7CashFlowPolicyDraftAsync(
+                CompanyId, request.PolicyId, UserId, ct));
 
         /// <summary>Returns IFRS 18 category totals and required subtotal calculations for posted GL activity.</summary>
         [HttpGet("ifrs18/profit-or-loss-presentation")]
@@ -703,8 +733,11 @@ namespace ApexERP.API.Controllers
             var ifrs18Presentation = requireIfrs18Profile
                 ? await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct)
                 : null;
+            var ias7Policies = requireIfrs18Profile
+                ? Array.Empty<Ias7CashFlowPolicyRecord>()
+                : await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct);
             var result = await _cashFlow.GetStatementAsync(
-                CompanyId, from, to, ct, ifrs18Presentation, requireIfrs18Profile);
+                CompanyId, from, to, ct, ifrs18Presentation, requireIfrs18Profile, ias7Policies);
             return Ok(result);
         }
 

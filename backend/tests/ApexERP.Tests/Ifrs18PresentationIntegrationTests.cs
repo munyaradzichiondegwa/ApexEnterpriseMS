@@ -602,4 +602,46 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.NotEqual(afterCapitalisation.SourceFingerprint, afterReversal.SourceFingerprint);
     }
 
+    [PostgresFact]
+    public async Task Ias7_cash_flow_policy_requires_evidence_independent_approval_and_non_overlapping_effective_periods()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var otherCompanyId = Guid.NewGuid();
+        var preparer = Guid.NewGuid(); var approver = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "IAS 7 Policy Test Tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = companyId, TenantId = tenantId, Name = "IAS 7 Policy Company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other IAS 7 Policy Company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new Ifrs18PresentationService(context, new AuditService(context));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateIas7CashFlowPolicyDraftAsync(
+            companyId, preparer, "Investing", "Investing", "Investing", "Financing",
+            new DateTime(2026, 1, 1), null, "Invalid interest paid classification.", new[] { "IAS7-INVALID-001" }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateIas7CashFlowPolicyDraftAsync(
+            companyId, preparer, "Operating", "Investing", "Operating", "Financing",
+            new DateTime(2026, 1, 1), null, "Missing supporting evidence reference.", Array.Empty<string>()));
+        var draft = await service.CreateIas7CashFlowPolicyDraftAsync(
+            companyId, preparer, "Operating", "Investing", "Operating", "Financing",
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+            "The entity consistently classifies interest and dividends based on the approved IAS 7 accounting policy.",
+            new[] { "Board-approved accounting policy minute IAS7-2025-12" });
+        Assert.Equal("Draft", draft.Status); Assert.Null(draft.ApprovedBy);
+        Assert.Single(await service.GetIas7CashFlowPoliciesAsync(companyId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApproveIas7CashFlowPolicyDraftAsync(companyId, draft.Id, preparer));
+        var approved = await service.ApproveIas7CashFlowPolicyDraftAsync(companyId, draft.Id, approver);
+        Assert.Equal("Approved", approved.Status); Assert.Equal(approver, approved.ApprovedBy); Assert.NotNull(approved.ApprovedAt);
+        var overlap = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateIas7CashFlowPolicyDraftAsync(
+            companyId, preparer, "Financing", "Investing", "Investing", "Financing",
+            new DateTime(2026, 6, 1), new DateTime(2027, 5, 31),
+            "Attempt an overlapping effective policy.", new[] { "IAS7-OVERLAP-001" }));
+        Assert.Contains("overlaps", overlap.Message, StringComparison.OrdinalIgnoreCase);
+        await using var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId);
+        var otherService = new Ifrs18PresentationService(otherContext, new AuditService(otherContext));
+        Assert.Empty(await otherService.GetIas7CashFlowPoliciesAsync(otherCompanyId));
+    }
+
 }

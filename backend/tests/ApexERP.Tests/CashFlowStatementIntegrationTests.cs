@@ -312,22 +312,58 @@ public sealed class CashFlowStatementIntegrationTests
     }
 
     [Fact]
-    public void IAS7_default_interest_and_dividend_natures_resolve_to_permitted_cash_flow_categories()
+    public void Pre_IFRS18_IAS7_special_natures_fail_closed_without_an_approved_policy()
     {
-        var interestPaid = new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid };
-        var interestReceived = new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived };
-        var dividendsPaid = new GlAccount { Id = Guid.NewGuid(), Code = "3101", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.DividendsPaid };
-        var dividendsReceived = new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived };
+        var accounts = new[]
+        {
+            new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid },
+            new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived },
+            new GlAccount { Id = Guid.NewGuid(), Code = "3101", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.DividendsPaid },
+            new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived }
+        };
+        var result = Ias7CashFlowCategoryResolver.Resolve(accounts, new DateTime(2026, 1, 1), presentation: null);
+        Assert.All(accounts, account => Assert.Equal(CashFlowCategory.NotApplicable, result.Categories[account.Id]));
+        Assert.Equal(4, result.Exceptions.Count);
+        Assert.All(result.Exceptions, exception => Assert.Contains("approved, effective-dated IAS 7 cash-flow policy", exception, StringComparison.OrdinalIgnoreCase));
+    }
 
+    [Fact]
+    public void Pre_IFRS18_IAS7_policy_applies_approved_choices_consistently_to_each_special_nature()
+    {
+        var accounts = new[]
+        {
+            new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid },
+            new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived },
+            new GlAccount { Id = Guid.NewGuid(), Code = "3101", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.DividendsPaid },
+            new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived }
+        };
+        var policy = new Ias7CashFlowPolicyRecord(Guid.NewGuid(), "Operating", "Operating", "Investing", "Financing",
+            new DateTime(2026, 1, 1), null, "Consistent policy supported by approved accounting analysis.",
+            new[] { "IAS7-POLICY-APPROVAL-001" }, "Approved", Guid.NewGuid(), DateTime.UtcNow, Guid.NewGuid(), DateTime.UtcNow);
         var result = Ias7CashFlowCategoryResolver.Resolve(
-            new[] { interestPaid, interestReceived, dividendsPaid, dividendsReceived },
-            new DateTime(2027, 1, 1), presentation: null);
-
-        Assert.Equal(CashFlowCategory.Financing, result.Categories[interestPaid.Id]);
-        Assert.Equal(CashFlowCategory.Investing, result.Categories[interestReceived.Id]);
-        Assert.Equal(CashFlowCategory.Financing, result.Categories[dividendsPaid.Id]);
-        Assert.Equal(CashFlowCategory.Investing, result.Categories[dividendsReceived.Id]);
+            accounts, new DateTime(2026, 6, 30), presentation: null, ias7Policies: new[] { policy });
+        Assert.Equal(CashFlowCategory.Operating, result.Categories[accounts[0].Id]);
+        Assert.Equal(CashFlowCategory.Operating, result.Categories[accounts[1].Id]);
+        Assert.Equal(CashFlowCategory.Financing, result.Categories[accounts[2].Id]);
+        Assert.Equal(CashFlowCategory.Investing, result.Categories[accounts[3].Id]);
         Assert.Empty(result.Exceptions);
+    }
+
+    [Fact]
+    public void Pre_IFRS18_IAS7_policy_ignores_drafts_and_policies_outside_the_effective_date()
+    {
+        var account = new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid };
+        var draft = new Ias7CashFlowPolicyRecord(Guid.NewGuid(), "Operating", "Operating", "Investing", "Financing",
+            new DateTime(2026, 1, 1), null, "Prepared policy awaits independent approval.",
+            new[] { "IAS7-DRAFT-001" }, "Draft", Guid.NewGuid(), DateTime.UtcNow, null, null);
+        var expired = draft with { Status = "Approved", ApprovedBy = Guid.NewGuid(), ApprovedAt = DateTime.UtcNow,
+            EffectiveFrom = new DateTime(2025, 1, 1), EffectiveTo = new DateTime(2025, 12, 31) };
+        var draftResult = Ias7CashFlowCategoryResolver.Resolve(new[] { account }, new DateTime(2026, 6, 30), null, ias7Policies: new[] { draft });
+        var expiredResult = Ias7CashFlowCategoryResolver.Resolve(new[] { account }, new DateTime(2026, 6, 30), null, ias7Policies: new[] { expired });
+        Assert.Equal(CashFlowCategory.NotApplicable, draftResult.Categories[account.Id]);
+        Assert.Equal(CashFlowCategory.NotApplicable, expiredResult.Categories[account.Id]);
+        Assert.NotEmpty(draftResult.Exceptions);
+        Assert.NotEmpty(expiredResult.Exceptions);
     }
 
     [Fact]
@@ -424,7 +460,7 @@ public sealed class CashFlowStatementIntegrationTests
             profile, profile == null ? "No approved profile" : "Approved profile covers the period", "test-fingerprint");
 
     [PostgresFact]
-    public async Task Cash_flow_statement_applies_default_IAS7_interest_and_dividend_classifications()
+    public async Task Cash_flow_statement_applies_approved_pre_IFRS18_IAS7_policy_classifications()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
@@ -446,13 +482,13 @@ public sealed class CashFlowStatementIntegrationTests
             seed.AccountingPeriods.AddRange(
                 new AccountingPeriod
                 {
-                    Id = priorPeriodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
-                    StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+                    Id = priorPeriodId, CompanyId = companyId, Year = 2025, PeriodNo = 12,
+                    StartDate = new DateTime(2025, 12, 1), EndDate = new DateTime(2025, 12, 31)
                 },
                 new AccountingPeriod
                 {
-                    Id = periodId, CompanyId = companyId, Year = 2027, PeriodNo = 1,
-                    StartDate = new DateTime(2027, 1, 1), EndDate = new DateTime(2027, 1, 31)
+                    Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
+                    StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31)
                 });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
@@ -469,27 +505,27 @@ public sealed class CashFlowStatementIntegrationTests
             var opening = new JournalEntry
             {
                 CompanyId = companyId, PeriodId = priorPeriodId, EntryNo = "OPEN-2026",
-                EntryDate = new DateTime(2026, 12, 31), Source = JournalSource.Manual, Status = JournalStatus.Posted
+                EntryDate = new DateTime(2025, 12, 31), Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
             var interestPaid = new JournalEntry
             {
                 CompanyId = companyId, PeriodId = periodId, EntryNo = "INT-P-001",
-                EntryDate = new DateTime(2027, 1, 5), Source = JournalSource.Manual, Status = JournalStatus.Posted
+                EntryDate = new DateTime(2026, 1, 5), Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
             var interestReceived = new JournalEntry
             {
                 CompanyId = companyId, PeriodId = periodId, EntryNo = "INT-R-001",
-                EntryDate = new DateTime(2027, 1, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted
+                EntryDate = new DateTime(2026, 1, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
             var dividendsPaid = new JournalEntry
             {
                 CompanyId = companyId, PeriodId = periodId, EntryNo = "DIV-P-001",
-                EntryDate = new DateTime(2027, 1, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted
+                EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
             var dividendsReceived = new JournalEntry
             {
                 CompanyId = companyId, PeriodId = periodId, EntryNo = "DIV-R-001",
-                EntryDate = new DateTime(2027, 1, 20), Source = JournalSource.Manual, Status = JournalStatus.Posted
+                EntryDate = new DateTime(2026, 1, 20), Source = JournalSource.Manual, Status = JournalStatus.Posted
             };
             seed.JournalEntries.AddRange(opening, interestPaid, interestReceived, dividendsPaid, dividendsReceived);
             seed.JournalLines.AddRange(
@@ -508,7 +544,11 @@ public sealed class CashFlowStatementIntegrationTests
 
         await using var context = db.NewContext(companyId);
         var service = new CashFlowStatementService(context, new ReportingService(context));
-        var result = await service.GetStatementAsync(companyId, new DateTime(2027, 1, 1), new DateTime(2027, 1, 31));
+        var policy = new Ias7CashFlowPolicyRecord(Guid.NewGuid(), "Financing", "Investing", "Investing", "Financing",
+            new DateTime(2026, 1, 1), null, "Consistent entity policy supported by accounting approval.",
+            new[] { "IAS7-APPROVED-2026-001" }, "Approved", Guid.NewGuid(), DateTime.UtcNow, Guid.NewGuid(), DateTime.UtcNow);
+        var result = await service.GetStatementAsync(companyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 1, 31), ias7Policies: new[] { policy });
 
         Assert.Equal(0m, result.NetCashFromOperating);
         Assert.Equal(40m, result.NetCashFromInvesting);

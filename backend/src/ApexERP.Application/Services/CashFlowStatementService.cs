@@ -203,7 +203,8 @@ namespace ApexERP.Application.Services
 
         public async Task<CashFlowStatementResult> GetStatementAsync(
             Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default,
-            Ifrs18ProfitOrLossPresentation? ifrs18Presentation = null, bool requireIfrs18Profile = false)
+            Ifrs18ProfitOrLossPresentation? ifrs18Presentation = null, bool requireIfrs18Profile = false,
+            IReadOnlyList<Ias7CashFlowPolicyRecord>? ias7Policies = null)
         {
             if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
                 throw new ArgumentException("A valid cash-flow reporting period is required.");
@@ -257,7 +258,7 @@ namespace ApexERP.Application.Services
                 if (!cashFlowCategoryResolutions.TryGetValue(key, out var resolution))
                 {
                     resolution = Ias7CashFlowCategoryResolver.Resolve(
-                        accounts, key, ifrs18Presentation, requireIfrs18Profile);
+                        accounts, key, ifrs18Presentation, requireIfrs18Profile, ias7Policies);
                     cashFlowCategoryResolutions[key] = resolution;
                     cashFlowCategoryExceptions.AddRange(resolution.Exceptions);
                 }
@@ -676,10 +677,10 @@ namespace ApexERP.Application.Services
         IReadOnlyList<string> Exceptions);
 
     /// <summary>
-    /// Resolves the IAS 7 special interest/dividend cash-flow natures. Before IFRS 18 (or
-    /// when it is not the reporting framework), the entity's explicit IAS 7 policy defaults
-    /// are used. Under IFRS 18, approved main-business-activity profiles drive the related
-    /// P&L category; IAS 7 policy choices are required when those related items span categories.
+    /// Resolves special interest/dividend cash-flow natures. Before IFRS 18, an independently
+    /// approved, effective-dated IAS 7 policy is mandatory. Under IFRS 18, approved
+    /// main-business-activity profiles drive the related P&amp;L category; a policy choice is
+    /// required when related items span categories.
     /// </summary>
     internal static class Ias7CashFlowCategoryResolver
     {
@@ -704,7 +705,8 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<GlAccount> accounts,
             DateTime asOfDate,
             Ifrs18ProfitOrLossPresentation? presentation,
-            bool requireIfrs18Profile = false)
+            bool requireIfrs18Profile = false,
+            IReadOnlyList<Ias7CashFlowPolicyRecord>? ias7Policies = null)
         {
             var categories = accounts.ToDictionary(account => account.Id, account => account.CashFlowCategory);
             var exceptions = new List<string>();
@@ -743,7 +745,7 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                if (nature == CashFlowCategory.DividendsPaid)
+                if (nature == CashFlowCategory.DividendsPaid && (presentation != null || requireIfrs18Profile))
                 {
                     SetGroupCategory(groupAccounts, CashFlowCategory.Financing);
                     continue;
@@ -757,7 +759,25 @@ namespace ApexERP.Application.Services
                             "requires an IFRS 18 profit-or-loss presentation and approved main-business-activity profile");
                         continue;
                     }
-                    SetGroupCategory(groupAccounts, DefaultCategory(nature));
+                    var applicablePolicies = (ias7Policies ?? Array.Empty<Ias7CashFlowPolicyRecord>())
+                        .Where(policy => policy.Status == "Approved" && policy.ApprovedBy.HasValue && policy.ApprovedAt.HasValue &&
+                            asOfDate.Date >= policy.EffectiveFrom.Date &&
+                            (!policy.EffectiveTo.HasValue || asOfDate.Date <= policy.EffectiveTo.Value.Date))
+                        .ToArray();
+                    if (applicablePolicies.Length != 1)
+                    {
+                        AddException(groupAccounts, applicablePolicies.Length == 0
+                            ? "requires an independently approved, effective-dated IAS 7 cash-flow policy"
+                            : "has overlapping approved IAS 7 cash-flow policies for the reporting date");
+                        continue;
+                    }
+                    var resolvedPolicyCategory = MapPresentationCategory(PolicyChoice(applicablePolicies[0], nature));
+                    if (!resolvedPolicyCategory.HasValue || !IsAllowedPreIfrs18PolicyChoice(nature, resolvedPolicyCategory.Value))
+                    {
+                        AddException(groupAccounts, "has an invalid IAS 7 policy category for its interest/dividend nature");
+                        continue;
+                    }
+                    SetGroupCategory(groupAccounts, resolvedPolicyCategory.Value);
                     continue;
                 }
 
@@ -870,6 +890,7 @@ namespace ApexERP.Application.Services
             category is CashFlowCategory.InterestPaid or CashFlowCategory.InterestReceived or
                 CashFlowCategory.DividendsPaid or CashFlowCategory.DividendsReceived;
 
+        // IFRS 18 default classification for entities without a specified main business activity.
         private static CashFlowCategory DefaultCategory(CashFlowCategory nature) => nature switch
         {
             CashFlowCategory.InterestPaid => CashFlowCategory.Financing,
@@ -877,6 +898,22 @@ namespace ApexERP.Application.Services
             CashFlowCategory.DividendsReceived => CashFlowCategory.Investing,
             CashFlowCategory.DividendsPaid => CashFlowCategory.Financing,
             _ => CashFlowCategory.NotApplicable
+        };
+
+        private static string? PolicyChoice(Ias7CashFlowPolicyRecord policy, CashFlowCategory nature) => nature switch
+        {
+            CashFlowCategory.InterestPaid => policy.InterestPaidCategory,
+            CashFlowCategory.InterestReceived => policy.InterestReceivedCategory,
+            CashFlowCategory.DividendsReceived => policy.DividendsReceivedCategory,
+            CashFlowCategory.DividendsPaid => policy.DividendsPaidCategory,
+            _ => null
+        };
+
+        private static bool IsAllowedPreIfrs18PolicyChoice(CashFlowCategory nature, CashFlowCategory category) => nature switch
+        {
+            CashFlowCategory.InterestPaid or CashFlowCategory.DividendsPaid => category is CashFlowCategory.Operating or CashFlowCategory.Financing,
+            CashFlowCategory.InterestReceived or CashFlowCategory.DividendsReceived => category is CashFlowCategory.Operating or CashFlowCategory.Investing,
+            _ => false
         };
 
         private static string? PolicyChoice(Ifrs18BusinessActivityProfileRecord profile, CashFlowCategory nature) => nature switch

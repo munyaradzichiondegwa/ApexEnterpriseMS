@@ -130,12 +130,19 @@ public sealed class GroupCashFlowStatementService
             .ToDictionary(grouping => grouping.Key, grouping => (IReadOnlyCollection<GlAccount>)grouping.ToList());
         var usesIfrs18 = await UsesIfrs18CashFlowStartAsync(parentCompanyId, periodStart, ct);
         var presentations = new Dictionary<Guid, Ifrs18ProfitOrLossPresentation>();
+        var ias7PoliciesByCompany = new Dictionary<Guid, IReadOnlyList<Ias7CashFlowPolicyRecord>>();
         var ifrs18PresentationService = _ifrs18Presentation;
-        if (usesIfrs18 && ifrs18PresentationService != null)
+        if (ifrs18PresentationService != null)
         {
             foreach (var companyId in companyIds)
-                presentations[companyId] = await ifrs18PresentationService.GetPresentationAsync(
-                    companyId, periodStart.Date, periodEnd.Date, ct);
+            {
+                if (usesIfrs18)
+                    presentations[companyId] = await ifrs18PresentationService.GetPresentationAsync(
+                        companyId, periodStart.Date, periodEnd.Date, ct);
+                else
+                    ias7PoliciesByCompany[companyId] =
+                        await ifrs18PresentationService.GetIas7CashFlowPoliciesAsync(companyId, ct);
+            }
         }
         var cashFlowResolutions = new Dictionary<(Guid CompanyId, DateTime Date), CashFlowCategoryResolution>();
         var cashFlowClassificationExceptions = new List<string>();
@@ -147,7 +154,8 @@ public sealed class GroupCashFlowStatementService
                 var companyAccounts = accountsByCompany.GetValueOrDefault(companyId) ?? Array.Empty<GlAccount>();
                 var presentation = presentations.GetValueOrDefault(companyId);
                 resolution = Ias7CashFlowCategoryResolver.Resolve(companyAccounts, date.Date, presentation,
-                    requireIfrs18Profile: usesIfrs18 && presentation == null);
+                    requireIfrs18Profile: usesIfrs18 && presentation == null,
+                    ias7Policies: ias7PoliciesByCompany.GetValueOrDefault(companyId));
                 cashFlowResolutions[key] = resolution;
                 cashFlowClassificationExceptions.AddRange(resolution.Exceptions.Select(message =>
                     $"{companies[companyId].Name}: {message}"));

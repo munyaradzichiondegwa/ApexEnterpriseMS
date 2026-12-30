@@ -55,6 +55,13 @@ type ExpenseMapping = {
   approvedBy: string | null;
   approvedAt: string | null;
 };
+type Ias7CashFlowPolicy = {
+  id: string; interestPaidCategory: string; interestReceivedCategory: string;
+  dividendsReceivedCategory: string; dividendsPaidCategory: string;
+  effectiveFrom: string; effectiveTo: string | null; rationale: string;
+  evidenceReferences: string[]; status: string; preparedBy: string;
+  approvedBy: string | null; approvedAt: string | null;
+};
 
 const PRIMARY_CATEGORIES = [
   { value: "Operating", label: "Operating" },
@@ -89,6 +96,15 @@ export default function Ifrs18OperatingExpensesPage() {
   const [dividendsReceivedCashFlowCategory, setDividendsReceivedCashFlowCategory] = useState("");
   const [mappings, setMappings] = useState<ExpenseMapping[]>([]);
   const [policies, setPolicies] = useState<ExpensePolicy[]>([]);
+  const [ias7Policies, setIas7Policies] = useState<Ias7CashFlowPolicy[]>([]);
+  const [ias7InterestPaid, setIas7InterestPaid] = useState("Financing");
+  const [ias7InterestReceived, setIas7InterestReceived] = useState("Investing");
+  const [ias7DividendsReceived, setIas7DividendsReceived] = useState("Investing");
+  const [ias7DividendsPaid, setIas7DividendsPaid] = useState("Financing");
+  const [ias7EffectiveFrom, setIas7EffectiveFrom] = useState("2026-01-01");
+  const [ias7EffectiveTo, setIas7EffectiveTo] = useState("");
+  const [ias7Rationale, setIas7Rationale] = useState("");
+  const [ias7Evidence, setIas7Evidence] = useState("");
   const [policyRationale, setPolicyRationale] = useState("");
   const [allocations, setAllocations] = useState<Record<string, Allocation>>({});
   const [basis, setBasis] = useState<Basis>("Function");
@@ -124,16 +140,18 @@ export default function Ifrs18OperatingExpensesPage() {
     setLoading(true);
     setError(null);
     try {
-      const [primaryResult, mappingsResult, policiesResult, profilesResult] = await Promise.all([
+      const [primaryResult, mappingsResult, policiesResult, profilesResult, ias7PoliciesResult] = await Promise.all([
         api.get(`/reports/ifrs18/presentation-mappings?asOf=${effectiveFrom}`),
         api.get("/reports/ifrs18/operating-expense-mappings"),
         api.get("/reports/ifrs18/operating-expense-policies"),
-        api.get("/reports/ifrs18/business-activities")
+        api.get("/reports/ifrs18/business-activities"),
+        api.get("/reports/ias7/cash-flow-policies")
       ]);
       const primaryRows = primaryResult.data as PrimaryMapping[];
       const expenseRows = mappingsResult.data as ExpenseMapping[];
       const policyRows = policiesResult.data as ExpensePolicy[];
       const profileRows = profilesResult.data as BusinessActivityProfile[];
+      setIas7Policies(ias7PoliciesResult.data as Ias7CashFlowPolicy[]);
       setPrimary(primaryRows);
       setPrimaryCategories(Object.fromEntries(primaryRows.map(x => [x.accountId, x.category ?? ""])));
       setActivityProfiles(profileRows);
@@ -209,6 +227,32 @@ export default function Ifrs18OperatingExpensesPage() {
       await api.post("/reports/ifrs18/business-activities/approve", { profileId });
       setNotice("Main-business-activity assessment independently approved.");
       await loadAll();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setSaving(false); }
+  }
+
+  async function saveIas7Policy(event: FormEvent) {
+    event.preventDefault(); setSaving(true); setError(null); setNotice(null);
+    try {
+      const evidenceReferences = ias7Evidence.split(/[\n,;]/).map(x => x.trim()).filter(Boolean);
+      if (evidenceReferences.length === 0) throw new Error("Provide at least one accounting-policy evidence reference.");
+      await api.post("/reports/ias7/cash-flow-policies", {
+        interestPaidCategory: ias7InterestPaid, interestReceivedCategory: ias7InterestReceived,
+        dividendsReceivedCategory: ias7DividendsReceived, dividendsPaidCategory: ias7DividendsPaid,
+        effectiveFrom: ias7EffectiveFrom, effectiveTo: ias7EffectiveTo || null,
+        rationale: ias7Rationale, evidenceReferences
+      });
+      setNotice("IAS 7 cash-flow policy draft saved. It will not affect statements until independently approved.");
+      setIas7Rationale(""); setIas7Evidence(""); await loadAll();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setSaving(false); }
+  }
+
+  async function approveIas7Policy(policyId: string) {
+    setSaving(true); setError(null); setNotice(null);
+    try {
+      await api.post("/reports/ias7/cash-flow-policies/approve", { policyId });
+      setNotice("IAS 7 cash-flow policy independently approved."); await loadAll();
     } catch (e) { setError(extractErrorMessage(e)); }
     finally { setSaving(false); }
   }
@@ -354,6 +398,38 @@ export default function Ifrs18OperatingExpensesPage() {
 
       {error && <div className="rounded border border-red-300 bg-red-50 text-red-800 p-3 mb-4">{error}</div>}
       {notice && <div className="rounded border border-emerald-300 bg-emerald-50 text-emerald-800 p-3 mb-4">{notice}</div>}
+
+      <form className="card mb-5" onSubmit={saveIas7Policy}>
+        <h2 className="font-semibold mb-1">IAS 7 interest and dividend cash-flow policy</h2>
+        <p className="text-sm text-slate-600 mb-3">For reporting periods before IFRS 18 applies, record the entity's consistent IAS 7 classification choices. A prepared policy is not used until approved by a different user.</p>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <label className="text-sm">Interest paid<select className="input w-full mt-1" value={ias7InterestPaid} onChange={e => setIas7InterestPaid(e.target.value)}><option value="Operating">Operating</option><option value="Financing">Financing</option></select></label>
+          <label className="text-sm">Interest received<select className="input w-full mt-1" value={ias7InterestReceived} onChange={e => setIas7InterestReceived(e.target.value)}><option value="Operating">Operating</option><option value="Investing">Investing</option></select></label>
+          <label className="text-sm">Dividends received<select className="input w-full mt-1" value={ias7DividendsReceived} onChange={e => setIas7DividendsReceived(e.target.value)}><option value="Operating">Operating</option><option value="Investing">Investing</option></select></label>
+          <label className="text-sm">Dividends paid<select className="input w-full mt-1" value={ias7DividendsPaid} onChange={e => setIas7DividendsPaid(e.target.value)}><option value="Operating">Operating</option><option value="Financing">Financing</option></select></label>
+          <label className="text-sm">Effective from<input className="input w-full mt-1" type="date" value={ias7EffectiveFrom} onChange={e => setIas7EffectiveFrom(e.target.value)} required /></label>
+          <label className="text-sm">Effective to (optional)<input className="input w-full mt-1" type="date" value={ias7EffectiveTo} onChange={e => setIas7EffectiveTo(e.target.value)} /></label>
+          <label className="text-sm md:col-span-2">Policy rationale<textarea className="input w-full mt-1 min-h-20" value={ias7Rationale} onChange={e => setIas7Rationale(e.target.value)} minLength={10} maxLength={2000} required /></label>
+          <label className="text-sm md:col-span-4">Evidence references<textarea className="input w-full mt-1 min-h-16" value={ias7Evidence} onChange={e => setIas7Evidence(e.target.value)} placeholder="Board-approved policy, accounting memo or approval reference; separate entries with commas or new lines." required /></label>
+        </div>
+        <div className="mt-3 flex justify-end"><button className="btn-primary" type="submit" disabled={saving || !ias7EffectiveFrom || (ias7EffectiveTo !== "" && ias7EffectiveTo < ias7EffectiveFrom)}>{saving ? "Saving…" : "Prepare IAS 7 policy"}</button></div>
+      </form>
+
+      <div className="card mb-5">
+        <h2 className="font-semibold mb-3">IAS 7 policy approval register</h2>
+        <div className="overflow-x-auto"><table className="table-base">
+          <thead><tr><th>Effective period</th><th>Interest paid</th><th>Interest received</th><th>Dividends received</th><th>Dividends paid</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            {ias7Policies.map(policy => <tr key={policy.id}>
+              <td>{policy.effectiveFrom.slice(0, 10)} to {policy.effectiveTo?.slice(0, 10) ?? "open"}</td>
+              <td>{policy.interestPaidCategory}</td><td>{policy.interestReceivedCategory}</td><td>{policy.dividendsReceivedCategory}</td><td>{policy.dividendsPaidCategory}</td>
+              <td>{policy.status}</td><td>{policy.status === "Draft" ? <button className="btn-secondary" type="button" onClick={() => void approveIas7Policy(policy.id)} disabled={saving}>Approve</button> : policy.approvedBy ? "Approved" : "—"}</td>
+            </tr>)}
+            {ias7Policies.length === 0 && <tr><td colSpan={7} className="text-slate-500">No IAS 7 cash-flow policies have been prepared.</td></tr>}
+          </tbody>
+        </table></div>
+        <p className="text-xs text-slate-500 mt-3">The API enforces permitted categories, effective-period overlap rules, company scope, evidence references and preparer/approver separation. Reports fail closed when a pre-IFRS 18 period has no effective approved policy.</p>
+      </div>
 
       <div className="card mb-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
