@@ -779,7 +779,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         var grant = await grants.CreateGrantAsync(companyId, "GRANT-DEFAULT-001",
             "Donor-currency default", donorId, 1000m, null,
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), 0m,
-            new Dictionary<Guid, decimal>(), false, userId);
+            "{}", false);
         Assert.Equal("ZWG", grant.Currency);
 
         var subAward = await grants.CreateSubAwardAsync(companyId, grant.Id,
