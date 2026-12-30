@@ -24,10 +24,25 @@ namespace ApexERP.Application.Services
             _publicSector = publicSector;
         }
 
-        public async Task<ApInvoice> CreateInvoiceAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
+        public Task<ApInvoice> CreateInvoiceAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
             string currency, decimal exchangeRate, IEnumerable<ApInvoiceLineRequest> lineRequests,
             Guid? fundCentreId = null, Guid? grantId = null, Guid? commitmentId = null, CancellationToken ct = default,
             string? supplierInvoiceNo = null, Guid? purchaseOrderId = null)
+        {
+            // Hold the shared accounting-configuration lock before reading any source document.
+            // Currency/fiscal-year changes use this same lock and recheck the full source inventory.
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateInvoiceCoreAsync(companyId, supplierId, invoiceDate, currency, exchangeRate,
+                    lineRequests, fundCentreId, grantId, commitmentId, token, supplierInvoiceNo, purchaseOrderId);
+            }, ct);
+        }
+
+        private async Task<ApInvoice> CreateInvoiceCoreAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
+            string currency, decimal exchangeRate, IEnumerable<ApInvoiceLineRequest> lineRequests,
+            Guid? fundCentreId, Guid? grantId, Guid? commitmentId, CancellationToken ct,
+            string? supplierInvoiceNo, Guid? purchaseOrderId) 
         {
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
