@@ -174,6 +174,32 @@ public sealed class ConsolidationIntercompanyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Consolidation_fails_closed_on_a_reversal_pointer_without_a_reversed_source()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        await using (var seed = db.NewContext(group.ParentId, tenantId: group.TenantId))
+        {
+            var original = await seed.JournalEntries.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyAId && x.EntryNo == "JE-IC-SELL");
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                CompanyId = group.CompanyAId, EntryNo = "JE-IC-SELL-BAD-REVERSAL",
+                Description = "Malformed reversal pointer", EntryDate = new DateTime(2026, 1, 16),
+                PeriodId = original.PeriodId, Source = original.Source, Reference = original.Reference,
+                Status = JournalStatus.Posted, ReversalOfId = original.Id
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var service = new ConsolidationService(context, new ReportingService(context), new GroupScopeService(context));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ConsolidateAsync(group.ParentId, new DateTime(2026, 1, 31)));
+        Assert.Contains("journal reversal", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
     public async Task Intercompany_netting_uses_the_payers_supplier_ap_and_payeers_sender_ar_controls_atomically()
     {
         await using var db = await TestDb.CreateAsync();
