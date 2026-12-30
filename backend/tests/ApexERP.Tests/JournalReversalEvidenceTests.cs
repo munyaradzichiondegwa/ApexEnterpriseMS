@@ -1,0 +1,76 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Entities;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class JournalReversalEvidenceTests
+{
+    private static (JournalEntry Original, JournalEntry Reversal) Pair(bool mixed)
+    {
+        var company = Guid.NewGuid();
+        var original = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = company, Source = JournalSource.AP,
+            Reference = "SETTLEMENT", EntryDate = new DateTime(2026, 12, 10),
+            Status = JournalStatus.Reversed
+        };
+        var account = Guid.NewGuid();
+        var project = Guid.NewGuid();
+        original.Lines = new List<JournalLine>
+        {
+            new() { GlAccountId = account, Debit = 100m, BaseDebit = 120m, Currency = "USD", ExchangeRate = 1.2m, ProjectId = project },
+            new() { GlAccountId = Guid.NewGuid(), Credit = 100m, BaseCredit = 120m, Currency = "USD", ExchangeRate = 1.2m, ProjectId = project }
+        };
+        if (mixed)
+        {
+            original.Lines[1].Credit = 120m;
+            original.Lines[1].Currency = "EUR";
+            original.Lines[1].ExchangeRate = 1m;
+        }
+        var reversal = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = company, Source = original.Source,
+            Reference = original.Reference, EntryDate = original.EntryDate.AddDays(1),
+            Status = JournalStatus.Posted, ReversalOfId = original.Id,
+            Lines = original.Lines.Select(x => new JournalLine
+            {
+                GlAccountId = x.GlAccountId, Debit = x.Credit, Credit = x.Debit,
+                BaseDebit = x.BaseCredit, BaseCredit = x.BaseDebit, Currency = x.Currency,
+                ExchangeRate = x.ExchangeRate, ProjectId = x.ProjectId
+            }).ToList()
+        };
+        return (original, reversal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Exact_reversal_accepts_balanced_single_and_mixed_currency_journals(bool mixed)
+    {
+        var (original, reversal) = Pair(mixed);
+        Assert.True(ReconciliationService.JournalReversesExactly(original, reversal));
+        reversal.Lines[0].ProjectId = Guid.NewGuid();
+        Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
+    }
+
+    [Fact]
+    public void Backdated_or_wrong_company_reversal_is_not_evidence()
+    {
+        var (original, reversal) = Pair(true);
+        reversal.EntryDate = original.EntryDate.AddDays(-1);
+        Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
+        reversal.EntryDate = original.EntryDate;
+        reversal.CompanyId = Guid.NewGuid();
+        Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
+    }
+
+    [Fact]
+    public void Mixed_currency_reversal_requires_functional_balance()
+    {
+        var (original, reversal) = Pair(true);
+        original.Lines[1].BaseCredit = 119m;
+        reversal.Lines[1].BaseDebit = 119m;
+        Assert.False(ReconciliationService.JournalReversesExactly(original, reversal));
+    }
+}
