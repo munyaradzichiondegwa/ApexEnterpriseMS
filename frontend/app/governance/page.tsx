@@ -5,6 +5,7 @@ import AppShell from "@/components/AppShell";
 import { UserSelect } from "@/components/Pickers";
 import { Badge, DataTable, Loading, Notice, PageHeader, Panel, Section, Tabs, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtMoney, splitCsv, today } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 
@@ -33,6 +34,7 @@ export default function GovernancePage() {
 }
 
 function Matrix() {
+  const { user } = useAuth();
   const [type, setType] = useState("JournalEntry");
   const { data, loading, reload } = useLoad<Row[]>(`/controls/approval-matrix/${type}`, []);
   const act = useAction();
@@ -45,7 +47,7 @@ function Matrix() {
         <div className="max-w-sm mb-4"><label className="label" htmlFor="m-type">Applies to</label>
           <select id="m-type" className="input" value={type} onChange={(e) => setType(e.target.value)}>{ENTITY_TYPES.map((t) => <option key={t}>{t}</option>)}</select></div>
         <div className="mb-4">{loading ? <Loading what="limits" /> : <DataTable caption="Current approval limits" rowKey={(r) => String(r.upToAmount)} rows={data} empty="No limits set for this type." columns={[
-          { header: "Up to", align: "right", cell: (r) => (r.upToAmount > 1e12 ? "No limit" : fmtMoney(r.upToAmount)), csv: (r) => r.upToAmount }, { header: "Approver role", cell: (r) => r.requiredRoleName }, { header: "SLA (hours)", align: "right", cell: (r) => r.slaHours }]} />}</div>
+          { header: "Up to", align: "right", cell: (r) => (r.upToAmount > 1e12 ? "No limit" : fmtMoney(r.upToAmount, user?.functionalCurrency)), csv: (r) => r.upToAmount }, { header: "Approver role", cell: (r) => r.requiredRoleName }, { header: "SLA (hours)", align: "right", cell: (r) => r.slaHours }]} />}</div>
         <label className="label" htmlFor="m-text">New limits (one per line: amount=Role name)</label>
         <textarea id="m-text" className="input font-mono text-sm" rows={5} value={text} onChange={(e) => setText(e.target.value)} />
         <button className="btn-primary mt-3" disabled={act.busy} onClick={() => act.run(async () => { await api.put(`/controls/approval-matrix/${type}`, { tiers: parse() }); await reload(); }, "Approval limits replaced.")}>Replace limits</button>
@@ -55,6 +57,7 @@ function Matrix() {
 }
 
 function Delegation() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/controls/delegations", []);
   const act = useAction();
   const [f, setF] = useState({ delegate: "", entity: "", max: "", from: today(), to: today(), reason: "", emergency: false });
@@ -75,7 +78,7 @@ function Delegation() {
       </Section>
       <Section title="Delegations">
         {loading ? <Loading what="delegations" /> : <DataTable caption="Delegations" exportName="delegations" rowKey={(r) => r.id} rows={data} columns={[
-          { header: "Delegate", cell: (r) => r.delegateUserId }, { header: "Applies to", cell: (r) => r.entityType ?? "Everything" }, { header: "Limit", align: "right", cell: (r) => (r.maxAmount ? fmtMoney(r.maxAmount) : "None"), csv: (r) => r.maxAmount ?? "" },
+          { header: "Delegate", cell: (r) => r.delegateUserId }, { header: "Applies to", cell: (r) => r.entityType ?? "Everything" }, { header: "Limit", align: "right", cell: (r) => (r.maxAmount ? fmtMoney(r.maxAmount, user?.functionalCurrency) : "None"), csv: (r) => r.maxAmount ?? "" },
           { header: "Valid", cell: (r) => `${fmtDate(r.validFrom)} to ${fmtDate(r.validTo)}`, csv: (r) => `${fmtDate(r.validFrom)} to ${fmtDate(r.validTo)}` },
           { header: "Kind", cell: (r) => (r.isEmergency ? <Badge text="High" /> : "Normal"), csv: (r) => (r.isEmergency ? "Emergency" : "Normal") },
           { header: "Status", cell: (r) => (r.revokedAt ? "Revoked" : new Date(r.validTo) < new Date() ? "Expired" : "Active") },
@@ -113,6 +116,7 @@ function Sod() {
 }
 
 function Thresholds() {
+  const { user } = useAuth();
   const mat = useLoad<Row[]>("/controls/materiality", []);
   const act = useAction();
   const [m, setM] = useState({ medium: "1000", high: "10000", critical: "100000" });
@@ -129,7 +133,7 @@ function Thresholds() {
           <button className="btn-primary" disabled={act.busy}>Propose</button>
         </form>
         <DataTable caption="Materiality versions" rowKey={(r) => r.id} rows={mat.data} columns={[
-          { header: "Version", align: "right", cell: (r) => r.version }, { header: "Medium", align: "right", cell: (r) => fmtMoney(r.mediumThreshold) }, { header: "High", align: "right", cell: (r) => fmtMoney(r.highThreshold) }, { header: "Critical", align: "right", cell: (r) => fmtMoney(r.criticalThreshold) },
+          { header: "Version", align: "right", cell: (r) => r.version }, { header: "Medium", align: "right", cell: (r) => fmtMoney(r.mediumThreshold, user?.functionalCurrency) }, { header: "High", align: "right", cell: (r) => fmtMoney(r.highThreshold, user?.functionalCurrency) }, { header: "Critical", align: "right", cell: (r) => fmtMoney(r.criticalThreshold, user?.functionalCurrency) },
           { header: "Status", cell: (r) => <Badge text={r.isActive ? "Active" : "Pending"} /> }, { header: "Action", cell: (r) => !r.isActive ? <button className="btn-primary text-xs" onClick={() => act.run(async () => { await api.post(`/controls/materiality/${r.id}/approve`); await mat.reload(); }, "Approved and now in force.")}>Approve</button> : null }]} />
       </Section>
       <Section title="Accounting policy versions" description="Records which policy applied from when (depreciation, revenue recognition, credit-loss rates). Reports can then be reproduced exactly as they were issued.">
@@ -148,6 +152,7 @@ function Thresholds() {
 }
 
 function Rates() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/controls/statutory-rates", []);
   const act = useAction();
   const [f, setF] = useState({ code: "NSSA_EMPLOYEE", rate: "", ceiling: "", from: today(), source: "" });
@@ -164,7 +169,7 @@ function Rates() {
           <div className="md:col-span-5"><button className="btn-primary" disabled={act.busy}>Propose</button></div>
         </form>
         {loading ? <Loading what="rates" /> : <DataTable caption="Statutory rates" exportName="statutory-rates" rowKey={(r) => r.id} rows={data} columns={[
-          { header: "Rate", cell: (r) => r.code }, { header: "%", align: "right", cell: (r) => r.ratePct }, { header: "Ceiling", align: "right", cell: (r) => (r.ceiling ? fmtMoney(r.ceiling) : "None"), csv: (r) => r.ceiling ?? "" },
+          { header: "Rate", cell: (r) => r.code }, { header: "%", align: "right", cell: (r) => r.ratePct }, { header: "Ceiling", align: "right", cell: (r) => (r.ceiling ? fmtMoney(r.ceiling, user?.functionalCurrency) : "None"), csv: (r) => r.ceiling ?? "" },
           { header: "From", cell: (r) => fmtDate(r.effectiveFrom) }, { header: "To", cell: (r) => (r.effectiveTo ? fmtDate(r.effectiveTo) : "Open") }, { header: "Source", cell: (r) => r.sourceReference },
           { header: "Status", cell: (r) => <Badge text={r.approvedBy ? "Approved" : "Pending"} /> }, { header: "Action", cell: (r) => !r.approvedBy ? <button className="btn-primary text-xs" onClick={() => act.run(async () => { await api.post(`/controls/statutory-rates/${r.id}/approve`); await reload(); }, "Approved.")}>Approve</button> : null }]} />}
       </Section>
