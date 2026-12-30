@@ -256,6 +256,10 @@ public sealed partial class FrameworkAccountingRuleService
                 await GroupFinancialStatementPackService.RequireScheduleMovementLedgerBalancesAsync(
                     _db, company, item.Draft.Start, item.Draft.End, item.Draft.Kind,
                     item.Draft.Payload, movementBasis, token);
+                if (item.Draft.Kind == "income-tax")
+                    await GroupFinancialStatementPackService.RequireIncomeTaxCashCounterpartEvidenceAsync(
+                        _db, company, item.Draft.Start, item.Draft.End,
+                        item.Draft.Payload, movementBasis, token);
             }
             if (next == "Published")
             {
