@@ -53,16 +53,17 @@ function BankCertification() {
       </Section>
       <Section title="Bank reconciliations">
         {loading ? <Loading what="reconciliations" /> : <DataTable caption="Bank reconciliations" exportName="bank-reconciliations" rowKey={(r) => r.id} rows={data} columns={[
-          { header: "Statement date", cell: (r) => fmtDate(r.statementDate), csv: (r) => fmtDate(r.statementDate) }, { header: "Statement", align: "right", cell: (r) => fmtMoney(r.statementBalance), csv: (r) => r.statementBalance },
-          { header: "Book", align: "right", cell: (r) => fmtMoney(r.bookBalance), csv: (r) => r.bookBalance }, { header: "Unmatched items", align: "right", cell: (r) => fmtMoney(r.unreconciledItemsTotal), csv: (r) => r.unreconciledItemsTotal },
-          { header: "Difference", align: "right", cell: (r) => fmtMoney(r.difference), csv: (r) => r.difference }, { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
-          { header: "Action", cell: (r) => canCertify && r.status === "Draft" ? <button className="btn-primary text-xs" onClick={() => { const n = Math.abs(r.difference) > 0.005 ? window.prompt(`Unexplained difference of ${fmtMoney(r.difference)}. Reviewer's explanation:`) : ""; if (n !== null) act.run(async () => { await api.post(`/controls/ops/bank-reconciliations/${r.id}/certify`, { reviewerNotes: n || null }); await reload(); }, "Certified."); }}>Certify</button> : null }]} />}
+          { header: "Statement date", cell: (r) => fmtDate(r.statementDate), csv: (r) => fmtDate(r.statementDate) }, { header: "Statement", align: "right", cell: (r) => fmtMoney(r.statementBalance, r.currency ?? r.bankAccount?.currency ?? user?.functionalCurrency), csv: (r) => r.statementBalance },
+          { header: "Book", align: "right", cell: (r) => fmtMoney(r.bookBalance, r.currency ?? r.bankAccount?.currency ?? user?.functionalCurrency), csv: (r) => r.bookBalance }, { header: "Unmatched items", align: "right", cell: (r) => fmtMoney(r.unreconciledItemsTotal, r.currency ?? r.bankAccount?.currency ?? user?.functionalCurrency), csv: (r) => r.unreconciledItemsTotal },
+          { header: "Difference", align: "right", cell: (r) => fmtMoney(r.difference, r.currency ?? r.bankAccount?.currency ?? user?.functionalCurrency), csv: (r) => r.difference }, { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
+          { header: "Action", cell: (r) => canCertify && r.status === "Draft" ? <button className="btn-primary text-xs" onClick={() => { const n = Math.abs(r.difference) > 0.005 ? window.prompt(`Unexplained difference of ${fmtMoney(r.difference, r.currency ?? r.bankAccount?.currency ?? user?.functionalCurrency)}. Reviewer's explanation:`) : ""; if (n !== null) act.run(async () => { await api.post(`/controls/ops/bank-reconciliations/${r.id}/certify`, { reviewerNotes: n || null }); await reload(); }, "Certified."); }}>Certify</button> : null }]} />}
       </Section>
     </>
   );
 }
 
 function PettyCash() {
+  const { user } = useAuth();
   const { user } = useAuth();
   const canApprove = hasPermission(user?.permissions, "controls.approve");
   const funds = useLoad<Row[]>("/controls/ops/petty-cash/funds", []);
@@ -81,7 +82,7 @@ function PettyCash() {
           <TextField label="Float (imprest)" type="number" step="0.01" min="0.01" required value={fund.imprest} onChange={(e) => setFund({ ...fund, imprest: e.target.value })} />
           <button className="btn-primary" disabled={act.busy}>Create fund</button>
         </form>
-        <DataTable caption="Petty cash funds" rowKey={(r) => r.id} rows={funds.data} columns={[{ header: "Fund", cell: (r) => r.name }, { header: "Float", align: "right", cell: (r) => fmtMoney(r.imprestAmount) },
+        <DataTable caption="Petty cash funds" rowKey={(r) => r.id} rows={funds.data} columns={[{ header: "Fund", cell: (r) => r.name }, { header: "Float", align: "right", cell: (r) => fmtMoney(r.imprestAmount, user?.functionalCurrency) },
           { header: "Action", cell: (r) => canApprove ? <button className="btn-secondary text-xs" onClick={() => { const bank = window.prompt("Bank GL account id to draw the top-up from:"); if (bank) act.run(async () => { await api.post(`/controls/ops/petty-cash/funds/${r.id}/replenish`, { bankGlAccountId: bank }); await reload(); }, "Fund replenished to its float."); }}>Replenish</button> : null }]} />
       </Section>
       <Section title="Vouchers">
@@ -94,7 +95,7 @@ function PettyCash() {
           <div className="md:col-span-5"><button className="btn-primary" disabled={act.busy}>Raise voucher</button></div>
         </form>
         <DataTable caption="Petty cash vouchers" exportName="petty-cash-vouchers" rowKey={(r) => r.id} rows={vouchers.data} columns={[
-          { header: "Date", cell: (r) => fmtDate(r.voucherDate), csv: (r) => fmtDate(r.voucherDate) }, { header: "Description", cell: (r) => r.description }, { header: "Amount", align: "right", cell: (r) => fmtMoney(r.amount), csv: (r) => r.amount },
+          { header: "Date", cell: (r) => fmtDate(r.voucherDate), csv: (r) => fmtDate(r.voucherDate) }, { header: "Description", cell: (r) => r.description }, { header: "Amount", align: "right", cell: (r) => fmtMoney(r.amount, r.currency ?? user?.functionalCurrency), csv: (r) => r.amount },
           { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
           { header: "Action", cell: (r) => canApprove && r.status === "Draft" ? <button className="btn-primary text-xs" onClick={() => act.run(async () => { await api.post(`/controls/ops/petty-cash/vouchers/${r.id}/approve`); await reload(); }, "Approved and posted.")}>Approve and post</button> : null }]} />
       </Section>
@@ -103,6 +104,7 @@ function PettyCash() {
 }
 
 function Forecast() {
+  const { user } = useAuth();
   const [weeks, setWeeks] = useState("13");
   const { data, loading, error } = useLoad<Row | null>(`/controls/ops/cash-forecast?weeks=${encodeURIComponent(weeks)}`, null);
   return (
@@ -112,12 +114,12 @@ function Forecast() {
       {loading || !data ? <Loading what="forecast" /> : (
         <>
           <div className="grid sm:grid-cols-3 gap-4 mb-4">
-            <Stat label="Opening cash" value={fmtMoney(data.openingCash)} />
-            <Stat label="Lowest closing balance" value={fmtMoney(data.lowestClosing)} tone={data.lowestClosing < 0 ? "bad" : "good"} hint={data.lowestClosing < 0 ? "Cash is forecast to run out." : "Stays positive."} />
+            <Stat label="Opening cash" value={fmtMoney(data.openingCash, data.currency ?? user?.functionalCurrency)} />
+            <Stat label="Lowest closing balance" value={fmtMoney(data.lowestClosing, data.currency ?? user?.functionalCurrency)} tone={data.lowestClosing < 0 ? "bad" : "good"} hint={data.lowestClosing < 0 ? "Cash is forecast to run out." : "Stays positive."} />
           </div>
           <DataTable caption="Weekly cash forecast" exportName="cash-forecast" rowKey={(r) => String(r.week)} rows={(data.weeks ?? []) as Row[]} columns={[
-            { header: "Week", cell: (r) => r.week }, { header: "Receipts", align: "right", cell: (r) => fmtMoney(r.inflow), csv: (r) => r.inflow }, { header: "Payments", align: "right", cell: (r) => fmtMoney(r.outflow), csv: (r) => r.outflow },
-            { header: "Net", align: "right", cell: (r) => fmtMoney(r.net), csv: (r) => r.net }, { header: "Closing", align: "right", cell: (r) => fmtMoney(r.closing), csv: (r) => r.closing }]} />
+            { header: "Week", cell: (r) => r.week }, { header: "Receipts", align: "right", cell: (r) => fmtMoney(r.inflow, r.currency ?? data.currency ?? user?.functionalCurrency), csv: (r) => r.inflow }, { header: "Payments", align: "right", cell: (r) => fmtMoney(r.outflow, r.currency ?? data.currency ?? user?.functionalCurrency), csv: (r) => r.outflow },
+            { header: "Net", align: "right", cell: (r) => fmtMoney(r.net, r.currency ?? data.currency ?? user?.functionalCurrency), csv: (r) => r.net }, { header: "Closing", align: "right", cell: (r) => fmtMoney(r.closing, r.currency ?? data.currency ?? user?.functionalCurrency), csv: (r) => r.closing }]} />
         </>)}
     </Section>
   );
