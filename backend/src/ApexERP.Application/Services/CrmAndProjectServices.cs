@@ -497,7 +497,7 @@ namespace ApexERP.Application.Services
         }
 
         public async Task<ProjectMilestone> CreateMilestoneAsync(Guid companyId, Guid projectId,
-            string name, string? description, DateTime dueDate, decimal amount, string currency,
+            string name, string? description, DateTime dueDate, decimal amount, string? currency,
             decimal exchangeRate, Guid revenueAccountId, Guid arControlAccountId,
             Guid vatControlAccountId, Guid vatOutputAccountId, Guid? taxCodeId,
             Guid preparedBy, CancellationToken ct = default)
@@ -508,6 +508,12 @@ namespace ApexERP.Application.Services
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var companyCurrency = await _db.Companies.Where(c => c.Id == companyId)
+                    .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                currency = (string.IsNullOrWhiteSpace(currency) ? companyCurrency : currency)?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(currency) || currency.Length != 3 ||
+                    currency.Any(ch => ch < 'A' || ch > 'Z'))
+                    throw new InvalidOperationException("Project milestone currency must be a valid company functional or explicitly selected ISO currency.");
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-milestone:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
