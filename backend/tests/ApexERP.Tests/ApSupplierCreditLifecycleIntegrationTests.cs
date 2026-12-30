@@ -1063,7 +1063,9 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         var reversedInvoice = await ap.ReverseInvoiceAsync(f.CompanyId, f.ApInvoiceId,
             new DateTime(2026, 12, 14), "Reverse source invoice after credit note reversal", Guid.NewGuid());
         Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
-        Assert.Equal(new DateTime(2026, 12, 14), reversedInvoice.ReversedAtUtc!.Value.Date);
+        var invoiceReversalJournal = await ctx.JournalEntries.SingleAsync(x =>
+            x.Id == reversedInvoice.ReversalJournalEntryId);
+        Assert.Equal(new DateTime(2026, 12, 14), invoiceReversalJournal.EntryDate.Date);
     }
 
     [PostgresFact]
