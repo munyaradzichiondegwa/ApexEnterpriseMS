@@ -521,18 +521,19 @@ namespace ApexERP.Application.Services
                     sourceInvoiceJournal.Status is JournalStatus.Posted or JournalStatus.Reversed;
                 if (sourceInvoiceValid)
                 {
+                    var sourceInvoiceJournalEvidence = sourceInvoiceJournal!;
                     var sourceInvoiceReversals =
-                        directReversalsByOriginal.GetValueOrDefault(sourceInvoiceJournal!.Id) ??
+                        directReversalsByOriginal.GetValueOrDefault(sourceInvoiceJournalEvidence.Id) ??
                         new List<JournalEntry>();
-                    sourceInvoiceValid = sourceInvoiceJournal.Status == JournalStatus.Posted
+                    sourceInvoiceValid = sourceInvoiceJournalEvidence.Status == JournalStatus.Posted
                         ? sourceInvoiceReversals.Count == 0
                         : sourceInvoiceReversals.Count == 1 &&
                             sourceInvoiceReversals[0].Status == JournalStatus.Posted &&
-                            sourceInvoiceReversals[0].ReversalOfId == sourceInvoiceJournal.Id &&
-                            sourceInvoiceReversals[0].Reference == sourceInvoiceJournal.Reference &&
+                            sourceInvoiceReversals[0].ReversalOfId == sourceInvoiceJournalEvidence.Id &&
+                            sourceInvoiceReversals[0].Reference == sourceInvoiceJournalEvidence.Reference &&
                             sourceInvoiceReversals[0].EntryDate.Date >= note.CreditNoteDate.Date &&
-                            sourceInvoiceReversals[0].EntryDate.Date >= sourceInvoiceJournal.EntryDate.Date &&
-                            HasExactOppositeLines(sourceInvoiceJournal, sourceInvoiceReversals[0]);
+                            sourceInvoiceReversals[0].EntryDate.Date >= sourceInvoiceJournalEvidence.EntryDate.Date &&
+                            HasExactOppositeLines(sourceInvoiceJournalEvidence, sourceInvoiceReversals[0]);
                 }
                 if (!sourceInvoiceValid || !note.JournalEntryId.HasValue ||
                     !journals.TryGetValue(note.JournalEntryId.Value, out var original) ||
