@@ -126,6 +126,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var payrollRunId = Guid.NewGuid();
         var employeeId = Guid.NewGuid();
@@ -138,9 +139,10 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Payroll tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Concurrent payroll posting company",
+                Id = companyId, TenantId = tenantId, Name = "Concurrent payroll posting company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
@@ -182,7 +184,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         async Task<(bool Succeeded, string? Error, Guid ActorId)> ApproveAsync()
         {
             var actorId = Guid.NewGuid();
-            await using var context = db.NewContext(companyId);
+            await using var context = db.NewContext(companyId, tenantId: tenantId);
             var payroll = new PayrollService(context,
                 new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
             try
@@ -202,7 +204,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             "Exactly one concurrent approval must post. Outcomes: " +
             string.Join(" | ", results.Select(x => x.Succeeded ? "posted" : x.Error)));
 
-        await using var verify = db.NewContext(companyId);
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
         var postedRun = await verify.PayrollRuns.SingleAsync(x => x.Id == payrollRunId);
         Assert.Equal(PayrollRunStatus.Posted, postedRun.Status);
         Assert.NotNull(postedRun.JournalEntryId);
