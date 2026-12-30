@@ -24,6 +24,15 @@ const CASH_FLOW_CATEGORY_NAMES: Record<string, string> = {
   DividendsPaid: "Dividends paid",
   DividendsReceived: "Dividends received",
 };
+function cashFlowCategoryValue(value: unknown): string {
+  if (typeof value === "number" || /^\\d+$/.test(String(value ?? ""))) return String(Number(value) || 0);
+  const values: Record<string, string> = {
+    NotApplicable: "0", Operating: "1", Investing: "2", Financing: "3",
+    CashAndCashEquivalents: "4", InterestPaid: "5", InterestReceived: "6",
+    DividendsPaid: "7", DividendsReceived: "8",
+  };
+  return values[String(value ?? "")] ?? "0";
+}
 function cashFlowCategoryLabel(value: unknown): string {
   if (typeof value === "number" || /^\\d+$/.test(String(value ?? "")))
     return CASH_FLOW_CATEGORY_LABELS[Number(value)] ?? "Not applicable";
@@ -82,6 +91,8 @@ export default function GlPage() {
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [newAccount, setNewAccount] = useState({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false, cashFlowCategory: "0" });
+  const [cashFlowCategoryDrafts, setCashFlowCategoryDrafts] = useState<Record<string, string>>({});
+  const [cashFlowCategoryBusyId, setCashFlowCategoryBusyId] = useState<string | null>(null);
   const [draft, setDraft] = useState({ entryDate: new Date().toISOString().slice(0, 10), description: "", reference: "", lines: [emptyLine(), emptyLine()] });
 
   function load() {
@@ -132,6 +143,28 @@ export default function GlPage() {
       load();
     } catch (err) {
       setError(extractErrorMessage(err));
+    }
+  }
+
+  async function saveAccountCashFlowCategory(accountId: string) {
+    const cashFlowCategory = cashFlowCategoryDrafts[accountId];
+    if (cashFlowCategory === undefined) return;
+    setError(null);
+    setNotice(null);
+    setCashFlowCategoryBusyId(accountId);
+    try {
+      await api.put(`/gl/accounts/${accountId}/cash-flow-category`, { cashFlowCategory: Number(cashFlowCategory) });
+      setNotice("Cash-flow classification saved.");
+      setCashFlowCategoryDrafts(current => {
+        const next = { ...current };
+        delete next[accountId];
+        return next;
+      });
+      load();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setCashFlowCategoryBusyId(null);
     }
   }
 
@@ -272,7 +305,25 @@ export default function GlPage() {
                     <td>{a.name}{a.isActive === false && <span className="ml-2 text-xs rounded bg-slate-200 px-1.5 py-0.5">Inactive</span>}</td>
                     <td>{a.type}</td>
                     <td>{a.currency}</td>
-                    <td>{cashFlowCategoryLabel(a.cashFlowCategory)}</td>
+                    <td>
+                      <div className="flex items-center gap-1 min-w-48">
+                        <select className="input !py-1 !text-xs min-w-32" value={cashFlowCategoryDrafts[a.id] ?? cashFlowCategoryValue(a.cashFlowCategory)}
+                          disabled={!can("gl.accounts.manage") || !!a.isBankAccount}
+                          onChange={e => setCashFlowCategoryDrafts(current => ({ ...current, [a.id]: e.target.value }))}>
+                          <option value="0">Not applicable</option><option value="1">Operating</option><option value="2">Investing</option>
+                          <option value="3">Financing</option><option value="4">Cash equivalents</option><option value="5">Interest paid</option>
+                          <option value="6">Interest received</option><option value="7">Dividends paid</option><option value="8">Dividends received</option>
+                        </select>
+                        {can("gl.accounts.manage") && cashFlowCategoryDrafts[a.id] !== undefined &&
+                          cashFlowCategoryDrafts[a.id] !== cashFlowCategoryValue(a.cashFlowCategory) && (
+                            <button className="btn-secondary !px-2 !py-1 text-xs" disabled={cashFlowCategoryBusyId === a.id}
+                              onClick={() => saveAccountCashFlowCategory(a.id)}>
+                              {cashFlowCategoryBusyId === a.id ? "Saving…" : "Save"}
+                            </button>
+                          )}
+                      </div>
+                      {a.isBankAccount && <span className="text-xs text-slate-500">Bank accounts are cash equivalents.</span>}
+                    </td>
                     <td className="text-right">{Number(a.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                     <td className="text-right">
                       {can("gl.accounts.manage") && (
