@@ -305,7 +305,7 @@ export default function GlPage() {
                     <td>{a.name}{a.isActive === false && <span className="ml-2 text-xs rounded bg-slate-200 px-1.5 py-0.5">Inactive</span>}</td>
                     <td>{a.type}</td>
                     <td>{a.currency}</td>
-                    <td>
+                    <td title={cashFlowCategoryLabel(a.cashFlowCategory)}>
                       <div className="flex items-center gap-1 min-w-48">
                         <select className="input !py-1 !text-xs min-w-32" value={cashFlowCategoryDrafts[a.id] ?? cashFlowCategoryValue(a.cashFlowCategory)}
                           disabled={!can("gl.accounts.manage") || !!a.isBankAccount}
