@@ -256,8 +256,7 @@ namespace ApexERP.Application.Services
                     ifrs18Presentation.DiscontinuedOperations, ifrs18Presentation.ProfitOrLoss,
                     totalTaxAccountEffect);
 
-            var classificationExceptions = cashFlowCategoryExceptions
-                .Distinct(StringComparer.Ordinal).ToList();
+            var classificationExceptions = cashFlowCategoryExceptions;
             var unclassifiedBankAccountIds = accounts
                 .Where(a => a.IsBankAccount && a.CashFlowCategory != CashFlowCategory.CashAndCashEquivalents)
                 .Select(a => a.Id).ToHashSet();
@@ -570,7 +569,7 @@ namespace ApexERP.Application.Services
 
             // A non-zero cash movement without an activity-classified counterpart cannot be
             // silently omitted from the statement.
-            var classifiedJournalIds = activityLines.Select(x => x.JournalEntryId).ToHashSet();
+            var classifiedJournalIds = classifiedActivityLines.Select(x => x.JournalEntryId).ToHashSet();
             var unclassifiedCash = cashMovements
                 .Where(x => x.Value != 0m && !classifiedJournalIds.Contains(x.Key))
                 .Select(x => x.Key)
@@ -603,7 +602,7 @@ namespace ApexERP.Application.Services
                 investing, netCashFromInvesting, financing, netCashFromFinancing, netIncrease, cashAtStart, cashAtEnd, reconciliationDifference)
             {
                 NonCashInvestingAndFinancing = nonCash,
-                ClassificationExceptions = classificationExceptions,
+                ClassificationExceptions = classificationExceptions.Distinct(StringComparer.Ordinal).ToList(),
                 FxEffectOnCash = fxEffectOnCash,
                 OperatingProfitStartingPoint = ifrs18StartingPoint.Amount,
                 OperatingProfitStartingPointLabel = ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
