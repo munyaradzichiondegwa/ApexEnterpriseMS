@@ -22,7 +22,7 @@ public class DividendFxIntegrationTests
 
         await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
-            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId, TenantId = companyId, Name = "Dividend FX company",
