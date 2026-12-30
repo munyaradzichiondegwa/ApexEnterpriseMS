@@ -733,8 +733,10 @@ namespace ApexERP.Application.Services
                     candidate.TaxCodeId == source.TaxCodeId &&
                     candidate.ProjectId == source.ProjectId &&
                     (!requireFxAllocationNarrative ||
-                        !source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true ||
-                        string.Equals(candidate.Narrative, source.Narrative, StringComparison.Ordinal))).ToList();
+                        ((source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true) ==
+                         (candidate.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true) &&
+                         (source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) != true ||
+                          string.Equals(candidate.Narrative, source.Narrative, StringComparison.Ordinal)))).ToList();
                 if (matches.Count == 0) return false;
                 remaining.Remove(matches[0]);
             }
