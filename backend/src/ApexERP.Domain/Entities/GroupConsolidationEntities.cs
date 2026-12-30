@@ -31,7 +31,7 @@ namespace ApexERP.Domain.Entities
         public DateTime TransactionDate { get; set; }
         public string? Description { get; set; }
         public decimal Amount { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public IntercompanyStatus Status { get; set; } = IntercompanyStatus.Unmatched;
 
         /// <summary>The AR invoice (or other source) posted in the "From" (sending) entity.</summary>
