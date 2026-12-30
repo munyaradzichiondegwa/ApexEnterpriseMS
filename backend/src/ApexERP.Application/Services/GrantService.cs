@@ -754,9 +754,11 @@ namespace ApexERP.Application.Services
 
                 if (!recoveryById.TryGetValue(journal.ReversalOfId.Value, out var original) ||
                     original.ReversalOfId != null || original.Status != JournalStatus.Reversed ||
+                    journal.Status != JournalStatus.Posted ||
                     original.CompanyId != journal.CompanyId || original.Source != journal.Source ||
                     !string.Equals(original.Reference, journal.Reference, StringComparison.Ordinal) ||
                     journal.EntryDate.Date < original.EntryDate.Date ||
+                    !ReconciliationService.JournalReversesExactly(original, journal) ||
                     !ValidRecoveryStructureWithoutRecursion(original, out var originalExpense, out var originalIncome))
                     return false;
 
@@ -806,9 +808,14 @@ namespace ApexERP.Application.Services
             {
                 if (!ValidRecoveryStructure(journal, out _, out var incomeLine))
                     throw new InvalidOperationException($"Grant recovery journal {journal.EntryNo} has an invalid reference, account classification, currency, amount, grant tag or reversal link; it is excluded from donor reporting.");
-                if (journal.ReversalOfId == null && journal.Status == JournalStatus.Reversed &&
-                    !recoveryEntries.Any(x => x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted))
-                    throw new InvalidOperationException($"Grant recovery journal {journal.EntryNo} is marked reversed but its posted reversal evidence is missing.");
+                if (journal.ReversalOfId == null && journal.Status == JournalStatus.Reversed)
+                {
+                    var linkedReversals = recoveryEntries.Where(x =>
+                        x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted).ToList();
+                    if (linkedReversals.Count != 1 ||
+                        !ReconciliationService.JournalReversesExactly(journal, linkedReversals[0]))
+                        throw new InvalidOperationException($"Grant recovery journal {journal.EntryNo} must have exactly one posted, exact reversal; missing, duplicate or altered reversal evidence blocks donor reporting.");
+                }
                 indirectRecovered += incomeLine.BaseCredit - incomeLine.BaseDebit;
             }
 
