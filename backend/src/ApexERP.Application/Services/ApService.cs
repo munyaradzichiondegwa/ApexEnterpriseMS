@@ -657,7 +657,7 @@ namespace ApexERP.Application.Services
                         $"AP:{invoice.InvoiceNo}:{invoice.Id:D}", $"Reversal of AP invoice {invoice.InvoiceNo}: {reason.Trim()}", actorId, token);
                 }
                 invoice.ReversalJournalEntryId = reversal.Id;
-                invoice.ReversedAtUtc = DateTime.UtcNow;
+                invoice.ReversedAtUtc = reversalDate.Date;
                 invoice.ReversedBy = actorId;
                 invoice.ReversalReason = reason.Trim();
                 invoice.Status = InvoiceStatus.Cancelled;
