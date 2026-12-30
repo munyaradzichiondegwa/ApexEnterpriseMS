@@ -891,12 +891,79 @@ namespace ApexERP.API.Controllers
 
         [HttpPost("paye-bands")]
         [HasPermission(Permissions.PayrollConfigManage)]
-        public async Task<IActionResult> CreatePayeBand([FromBody] PayeTaxBand b)
+        public async Task<IActionResult> CreatePayeBand([FromBody] PayeTaxBand b, CancellationToken ct)
         {
-            b.CompanyId = CompanyId;
-            _db.PayeTaxBands.Add(b);
-            await _db.SaveChangesAsync();
-            return Ok(b);
+            var currency = JournalValidator.NormaliseCurrency(b.Currency);
+            if (currency == null || b.EffectiveFrom == default || b.LowerBound < 0m ||
+                b.Rate is < 0m or > 1m || b.Deduct < 0m ||
+                (b.UpperBound.HasValue && b.UpperBound.Value <= b.LowerBound) ||
+                (b.EffectiveTo.HasValue && b.EffectiveTo.Value.Date < b.EffectiveFrom.Date))
+                return BadRequest(new { error = "A valid currency, effective date, non-negative lower bound and deduction, rate from zero to one, and upper/effective date ranges are required." });
+
+            try
+            {
+                var created = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                    await _db.AcquireTransactionLockAsync(
+                        $"payroll-paye-bands:{CompanyId:N}:{currency}", token);
+
+                    var effectiveFrom = b.EffectiveFrom.Date;
+                    var allBands = await _db.PayeTaxBands.Where(x =>
+                        x.CompanyId == CompanyId && x.Currency == currency).ToListAsync(token);
+                    var sameSchedule = allBands.Where(x => x.EffectiveFrom.Date == effectiveFrom).ToList();
+                    DateTime? effectiveTo;
+
+                    if (sameSchedule.Count > 0)
+                    {
+                        effectiveTo = sameSchedule[0].EffectiveTo?.Date;
+                        if (sameSchedule.Any(x => x.EffectiveTo?.Date != effectiveTo) ||
+                            (b.EffectiveTo.HasValue && b.EffectiveTo.Value.Date != effectiveTo))
+                            throw new InvalidOperationException("Every band in the same currency/effective-date schedule must share one effective-to date.");
+                    }
+                    else
+                    {
+                        var nextEffectiveFrom = allBands.Where(x => x.EffectiveFrom.Date > effectiveFrom)
+                            .Select(x => x.EffectiveFrom.Date).OrderBy(x => x).FirstOrDefault();
+                        effectiveTo = b.EffectiveTo?.Date;
+                        if (nextEffectiveFrom != default)
+                        {
+                            var beforeNextSchedule = nextEffectiveFrom.AddDays(-1);
+                            if (!effectiveTo.HasValue || effectiveTo.Value > beforeNextSchedule)
+                                effectiveTo = beforeNextSchedule;
+                        }
+                        if (effectiveTo.HasValue && effectiveTo.Value < effectiveFrom)
+                            throw new InvalidOperationException("The PAYE band schedule overlaps a later effective schedule.");
+
+                        foreach (var previous in allBands.Where(x => x.EffectiveFrom.Date < effectiveFrom &&
+                            (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= effectiveFrom)))
+                            previous.EffectiveTo = effectiveFrom.AddDays(-1);
+                    }
+
+                    var upper = b.UpperBound ?? decimal.MaxValue;
+                    if (sameSchedule.Any(x =>
+                        b.LowerBound <= (x.UpperBound ?? decimal.MaxValue) && x.LowerBound <= upper))
+                        throw new InvalidOperationException("This PAYE band overlaps an existing band in the same currency/effective-date schedule.");
+
+                    b.Id = Guid.NewGuid();
+                    b.CompanyId = CompanyId;
+                    b.Currency = currency;
+                    b.EffectiveFrom = effectiveFrom;
+                    b.EffectiveTo = effectiveTo;
+                    b.CreatedBy = UserId;
+                    _db.PayeTaxBands.Add(b);
+                    _audit.Record(CompanyId, UserId, "Payroll.PayeTaxBand.Created", "Payroll",
+                        nameof(PayeTaxBand), b.Id, null,
+                        new { b.Currency, b.LowerBound, b.UpperBound, b.Rate, b.Deduct, b.EffectiveFrom, b.EffectiveTo });
+                    await _db.SaveChangesAsync(token);
+                    return b;
+                }, ct);
+                return Ok(created);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
         }
 
         [HttpGet("runs")]
