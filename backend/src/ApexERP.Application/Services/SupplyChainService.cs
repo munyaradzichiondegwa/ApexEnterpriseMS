@@ -987,7 +987,8 @@ namespace ApexERP.Application.Services
             }
 
             var postedCreditNotes = creditNotes.Where(x => x.Status == ApSupplierCreditNoteStatus.Posted &&
-                JournalStatus(x.JournalEntryId) == "Posted").ToList();
+                JournalStatus(x.JournalEntryId) == "Posted" && x.JournalEntryId.HasValue &&
+                !reversalsByOriginal.ContainsKey(x.JournalEntryId.Value)).ToList();
             var postedInvoiceBaseAmount = postedInvoices.Sum(x => x.Subtotal * x.ExchangeRate) -
                 postedCreditNotes.Sum(x => x.Subtotal * x.ExchangeRate);
             var reversedInvoiceBaseAmount = reversedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
