@@ -196,7 +196,7 @@ namespace ApexERP.Application.Services
                             Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
                                 journal.Lines.Sum(line => line.BaseCredit)) > 0.01m ||
                             await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                                x.ReversalOfId == journal.Id && x.Status == JournalStatus.Posted, ct))
+                                x.ReversalOfId == journal.Id, ct))
                             return (false, $"Supplier credit note {note.CreditNoteNo} does not have its exact posted, balanced AP source journal.");
                     }
                     var reversedNotes = await _db.ApSupplierCreditNotes
