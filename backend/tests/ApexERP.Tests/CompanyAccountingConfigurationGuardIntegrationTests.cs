@@ -16,6 +16,9 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
         var emptyCompanyId = Guid.NewGuid();
         var budgetedProjectCompanyId = Guid.NewGuid();
         var zeroBudgetProjectCompanyId = Guid.NewGuid();
+        var inventoryCostCompanyId = Guid.NewGuid();
+        var inventoryAssetAccountId = Guid.NewGuid();
+        var inventoryCogsAccountId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -51,6 +54,14 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
                     FunctionalCurrency = "USD",
                     BaseCurrency = "USD",
                     IsActive = true
+                },
+                new Company
+                {
+                    Id = inventoryCostCompanyId,
+                    Name = "Inventory master cost company",
+                    FunctionalCurrency = "USD",
+                    BaseCurrency = "USD",
+                    IsActive = true
                 });
             seed.MaterialityConfigurations.Add(new MaterialityConfiguration
             {
@@ -76,6 +87,37 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
                     Name = "Zero-budget project", StartDate = new DateTime(2026, 1, 1),
                     Budget = 0m, Status = ProjectStatus.Active
                 });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = inventoryAssetAccountId,
+                    CompanyId = inventoryCostCompanyId,
+                    Code = "1200",
+                    Name = "Inventory asset",
+                    Type = GlAccountType.Asset,
+                    IsActive = true,
+                    IsPostable = true
+                },
+                new GlAccount
+                {
+                    Id = inventoryCogsAccountId,
+                    CompanyId = inventoryCostCompanyId,
+                    Code = "5100",
+                    Name = "Cost of sales",
+                    Type = GlAccountType.Expense,
+                    IsActive = true,
+                    IsPostable = true
+                });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                CompanyId = inventoryCostCompanyId,
+                Sku = "CFG-INV-001",
+                Name = "Inventory item with master cost",
+                AssetAccountId = inventoryAssetAccountId,
+                CogsAccountId = inventoryCogsAccountId,
+                AverageCost = 25m,
+                StandardSalesPrice = 40m
+            });
 
             await seed.SaveChangesAsync();
         }
@@ -90,6 +132,8 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
             verify, budgetedProjectCompanyId));
         Assert.False(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
             verify, zeroBudgetProjectCompanyId));
+        Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
+            verify, inventoryCostCompanyId));
         Assert.False(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
             verify, emptyCompanyId));
     }
