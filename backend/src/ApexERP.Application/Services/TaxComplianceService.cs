@@ -431,6 +431,16 @@ namespace ApexERP.Application.Services
                     .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id))
                     .ToDictionaryAsync(x => x.Id, ct);
 
+            var directReversals = journalIds.Count == 0
+                ? new List<JournalEntry>()
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        journalIds.Contains(x.ReversalOfId.Value))
+                    .ToListAsync(ct);
+            var directReversalsByOriginal = directReversals
+                .GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => x.ToList());
+
             var result = new List<ApTaxMovement>();
             var supplierCreditMovements = new List<ApSupplierCreditTaxMovement>();
             var exceptions = new List<string>();
@@ -452,12 +462,16 @@ namespace ApexERP.Application.Services
                 }
 
                 var hasReversalLink = invoice.ReversalJournalEntryId.HasValue;
+                var invoiceReversalRows = directReversalsByOriginal.GetValueOrDefault(original.Id) ??
+                    new List<JournalEntry>();
                 JournalEntry? reversal = null;
                 var validReversal = false;
                 if (hasReversalLink)
                 {
                     validReversal =
+                        invoiceReversalRows.Count == 1 &&
                         journals.TryGetValue(invoice.ReversalJournalEntryId!.Value, out reversal) &&
+                        invoiceReversalRows[0].Id == reversal.Id &&
                         original.Status == JournalStatus.Reversed &&
                         reversal.Source == JournalSource.AP &&
                         reversal.Status == JournalStatus.Posted &&
@@ -472,10 +486,12 @@ namespace ApexERP.Application.Services
                             exceptions.Add($"AP invoice {invoice.InvoiceNo} has missing or non-exact posted reversal evidence; only its original invoice-date movement is included.");
                     }
                 }
-                else if (original.Status == JournalStatus.Reversed)
+                else if (original.Status == JournalStatus.Reversed || invoiceReversalRows.Count != 0)
                 {
-                    if (invoiceInPeriod)
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed but has no linked posted compensating journal; its original invoice-date movement is included.");
+                    var reversalInPeriod = invoiceReversalRows.Any(x =>
+                        x.EntryDate >= start && x.EntryDate < endExclusive);
+                    if (invoiceInPeriod || reversalInPeriod)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed or has an unlinked reversal sibling; its original invoice-date movement is included with a reconciliation exception.");
                 }
                 else if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid))
                 {
@@ -547,11 +563,14 @@ namespace ApexERP.Application.Services
                 }
 
                 var hasReversal = note.ReversalJournalEntryId.HasValue;
+                var noteReversalRows = directReversalsByOriginal.GetValueOrDefault(original.Id) ??
+                    new List<JournalEntry>();
                 JournalEntry? reversal = null;
-                var validReversal = hasReversal &&
+                var validReversal = hasReversal && noteReversalRows.Count == 1 &&
                     journals.TryGetValue(note.ReversalJournalEntryId!.Value, out reversal) &&
+                    reversal != null && noteReversalRows[0].Id == reversal.Id &&
                     original.Status == JournalStatus.Reversed &&
-                    reversal != null && reversal.Source == JournalSource.AP &&
+                    reversal.Source == JournalSource.AP &&
                     reversal.Status == JournalStatus.Posted &&
                     reversal.ReversalOfId == original.Id &&
                     reversal.Reference == original.Reference &&
@@ -563,15 +582,16 @@ namespace ApexERP.Application.Services
                         exceptions.Add($"AP supplier credit note {note.CreditNoteNo} is marked Posted but its original journal is not Posted; it was excluded from tax returns.");
                     continue;
                 }
-                if (note.Status == ApSupplierCreditNoteStatus.Posted && hasReversal && !validReversal)
+                if (note.Status == ApSupplierCreditNoteStatus.Posted &&
+                    (hasReversal || noteReversalRows.Count != 0))
                 {
-                    if (noteInPeriod)
-                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has an invalid reversal link; its still-posted original credit-note movement is retained.");
+                    if (noteInPeriod || noteReversalRows.Any(x => x.EntryDate >= start && x.EntryDate < endExclusive))
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has an invalid or unlinked reversal sibling; its original credit-note movement is retained.");
                 }
                 if (note.Status == ApSupplierCreditNoteStatus.Reversed && !validReversal)
                 {
-                    var reversalInPeriod = reversal != null &&
-                        reversal.EntryDate >= start && reversal.EntryDate < endExclusive;
+                    var reversalInPeriod = noteReversalRows.Any(x =>
+                        x.EntryDate >= start && x.EntryDate < endExclusive);
                     if (noteInPeriod || reversalInPeriod)
                         exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has missing or non-exact posted reversal evidence; only its original credit-note-date movement is included.");
                 }
