@@ -187,6 +187,12 @@ public sealed class GroupCashFlowStatementService
                         cashFlowClassificationExceptions.Add(
                             $"{companies[companyId].Name}: published income-tax cash-flow evidence is incomplete: {ex.Message}");
                 }
+                catch (System.Text.Json.JsonException)
+                {
+                    if (usesIfrs18)
+                        cashFlowClassificationExceptions.Add(
+                            $"{companies[companyId].Name}: published income-tax source register contains an invalid schedule payload.");
+                }
             }
         }
         else if (usesIfrs18)
