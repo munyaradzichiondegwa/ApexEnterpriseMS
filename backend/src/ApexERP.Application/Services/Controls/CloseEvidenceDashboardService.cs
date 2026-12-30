@@ -787,31 +787,86 @@ namespace ApexERP.Application.Services
         public StatutoryRateService(ApexErpDbContext db, AuditService audit) { _db = db; _audit = audit; }
         private static readonly HashSet<string> Codes = new() { "NSSA_EMPLOYEE", "NSSA_EMPLOYER", "AIDS_LEVY", "ZIMDEF", "NEC_LEVY" };
 
-        public async Task<StatutoryRate> ProposeAsync(Guid companyId, string code, decimal ratePct, decimal? ceiling, string currency, DateTime effectiveFrom, string sourceReference, Guid userId, CancellationToken ct = default)
+        public Task<StatutoryRate> ProposeAsync(Guid companyId, string code, decimal ratePct, decimal? ceiling,
+            string currency, DateTime effectiveFrom, string sourceReference, Guid userId, CancellationToken ct = default)
         {
+            code = (code ?? string.Empty).Trim().ToUpperInvariant();
+            currency = JournalValidator.NormaliseCurrency(currency)
+                ?? throw new InvalidOperationException("A statutory rate requires a valid three-letter currency code.");
             if (!Codes.Contains(code)) throw new InvalidOperationException("Code must be one of: " + string.Join(", ", Codes));
             if (ratePct < 0 || ratePct > 100) throw new InvalidOperationException("The rate must be between 0 and 100.");
             if (ceiling is < 0) throw new InvalidOperationException("The ceiling cannot be negative.");
+            if (effectiveFrom == default) throw new InvalidOperationException("A statutory rate effective date is required.");
             if (string.IsNullOrWhiteSpace(sourceReference)) throw new InvalidOperationException("Record the notice or instrument this rate comes from.");
-            var r = new StatutoryRate { CompanyId = companyId, Code = code, RatePct = ratePct, Ceiling = ceiling, Currency = currency, EffectiveFrom = effectiveFrom.Date, SourceReference = sourceReference, CreatedBy = userId };
-            _db.StatutoryRates.Add(r);
-            _audit.Record(companyId, userId, "StatutoryRate.Proposed", "Payroll", nameof(StatutoryRate), r.Id, null, new { code, ratePct, ceiling, effectiveFrom });
-            await _db.SaveChangesAsync(ct); return r;
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync(
+                    $"payroll-statutory-rate:{companyId:N}:{code}:{currency}", token);
+                var r = new StatutoryRate
+                {
+                    CompanyId = companyId, Code = code, RatePct = ratePct, Ceiling = ceiling,
+                    Currency = currency, EffectiveFrom = effectiveFrom.Date,
+                    SourceReference = sourceReference.Trim(), CreatedBy = userId
+                };
+                _db.StatutoryRates.Add(r);
+                _audit.Record(companyId, userId, "StatutoryRate.Proposed", "Payroll",
+                    nameof(StatutoryRate), r.Id, null,
+                    new { code, ratePct, ceiling, currency, effectiveFrom = effectiveFrom.Date, sourceReference });
+                await _db.SaveChangesAsync(token);
+                return r;
+            }, ct);
         }
 
-        public async Task<StatutoryRate> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var r = await _db.StatutoryRates.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Rate not found.");
-            if (r.CreatedBy == approver) throw new InvalidOperationException("A statutory rate must be approved by someone other than its proposer.");
-            // close the previous open-ended rate for this code the day before this one starts
-            foreach (var prev in await _db.StatutoryRates.Where(x => x.CompanyId == companyId && x.Code == r.Code && x.ApprovedBy != null && x.EffectiveTo == null && x.EffectiveFrom < r.EffectiveFrom).ToListAsync(ct))
-                prev.EffectiveTo = r.EffectiveFrom.AddDays(-1);
-            r.ApprovedBy = approver;
-            _audit.Record(companyId, approver, "StatutoryRate.Approved", "Payroll", nameof(StatutoryRate), r.Id, null, new { r.Code, r.RatePct });
-            await _db.SaveChangesAsync(ct); return r;
-        }
+        public Task<StatutoryRate> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            _db.InTransactionAsync(async token =>
+            {
+                var candidate = await _db.StatutoryRates.FirstOrDefaultAsync(
+                    x => x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Rate not found.");
+                var currency = JournalValidator.NormaliseCurrency(candidate.Currency)
+                    ?? throw new InvalidOperationException("The proposed statutory rate has an invalid currency; correct the proposal before approval.");
+                await _db.AcquireTransactionLockAsync(
+                    $"payroll-statutory-rate:{companyId:N}:{candidate.Code}:{currency}", token);
+
+                // Re-read after the lock: another approver may have approved this row while we waited.
+                await _db.Entry(candidate).ReloadAsync(token);
+                if (candidate.ApprovedBy.HasValue)
+                    throw new InvalidOperationException("This statutory rate has already been approved.");
+                if (candidate.CreatedBy == approver)
+                    throw new InvalidOperationException("A statutory rate must be approved by someone other than its proposer.");
+
+                var approved = await _db.StatutoryRates.AsNoTracking().Where(x =>
+                    x.CompanyId == companyId && x.Code == candidate.Code && x.Currency == currency &&
+                    x.ApprovedBy != null).OrderBy(x => x.EffectiveFrom).ToListAsync(token);
+                if (approved.Any(x => x.EffectiveFrom.Date == candidate.EffectiveFrom.Date))
+                    throw new InvalidOperationException(
+                        $"An approved {candidate.Code} rate for {currency} already exists on {candidate.EffectiveFrom:yyyy-MM-dd}.");
+
+                var priorRates = approved.Where(x => x.EffectiveFrom.Date < candidate.EffectiveFrom.Date &&
+                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= candidate.EffectiveFrom.Date)).ToList();
+                foreach (var prior in priorRates)
+                {
+                    var trackedPrior = await _db.StatutoryRates.SingleAsync(x =>
+                        x.Id == prior.Id && x.CompanyId == companyId, token);
+                    trackedPrior.EffectiveTo = candidate.EffectiveFrom.Date.AddDays(-1);
+                }
+
+                var nextRate = approved.Where(x => x.EffectiveFrom.Date > candidate.EffectiveFrom.Date)
+                    .OrderBy(x => x.EffectiveFrom).FirstOrDefault();
+                candidate.EffectiveTo = nextRate?.EffectiveFrom.Date.AddDays(-1);
+                candidate.Currency = currency;
+                candidate.ApprovedBy = approver;
+                _audit.Record(companyId, approver, "StatutoryRate.Approved", "Payroll",
+                    nameof(StatutoryRate), candidate.Id, null,
+                    new { candidate.Code, candidate.RatePct, candidate.Ceiling, candidate.Currency,
+                        candidate.EffectiveFrom, candidate.EffectiveTo });
+                await _db.SaveChangesAsync(token);
+                return candidate;
+            }, ct);
 
         public Task<List<StatutoryRate>> ListAsync(Guid companyId, CancellationToken ct = default) =>
-            _db.StatutoryRates.Where(r => r.CompanyId == companyId).OrderBy(r => r.Code).ThenByDescending(r => r.EffectiveFrom).ToListAsync(ct);
-    }
-}
+            _db.StatutoryRates.Where(r => r.CompanyId == companyId)
+                .OrderBy(r => r.Code).ThenBy(r => r.Currency).ThenByDescending(r => r.EffectiveFrom)
+                .ToListAsync(ct);
+    }}
