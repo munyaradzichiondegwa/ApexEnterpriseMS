@@ -41,9 +41,10 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
-        var payrollRunId = Guid.NewGuid();
         var employeeOneId = Guid.NewGuid();
         var employeeTwoId = Guid.NewGuid();
+        var departmentOneId = Guid.NewGuid();
+        var departmentTwoId = Guid.NewGuid();
         var fundOneId = Guid.NewGuid();
         var fundTwoId = Guid.NewGuid();
         var costOneId = Guid.NewGuid();
@@ -77,14 +78,18 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 StartDate = new DateTime(2026, 4, 1), EndDate = new DateTime(2026, 4, 30)
             });
             seed.Employees.AddRange(
-                new Employee { Id = employeeOneId, CompanyId = companyId, EmployeeNo = "PAY-DIM-01", FirstName = "One", LastName = "Employee", StartDate = new DateTime(2025, 1, 1), BasicSalary = 1000m, Currency = "USD", IsActive = true },
-                new Employee { Id = employeeTwoId, CompanyId = companyId, EmployeeNo = "PAY-DIM-02", FirstName = "Two", LastName = "Employee", StartDate = new DateTime(2025, 1, 1), BasicSalary = 500m, Currency = "USD", IsActive = true });
+                new Employee { Id = employeeOneId, CompanyId = companyId, EmployeeNo = "PAY-DIM-01", FirstName = "One", LastName = "Employee", DepartmentId = departmentOneId, StartDate = new DateTime(2025, 1, 1), BasicSalary = 1000m, Currency = "USD", IsActive = true },
+                new Employee { Id = employeeTwoId, CompanyId = companyId, EmployeeNo = "PAY-DIM-02", FirstName = "Two", LastName = "Employee", DepartmentId = departmentTwoId, StartDate = new DateTime(2025, 1, 1), BasicSalary = 500m, Currency = "USD", IsActive = true });
             seed.FundCentres.AddRange(
                 new FundCentre { Id = fundOneId, CompanyId = companyId, Code = "VOTE-01", Name = "Vote one", Level = FundCentreLevel.Vote, FinancialYear = 2026, AppropriationAmount = 10000m },
                 new FundCentre { Id = fundTwoId, CompanyId = companyId, Code = "VOTE-02", Name = "Vote two", Level = FundCentreLevel.Vote, FinancialYear = 2026, AppropriationAmount = 10000m });
             seed.CostCentres.AddRange(
                 new CostCentre { Id = costOneId, CompanyId = companyId, Code = "CC-01", Name = "Department one", IsActive = true },
                 new CostCentre { Id = costTwoId, CompanyId = companyId, Code = "CC-02", Name = "Department two", IsActive = true });
+            seed.Departments.AddRange(
+                new Department { Id = departmentOneId, CompanyId = companyId, Name = "Department one", IsActive = true, CostCentreId = costOneId, FundCentreId = fundOneId },
+                new Department { Id = departmentTwoId, CompanyId = companyId, Name = "Department two", IsActive = true, CostCentreId = costTwoId, FundCentreId = fundTwoId });
+            AddPayrollStatutoryConfiguration(seed, companyId);
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = salaryId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
                 new GlAccount { Id = employerNssaId, CompanyId = companyId, Code = "5010", Name = "Employer NSSA", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
@@ -92,16 +97,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 new GlAccount { Id = nssaId, CompanyId = companyId, Code = "2110", Name = "NSSA", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
                 new GlAccount { Id = aidsId, CompanyId = companyId, Code = "2120", Name = "AIDS levy", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
                 new GlAccount { Id = netPayId, CompanyId = companyId, Code = "2130", Name = "Net pay", Type = GlAccountType.Liability, Currency = "USD", IsActive = true });
-            seed.PayrollRuns.Add(new PayrollRun
-            {
-                Id = payrollRunId, CompanyId = companyId, PeriodMonth = 3, PeriodYear = 2026,
-                Currency = "USD", Status = PayrollRunStatus.Draft,
-                Lines = new List<PayrollLine>
-                {
-                    new() { EmployeeId = employeeOneId, BasicPay = 1000m, GrossPay = 1000m, Paye = 100m, NssaEmployee = 45m, NssaEmployer = 45m, AidsLevy = 3m, NetPay = 852m, CostCentreId = costOneId, FundCentreId = fundOneId },
-                    new() { EmployeeId = employeeTwoId, BasicPay = 500m, GrossPay = 500m, Paye = 50m, NssaEmployee = 22.5m, NssaEmployer = 22.5m, AidsLevy = 1.5m, NetPay = 426m, CostCentreId = costTwoId, FundCentreId = fundTwoId }
-                }
-            });
+
             await seed.SaveChangesAsync();
         }
 
@@ -109,6 +105,22 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var audit = new AuditService(ctx);
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var payroll = new PayrollService(ctx, gl);
+        var draft = await payroll.RunAsync(companyId, 3, 2026);
+        var payrollRunId = draft.Run.Id;
+
+        // Change a statutory input after draft calculation. Posting must fail until the
+        // draft is recalculated, then preserve the original employee department dimensions.
+        var employeeRate = await ctx.StatutoryRates.SingleAsync(x =>
+            x.CompanyId == companyId && x.Code == "NSSA_EMPLOYEE" && x.Currency == "USD");
+        employeeRate.RatePct = 5m;
+        await ctx.SaveChangesAsync();
+        var staleDraftError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.ApproveAndPostAsync(companyId, payrollRunId, Guid.NewGuid(),
+                salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId));
+        Assert.Contains("changed after this draft was calculated", staleDraftError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await ctx.JournalEntries.Where(x => x.CompanyId == companyId).ToListAsync());
+
+        await payroll.RecalculateDraftAsync(companyId, payrollRunId, null, Guid.NewGuid());
         var posted = await payroll.ApproveAndPostAsync(companyId, payrollRunId, Guid.NewGuid(),
             salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId);
 
@@ -128,7 +140,6 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
-        var payrollRunId = Guid.NewGuid();
         var employeeId = Guid.NewGuid();
         var salaryId = Guid.NewGuid();
         var employerNssaId = Guid.NewGuid();
@@ -157,6 +168,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 FirstName = "Concurrent", LastName = "Payroll", StartDate = new DateTime(2025, 1, 1),
                 BasicSalary = 1000m, Currency = "USD", IsActive = true
             });
+            AddPayrollStatutoryConfiguration(seed, companyId);
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = salaryId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
                 new GlAccount { Id = employerNssaId, CompanyId = companyId, Code = "5010", Name = "Employer NSSA", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
@@ -164,21 +176,16 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 new GlAccount { Id = nssaId, CompanyId = companyId, Code = "2110", Name = "NSSA", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
                 new GlAccount { Id = aidsId, CompanyId = companyId, Code = "2120", Name = "AIDS levy", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
                 new GlAccount { Id = netPayId, CompanyId = companyId, Code = "2130", Name = "Net pay", Type = GlAccountType.Liability, Currency = "USD", IsActive = true });
-            seed.PayrollRuns.Add(new PayrollRun
-            {
-                Id = payrollRunId, CompanyId = companyId, PeriodMonth = 3, PeriodYear = 2026,
-                Currency = "USD", Status = PayrollRunStatus.Draft,
-                Lines = new List<PayrollLine>
-                {
-                    new()
-                    {
-                        EmployeeId = employeeId, BasicPay = 1000m, GrossPay = 1000m,
-                        Paye = 100m, NssaEmployee = 45m, NssaEmployer = 45m,
-                        AidsLevy = 3m, NetPay = 852m
-                    }
-                }
-            });
+
             await seed.SaveChangesAsync();
+        }
+
+        Guid payrollRunId;
+        await using (var runContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var runPayroll = new PayrollService(runContext,
+                new GlPostingService(runContext, new AuditService(runContext), new JournalControlOptions()));
+            payrollRunId = (await runPayroll.RunAsync(companyId, 3, 2026)).Run.Id;
         }
 
         async Task<(bool Succeeded, string? Error, Guid ActorId)> ApproveAsync()
@@ -576,6 +583,37 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             companyId, "PayrollStatutory", new DateTime(2026, 4, 30), Guid.NewGuid());
         Assert.Equal("Unreconciled", result.Status);
         Assert.Contains("statutory", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void AddPayrollStatutoryConfiguration(
+        ApexERP.Infrastructure.Data.ApexErpDbContext context, Guid companyId)
+    {
+        var sourceId = Guid.NewGuid();
+        context.PayeTaxBands.Add(new PayeTaxBand
+        {
+            CompanyId = companyId, LowerBound = 0m, UpperBound = null,
+            Rate = 0.10m, Deduct = 0m, Currency = "USD",
+            EffectiveFrom = new DateTime(2026, 1, 1)
+        });
+        context.StatutoryRates.AddRange(
+            new StatutoryRate
+            {
+                CompanyId = companyId, Code = "NSSA_EMPLOYEE", RatePct = 4.5m,
+                Ceiling = 1000m, Currency = "USD", EffectiveFrom = new DateTime(2026, 1, 1),
+                CreatedBy = sourceId, ApprovedBy = Guid.NewGuid()
+            },
+            new StatutoryRate
+            {
+                CompanyId = companyId, Code = "NSSA_EMPLOYER", RatePct = 4.5m,
+                Ceiling = 1000m, Currency = "USD", EffectiveFrom = new DateTime(2026, 1, 1),
+                CreatedBy = sourceId, ApprovedBy = Guid.NewGuid()
+            },
+            new StatutoryRate
+            {
+                CompanyId = companyId, Code = "AIDS_LEVY", RatePct = 3m,
+                Currency = "USD", EffectiveFrom = new DateTime(2026, 1, 1),
+                CreatedBy = sourceId, ApprovedBy = Guid.NewGuid()
+            });
     }
 
     private static async Task AddAcceptedFilingEvidenceAsync(
