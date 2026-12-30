@@ -509,7 +509,7 @@ namespace ApexERP.Application.Services
                             sourceInvoiceJournalEvidence, sourceInvoiceReversals,
                             sourceInvoiceEvidence!.ReversalJournalEntryId) &&
                         (sourceInvoiceJournalEvidence.Status == JournalStatus.Posted
-                            ? sourceInvoiceEvidence.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid &&
+                            ? (sourceInvoiceEvidence.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) &&
                                 !sourceInvoiceEvidence.ReversedAtUtc.HasValue
                             : sourceInvoiceEvidence.Status == InvoiceStatus.Cancelled &&
                                 sourceInvoiceEvidence.ReversedAtUtc.HasValue &&
