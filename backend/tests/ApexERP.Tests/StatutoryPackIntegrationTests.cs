@@ -340,6 +340,52 @@ public sealed class StatutoryPackIntegrationTests
         Assert.Empty(await ctx.TaxCodes.Where(x => x.CompanyId == companyId).ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Manual_statutory_rate_approvals_serialize_currency_specific_effective_date_ranges()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Statutory rate concurrency company",
+                BaseCurrency = "USD", FunctionalCurrency = "ZWG"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new StatutoryRateService(context, new AuditService(context));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ProposeAsync(
+            companyId, "NSSA_EMPLOYEE", 4.5m, 700m, "US",
+            new DateTime(2026, 1, 1), "Invalid currency test", Guid.NewGuid()));
+
+        var early = await service.ProposeAsync(companyId, "nssa_employee", 4.5m, 700m, "zwg",
+            new DateTime(2026, 1, 1), "Earlier statutory notice", Guid.NewGuid());
+        var late = await service.ProposeAsync(companyId, "NSSA_EMPLOYEE", 5m, 800m, "ZWG",
+            new DateTime(2027, 1, 1), "Later statutory notice", Guid.NewGuid());
+
+        async Task Approve(Guid rateId)
+        {
+            await using var approvalContext = db.NewContext(companyId);
+            var approvalService = new StatutoryRateService(approvalContext, new AuditService(approvalContext));
+            await approvalService.ApproveAsync(companyId, rateId, Guid.NewGuid());
+        }
+
+        await Task.WhenAll(Approve(early.Id), Approve(late.Id));
+
+        await using var verify = db.NewContext(companyId);
+        var rates = await verify.StatutoryRates.Where(x => x.CompanyId == companyId &&
+            x.Code == "NSSA_EMPLOYEE" && x.Currency == "ZWG" && x.ApprovedBy != null)
+            .OrderBy(x => x.EffectiveFrom).ToListAsync();
+        Assert.Equal(2, rates.Count);
+        Assert.Equal(new DateTime(2026, 12, 31), rates[0].EffectiveTo);
+        Assert.Null(rates[1].EffectiveTo);
+        Assert.All(rates, rate => Assert.Equal("ZWG", rate.Currency));
+        Assert.True(rates[0].EffectiveTo < rates[1].EffectiveFrom);
+    }
+
     private sealed class TestJurisdictionAdapter : IStatutoryPackActivationAdapter
     {
         public TestJurisdictionAdapter(string jurisdictionCode) => JurisdictionCode = jurisdictionCode;
