@@ -150,8 +150,20 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         // Delegation and emergency access (7.4)
         // ---------------------------------------------------------------------------------------------
-        public async Task<ApprovalDelegation> CreateDelegationAsync(Guid companyId, Guid delegatorId, Guid delegateId, string? entityType,
+        public Task<ApprovalDelegation> CreateDelegationAsync(Guid companyId, Guid delegatorId, Guid delegateId, string? entityType,
             decimal? maxAmount, DateTime validFrom, DateTime validTo, string reason, bool isEmergency, Guid? actingUserId, CancellationToken ct = default)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync($"approval-delegations:{companyId:N}", token);
+                return await CreateDelegationCoreAsync(companyId, delegatorId, delegateId, entityType,
+                    maxAmount, validFrom, validTo, reason, isEmergency, actingUserId, token);
+            }, ct);
+        }
+
+        private async Task<ApprovalDelegation> CreateDelegationCoreAsync(Guid companyId, Guid delegatorId, Guid delegateId, string? entityType,
+            decimal? maxAmount, DateTime validFrom, DateTime validTo, string reason, bool isEmergency, Guid? actingUserId, CancellationToken ct)
         {
             if (delegatorId == delegateId) throw new InvalidOperationException("You cannot delegate to yourself.");
             if (validTo <= validFrom) throw new InvalidOperationException("The delegation must end after it starts.");
@@ -212,11 +224,23 @@ namespace ApexERP.Application.Services
             await _db.ApprovalMatrixTiers.Where(t => t.CompanyId == companyId && t.EntityType == entityType && t.IsActive)
                 .OrderBy(t => t.UpToAmount).ToListAsync(ct);
 
-        public async Task<List<ApprovalMatrixTier>> ReplaceTiersAsync(Guid companyId, string entityType, IEnumerable<ApprovalMatrixTier> tiers, Guid? userId, CancellationToken ct = default)
+        public Task<List<ApprovalMatrixTier>> ReplaceTiersAsync(Guid companyId, string entityType, IEnumerable<ApprovalMatrixTier> tiers, Guid? userId, CancellationToken ct = default)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync($"approval-matrix:{companyId:N}:{entityType}", token);
+                return await ReplaceTiersCoreAsync(companyId, entityType, tiers, userId, token);
+            }, ct);
+        }
+
+        private async Task<List<ApprovalMatrixTier>> ReplaceTiersCoreAsync(Guid companyId, string entityType,
+            IEnumerable<ApprovalMatrixTier> tiers, Guid? userId, CancellationToken ct)
         {
             var list = tiers.OrderBy(t => t.UpToAmount).ToList();
             if (list.Count == 0) throw new InvalidOperationException("At least one tier is required.");
             if (list.Any(t => string.IsNullOrWhiteSpace(t.RequiredRoleName))) throw new InvalidOperationException("Every tier needs a role.");
+            if (list.Any(t => t.UpToAmount <= 0m)) throw new InvalidOperationException("Approval tier limits must be positive amounts in the company's functional currency.");
             if (list.Select(t => t.UpToAmount).Distinct().Count() != list.Count) throw new InvalidOperationException("Tier limits must be distinct.");
             var roleNames = await _db.Roles.Where(r => r.CompanyId == companyId).Select(r => r.Name).ToListAsync(ct);
             var unknown = list.Select(t => t.RequiredRoleName).Where(n => !roleNames.Contains(n, StringComparer.OrdinalIgnoreCase)).Distinct().ToList();
@@ -236,11 +260,6 @@ namespace ApexERP.Application.Services
             return await GetTiersAsync(companyId, entityType, ct);
         }
 
-        /// <summary>
-        /// May this user approve this transaction? Checks (1) no self-approval, (2) authority for the amount from the configured
-        /// matrix (when no matrix exists for the type the other controls still apply), (3) otherwise an active delegation from
-        /// someone who has that authority. Material-field changes after approval are handled by <see cref="ApprovalMatrix.ApprovalInvalidated"/>.
-        /// </summary>
         public async Task<ApprovalDecision> CheckApprovalAuthorityAsync(Guid companyId, Guid approverId, string entityType, decimal amount,
             Guid? preparedBy, CancellationToken ct = default)
         {
@@ -288,28 +307,67 @@ namespace ApexERP.Application.Services
             return m == null ? new MaterialityThresholds(1000m, 10000m, 100000m) : new MaterialityThresholds(m.MediumThreshold, m.HighThreshold, m.CriticalThreshold);
         }
 
-        public async Task<MaterialityConfiguration> ProposeMaterialityAsync(Guid companyId, decimal medium, decimal high, decimal critical, string currency, Guid? userId, CancellationToken ct = default)
+        public Task<MaterialityConfiguration> ProposeMaterialityAsync(Guid companyId, decimal medium, decimal high, decimal critical, string currency, Guid? userId, CancellationToken ct = default)
         {
-            if (!(0 < medium && medium < high && high < critical)) throw new InvalidOperationException("Thresholds must satisfy 0 < medium < high < critical.");
-            var last = await _db.MaterialityConfigurations.Where(x => x.CompanyId == companyId).MaxAsync(x => (int?)x.Version, ct) ?? 0;
-            var cfg = new MaterialityConfiguration { CompanyId = companyId, Version = last + 1, Currency = currency, MediumThreshold = medium, HighThreshold = high, CriticalThreshold = critical, CreatedBy = userId, IsActive = false };
-            _db.MaterialityConfigurations.Add(cfg);
-            _audit.Record(companyId, userId, "Materiality.Proposed", "Governance", nameof(MaterialityConfiguration), cfg.Id, null, new { cfg.Version, medium, high, critical });
-            await _db.SaveChangesAsync(ct);
-            return cfg;
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync($"materiality-config:{companyId:N}", token);
+                if (!(0 < medium && medium < high && high < critical))
+                    throw new InvalidOperationException("Thresholds must satisfy 0 < medium < high < critical.");
+
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                    .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var normalizedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+                    normalizedCurrency.Length != 3 || normalizedCurrency.Any(ch => ch < 'A' || ch > 'Z') ||
+                    !string.Equals(normalizedCurrency, functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Materiality thresholds must use the company's current three-letter functional currency.");
+
+                var last = await _db.MaterialityConfigurations.Where(x => x.CompanyId == companyId)
+                    .MaxAsync(x => (int?)x.Version, token) ?? 0;
+                var cfg = new MaterialityConfiguration
+                {
+                    CompanyId = companyId, Version = last + 1, Currency = normalizedCurrency,
+                    MediumThreshold = medium, HighThreshold = high, CriticalThreshold = critical,
+                    CreatedBy = userId, IsActive = false
+                };
+                _db.MaterialityConfigurations.Add(cfg);
+                _audit.Record(companyId, userId, "Materiality.Proposed", "Governance", nameof(MaterialityConfiguration),
+                    cfg.Id, null, new { cfg.Version, medium, high, critical, currency = normalizedCurrency });
+                await _db.SaveChangesAsync(token);
+                return cfg;
+            }, ct);
         }
 
-        public async Task<MaterialityConfiguration> ApproveMaterialityAsync(Guid companyId, Guid id, Guid approverId, CancellationToken ct = default)
+        public Task<MaterialityConfiguration> ApproveMaterialityAsync(Guid companyId, Guid id, Guid approverId, CancellationToken ct = default)
         {
-            var cfg = await _db.MaterialityConfigurations.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Materiality configuration not found.");
-            if (cfg.IsActive) return cfg;
-            if (cfg.CreatedBy == approverId) throw new InvalidOperationException("Thresholds must be approved by someone other than the proposer.");
-            foreach (var other in await _db.MaterialityConfigurations.Where(x => x.CompanyId == companyId && x.IsActive).ToListAsync(ct)) other.IsActive = false;
-            cfg.IsActive = true; cfg.ApprovedBy = approverId; cfg.ApprovedAt = DateTime.UtcNow; cfg.EffectiveFrom = DateTime.UtcNow;
-            _audit.Record(companyId, approverId, "Materiality.Approved", "Governance", nameof(MaterialityConfiguration), cfg.Id, null, new { cfg.Version });
-            await _db.SaveChangesAsync(ct);
-            return cfg;
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync($"materiality-config:{companyId:N}", token);
+                var cfg = await _db.MaterialityConfigurations.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Materiality configuration not found.");
+                if (cfg.IsActive) return cfg;
+                if (cfg.CreatedBy == approverId) throw new InvalidOperationException("Thresholds must be approved by someone other than the proposer.");
+
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                    .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+                    !string.Equals(cfg.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The materiality proposal no longer uses the company's current functional currency.");
+
+                foreach (var other in await _db.MaterialityConfigurations.Where(x => x.CompanyId == companyId && x.IsActive).ToListAsync(token))
+                    other.IsActive = false;
+                cfg.IsActive = true;
+                cfg.ApprovedBy = approverId;
+                cfg.ApprovedAt = DateTime.UtcNow;
+                cfg.EffectiveFrom = DateTime.UtcNow;
+                _audit.Record(companyId, approverId, "Materiality.Approved", "Governance", nameof(MaterialityConfiguration),
+                    cfg.Id, null, new { cfg.Version });
+                await _db.SaveChangesAsync(token);
+                return cfg;
+            }, ct);
         }
 
         public Task<List<MaterialityConfiguration>> ListMaterialityAsync(Guid companyId, CancellationToken ct = default) =>
