@@ -452,6 +452,23 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         var overriddenCompany = await verify.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == overriddenId);
         Assert.Equal("EUR", overriddenCompany.BaseCurrency);
         Assert.Equal("GBP", overriddenCompany.FunctionalCurrency);
+
+        // The existing organisation screen sends only Currency. Preserve its historical
+        // contract by applying a single supplied currency to both company currency fields.
+        var singleCurrency = await client.PostAsJsonAsync("/api/v1/organisation/companies", new
+        {
+            Name = "Single currency subsidiary",
+            RegistrationNo = "MULTI-ENTITY-003",
+            Currency = "EUR",
+            FiscalYearStartMonth = 1
+        });
+        Assert.Equal(HttpStatusCode.Created, singleCurrency.StatusCode);
+        var singleCurrencyBody = await singleCurrency.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var singleCurrencyId = singleCurrencyBody.GetProperty("id").GetGuid();
+        var singleCurrencyCompany = await verify.Companies.IgnoreQueryFilters()
+            .SingleAsync(x => x.Id == singleCurrencyId);
+        Assert.Equal("EUR", singleCurrencyCompany.BaseCurrency);
+        Assert.Equal("EUR", singleCurrencyCompany.FunctionalCurrency);
     }
 
 }
