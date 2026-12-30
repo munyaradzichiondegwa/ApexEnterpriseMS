@@ -9,6 +9,60 @@ namespace ApexERP.Tests;
 
 public sealed class FxSettlementPostingIntegrationTests
 {
+
+    [Fact]
+    public void Prior_settlement_lifecycle_rejects_draft_duplicate_and_non_exact_reversal_siblings()
+    {
+        var companyId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var controlAccountId = Guid.NewGuid();
+        var original = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Source = JournalSource.AP,
+            Reference = "PAY-001", EntryDate = new DateTime(2026, 12, 10),
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new() { GlAccountId = expenseAccountId, Debit = 100m, BaseDebit = 120m, Currency = "USD", ExchangeRate = 1.2m },
+                new() { GlAccountId = controlAccountId, Credit = 100m, BaseCredit = 120m, Currency = "USD", ExchangeRate = 1.2m }
+            }
+        };
+        var settlementDate = new DateTime(2026, 12, 12);
+
+        Assert.True(FxSettlementPosting.IsValidPriorSettlementLifecycle(
+            original, Array.Empty<JournalEntry>(), settlementDate));
+
+        var draftSibling = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Source = JournalSource.AP,
+            Reference = original.Reference, EntryDate = new DateTime(2026, 12, 11),
+            Status = JournalStatus.Draft, ReversalOfId = original.Id
+        };
+        Assert.False(FxSettlementPosting.IsValidPriorSettlementLifecycle(
+            original, new[] { draftSibling }, settlementDate));
+
+        original.Status = JournalStatus.Reversed;
+        var reversal = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Source = original.Source,
+            Reference = original.Reference, EntryDate = new DateTime(2026, 12, 11),
+            Status = JournalStatus.Posted, ReversalOfId = original.Id,
+            Lines = original.Lines.Select(line => new JournalLine
+            {
+                GlAccountId = line.GlAccountId, Debit = line.Credit, Credit = line.Debit,
+                BaseDebit = line.BaseCredit, BaseCredit = line.BaseDebit,
+                Currency = line.Currency, ExchangeRate = line.ExchangeRate
+            }).ToList()
+        };
+        Assert.True(FxSettlementPosting.IsValidPriorSettlementLifecycle(
+            original, new[] { reversal }, settlementDate));
+        Assert.False(FxSettlementPosting.IsValidPriorSettlementLifecycle(
+            original, new[] { reversal, draftSibling }, settlementDate));
+
+        reversal.Lines[0].BaseCredit = 119m;
+        Assert.False(FxSettlementPosting.IsValidPriorSettlementLifecycle(
+            original, new[] { reversal }, settlementDate));
+    }
     [PostgresFact]
     public async Task Rate_resolution_uses_effective_inverse_and_rejects_future_or_stale_rates()
     {
