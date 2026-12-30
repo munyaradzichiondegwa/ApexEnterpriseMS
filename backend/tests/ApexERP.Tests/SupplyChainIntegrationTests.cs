@@ -1162,7 +1162,7 @@ public sealed class SupplyChainIntegrationTests
 
         // A posted pointer is not sufficient: procurement reconciliation must reject
         // an altered compensating journal even when its status and ReversalOfId remain valid.
-        await using (var tamperContext = db.NewContext(companyId, managerId, tenantId))
+        await using (var tamperContext = db.NewContext(companyId, managerId))
         {
             var alteredReversalLine = await tamperContext.JournalLines.FirstAsync(x =>
                 x.JournalEntryId == compensatingJournal.Id);
