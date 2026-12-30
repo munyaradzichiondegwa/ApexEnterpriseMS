@@ -1430,7 +1430,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("JournalEntryId");
                     b.HasIndex("ReversalJournalEntryId");
                     b.HasIndex("CompanyId", "CreditNoteNo").IsUnique();
-                    b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId");
+                    b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId")
+                        .IsUnique().HasFilter("\"Status\" <> 2");
                     b.HasIndex("CompanyId", "SupplierId", "Status", "CreditNoteDate");
                     b.ToTable("ApSupplierCreditNotes", t =>
                     {
