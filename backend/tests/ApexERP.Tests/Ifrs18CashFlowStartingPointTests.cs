@@ -41,6 +41,19 @@ public sealed class Ifrs18CashFlowStartingPointTests
     }
 
     [Fact]
+    public void Complete_published_tax_cash_evidence_allows_operating_profit_starting_point()
+    {
+        var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
+            80m, true, true, 60m, 100m, 80m, 0m, 80m, -20m,
+            incomeTaxCashFlowEvidenceComplete: true);
+
+        Assert.True(result.IsApplicable);
+        Assert.True(result.IsComplete);
+        Assert.Equal(60m, result.Amount);
+        Assert.Null(result.Exception);
+    }
+
+    [Fact]
     public void Incomplete_ifrs18_mapping_fails_closed_in_2027()
     {
         var result = CashFlowStatementService.ResolveIfrs18CashFlowStartingPoint(
