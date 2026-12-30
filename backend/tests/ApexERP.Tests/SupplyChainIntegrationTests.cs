@@ -1868,6 +1868,27 @@ public sealed class SupplyChainIntegrationTests
             await ctx.SaveChangesAsync();
             targetInvoiceId = targetInvoice.Id;
 
+            var accrualOriginal = await gl.PostAsync(companyId, UtcDate(2), JournalSource.Accrual,
+                "Matched PO accrual", "ACR-AP-CREDIT-001",
+                new[]
+                {
+                    new GlLineRequest(expenseId, 5m, 0m, "USD", 1m, null, "Accrued operating expense"),
+                    new GlLineRequest(apControlId, 0m, 5m, "USD", 1m, null, "Accrued liability")
+                }, CancellationToken.None, Guid.NewGuid());
+            var accrualReversal = await gl.ReverseAsync(companyId, accrualOriginal.Id, UtcDate(5),
+                "Matched to AP invoice " + targetInvoiceNo, CancellationToken.None, Guid.NewGuid());
+            var matchedAccrual = new AccrualSchedule
+            {
+                CompanyId = companyId, Description = "Matched PO accrual", Amount = 5m, Currency = "USD",
+                AccrualDate = UtcDate(2), ExpenseAccountId = expenseId,
+                AccruedLiabilityAccountId = apControlId, SupplierId = supplierId,
+                AutoReverse = true, Status = "Matched", JournalEntryId = accrualOriginal.Id,
+                ReversalJournalEntryId = accrualReversal.Id, MatchedApInvoiceId = targetInvoiceId,
+                CreatedBy = Guid.NewGuid()
+            };
+            ctx.AccrualSchedules.Add(matchedAccrual);
+            await ctx.SaveChangesAsync();
+
             var draftReturn = await supply.CreateSupplierReturnAsync(companyId, receipt.Id,
                 returnDate, "Return two invoiced units",
                 new[] { new SupplierReturnLineRequest(receipt.Lines.Single().Id, 2m, sourceInvoiceLineId) },
@@ -2017,6 +2038,16 @@ public sealed class SupplyChainIntegrationTests
 
             reversedCreditNote.ReversedAtUtc = exactCreditReversalDate;
             await ctx.SaveChangesAsync();
+
+            var exactAccrualReversalId = matchedAccrual.ReversalJournalEntryId!.Value;
+            matchedAccrual.ReversalJournalEntryId = targetJournal.Id;
+            await ctx.SaveChangesAsync();
+            var mismatchedAccrualPointer = await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.Contains(mismatchedAccrualPointer.Exceptions,
+                x => x.Contains("Accrual", StringComparison.OrdinalIgnoreCase));
+            matchedAccrual.ReversalJournalEntryId = exactAccrualReversalId;
+            await ctx.SaveChangesAsync();
+
             var reconciliation = await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
             Assert.DoesNotContain(reconciliation.Exceptions, x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
 
