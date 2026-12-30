@@ -687,7 +687,15 @@ public sealed class GroupFinancialStatementPackService
         if (accounts.Count != ids.Length)
             throw new InvalidOperationException("A mapped ledger account is missing or belongs to another company.");
         var endExclusive = ReportingDates.EndExclusive(end);
-        var balances = await db.JournalLines.IgnoreQueryFilters()
+        var sourceJournalIds = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+            .Where(line => ids.Contains(line.GlAccountId) && line.JournalEntry!.CompanyId == company &&
+                (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                line.JournalEntry.EntryDate < endExclusive)
+            .Select(line => line.JournalEntryId).Distinct().ToArrayAsync(ct);
+        await ReconciliationService.EnsureSelectedJournalReversalEvidenceAsync(
+            db.JournalEntries, company, sourceJournalIds, ct,
+            "Framework source schedule closing balances");
+        var balances = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
             .Where(l => ids.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == company &&
                 (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
                 l.JournalEntry.EntryDate < endExclusive)
