@@ -709,7 +709,8 @@ namespace ApexERP.Application.Services
 
         internal static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false, bool requireGrantDimension = false)
         {
-            if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
+            if (original.Id == reversal.Id || original.ReversalOfId.HasValue ||
+                original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
                 reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
                 original.Source != reversal.Source || original.Reference != reversal.Reference ||
                 reversal.EntryDate.Date < original.EntryDate.Date ||
@@ -743,14 +744,15 @@ namespace ApexERP.Application.Services
             bool BalancedReversalEvidence(JournalEntry journal)
             {
                 var currencies = journal.Lines.Select(x => x.Currency?.ToUpperInvariant()).Distinct().ToList();
+                var validLines = journal.Lines.All(x => !string.IsNullOrWhiteSpace(x.Currency) &&
+                    x.ExchangeRate > 0m && x.Debit >= 0m && x.Credit >= 0m &&
+                    x.BaseDebit >= 0m && x.BaseCredit >= 0m &&
+                    !(x.Debit > 0m && x.Credit > 0m) && !(x.BaseDebit > 0m && x.BaseCredit > 0m) &&
+                    Math.Abs(x.BaseDebit - Math.Round(x.Debit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance &&
+                    Math.Abs(x.BaseCredit - Math.Round(x.Credit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
+                if (!validLines || currencies.Any(x => string.IsNullOrWhiteSpace(x))) return false;
                 if (currencies.Count <= 1) return IsBalancedPostedSourceJournal(journal);
-                return currencies.All(x => !string.IsNullOrWhiteSpace(x)) &&
-                    Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) <= Tolerance &&
-                    journal.Lines.All(x => x.ExchangeRate > 0m && x.Debit >= 0m && x.Credit >= 0m &&
-                        x.BaseDebit >= 0m && x.BaseCredit >= 0m &&
-                        !(x.Debit > 0m && x.Credit > 0m) && !(x.BaseDebit > 0m && x.BaseCredit > 0m) &&
-                        Math.Abs(x.BaseDebit - Math.Round(x.Debit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance &&
-                        Math.Abs(x.BaseCredit - Math.Round(x.Credit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
+                return Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) <= Tolerance;
             }
             return remaining.Count == 0 &&
                 BalancedReversalEvidence(original) && BalancedReversalEvidence(reversal);
