@@ -28,7 +28,7 @@ export default function GrantsPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [newGrant, setNewGrant] = useState({
-    grantNo: "", title: "", donorCustomerId: "", awardAmount: 0, currency: "USD",
+    grantNo: "", title: "", donorCustomerId: "", awardAmount: 0, currency: "",
     startDate: "", endDate: "", indirectCostRatePct: 10, restrictionsJson: "{}", enforceRestriction: true,
   });
   const [newBeneficiary, setNewBeneficiary] = useState({ name: "", idNo: "", location: "", gender: "", vulnerabilityCategory: "" });
@@ -243,7 +243,7 @@ export default function GrantsPage() {
                 <h2 className="font-semibold">Create sub-award — {selectedGrant.grantNo}</h2>
                 <div><label className="label">Sub-awardee</label><input className="input" required value={subAwardForm.subAwardeeName} onChange={e=>setSubAwardForm({...subAwardForm,subAwardeeName:e.target.value})}/></div>
                 <div><label className="label">Vendor ID (optional)</label><input className="input" value={subAwardForm.vendorId} onChange={e=>setSubAwardForm({...subAwardForm,vendorId:e.target.value})}/></div>
-                <div className="grid grid-cols-2 gap-2"><div><label className="label">Amount</label><input className="input" type="number" min="0.01" step="0.01" required value={subAwardForm.amount} onChange={e=>setSubAwardForm({...subAwardForm,amount:Number(e.target.value)})}/></div><div><label className="label">Currency</label><select className="input" value={subAwardForm.currency} onChange={e=>setSubAwardForm({...subAwardForm,currency:e.target.value})}><option>USD</option><option>ZWG</option><option>ZWL</option></select></div></div>
+                <div className="grid grid-cols-2 gap-2"><div><label className="label">Amount</label><input className="input" type="number" min="0.01" step="0.01" required value={subAwardForm.amount} onChange={e=>setSubAwardForm({...subAwardForm,amount:Number(e.target.value)})}/></div><div><label className="label">Currency</label><select className="input" value={subAwardForm.currency} onChange={e=>setSubAwardForm({...subAwardForm,currency:e.target.value})}><option value="">Use grant currency</option><option>USD</option><option>ZWG</option><option>ZWL</option></select></div></div>
                 <div className="grid grid-cols-2 gap-2"><div><label className="label">Start</label><input className="input" type="date" required value={subAwardForm.startDate} onChange={e=>setSubAwardForm({...subAwardForm,startDate:e.target.value})}/></div><div><label className="label">End</label><input className="input" type="date" required value={subAwardForm.endDate} onChange={e=>setSubAwardForm({...subAwardForm,endDate:e.target.value})}/></div></div>
                 <div><label className="label">Reporting requirements</label><textarea className="input" rows={2} value={subAwardForm.reportingRequirements} onChange={e=>setSubAwardForm({...subAwardForm,reportingRequirements:e.target.value})}/></div>
                 <button className="btn-primary w-full">Create sub-award</button>
