@@ -15,7 +15,7 @@ export default function PayrollPage() {
   const [statutoryEvidence, setStatutoryEvidence] = useState<any[]>([]);
   const [selectedEvidenceFile, setSelectedEvidenceFile] = useState<File | null>(null);
   const [evidenceDescription, setEvidenceDescription] = useState("");
-  const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "USD" });
+  const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "" });
   const [submissionForm, setSubmissionForm] = useState({ agency: "ZIMRA", submissionReference: "", evidenceReference: "" });
   const [ackForm, setAckForm] = useState({ agency: "ZIMRA", accepted: true, acknowledgementReference: "", evidenceReference: "" });
   const [paymentForm, setPaymentForm] = useState({ agency: "ZIMRA", bankTransactionId: "", paidAt: "", amount: 0, paymentReference: "", evidenceReference: "" });
@@ -28,7 +28,7 @@ export default function PayrollPage() {
   const [employeeHistory, setEmployeeHistory] = useState<any[]>([]);
   const [historyEmployee, setHistoryEmployee] = useState<any>(null);
   const [employeeEditForm, setEmployeeEditForm] = useState<any>({});
-  const [lifecycleForm, setLifecycleForm] = useState({ eventType: "Transfer", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: "USD" });
+  const [lifecycleForm, setLifecycleForm] = useState({ eventType: "Transfer", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: "" });
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedRun, setSelectedRun] = useState<any>(null);
   const [payslip, setPayslip] = useState<any>(null);
@@ -36,8 +36,8 @@ export default function PayrollPage() {
   const [postingAccounts, setPostingAccounts] = useState({ salariesExpenseAccountId: "", nssaEmployerExpenseAccountId: "", payeControlAccountId: "", nssaControlAccountId: "", aidsLevyControlAccountId: "", netPayControlAccountId: "" });
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [newEmployee, setNewEmployee] = useState({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "USD", departmentId: "" });
-  const [runForm, setRunForm] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear(), currency: "USD" });
+  const [newEmployee, setNewEmployee] = useState({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "", departmentId: "" });
+  const [runForm, setRunForm] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear(), currency: "" });
 
   function load() {
     api.get("/payroll/employees").then((r) => setEmployees(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -98,7 +98,7 @@ export default function PayrollPage() {
   }
 
   async function startEmployeeRehire(employee: any) {
-    setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: employee.currency || "USD" });
+    setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: employee.currency || "" });
     await openEmployeeHistory(employee);
   }
 
@@ -127,7 +127,7 @@ export default function PayrollPage() {
 
   async function setEmployeeActive(employee: any) {
     if (!employee.isActive) {
-      setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: employee.departmentId || "", position: "", basicSalary: "", currency: employee.currency || "USD" });
+      setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: employee.departmentId || "", position: "", basicSalary: "", currency: employee.currency || "" });
       await openEmployeeHistory(employee);
       setMsg("Record a dated rehire event with its reason before restoring this employee to active status.");
       return;
@@ -153,7 +153,7 @@ export default function PayrollPage() {
     e.preventDefault();
     try {
       await api.post("/payroll/employees", { ...newEmployee, departmentId: newEmployee.departmentId || null });
-      setNewEmployee({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "USD", departmentId: "" });
+      setNewEmployee({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "", departmentId: "" });
       setMsg("Employee created.");
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
