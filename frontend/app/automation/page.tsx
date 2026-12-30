@@ -52,11 +52,12 @@ function Steps({ base, row, reload, run }: { base: string; row: Row; reload: () 
 }
 
 function Accruals() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/automation/accruals", []);
   const act = useAction();
   const [f, setF] = useState({ description: "", amount: "", date: today(), expense: "", liability: "", autoReverse: true });
   const submit = (e: React.FormEvent) => { e.preventDefault(); act.run(async () => {
-    await api.post("/automation/accruals", { description: f.description, amount: Number(f.amount), currency: "", accrualDate: f.date, expenseAccountId: f.expense, accruedLiabilityAccountId: f.liability, autoReverse: f.autoReverse });
+    await api.post("/automation/accruals", { description: f.description, amount: Number(f.amount), currency: user?.functionalCurrency ?? "", accrualDate: f.date, expenseAccountId: f.expense, accruedLiabilityAccountId: f.liability, autoReverse: f.autoReverse });
     setF({ ...f, description: "", amount: "" }); await reload();
   }, "Accrual created as a draft."); };
   return (
@@ -85,11 +86,12 @@ function Accruals() {
 }
 
 function Prepayments() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/automation/prepayments", []);
   const act = useAction();
   const [f, setF] = useState({ description: "", total: "", start: today(), months: "12", asset: "", expense: "" });
   const submit = (e: React.FormEvent) => { e.preventDefault(); act.run(async () => {
-    await api.post("/automation/prepayments", { description: f.description, totalAmount: Number(f.total), currency: "", startDate: f.start, months: Number(f.months), prepaidAssetAccountId: f.asset, expenseAccountId: f.expense });
+    await api.post("/automation/prepayments", { description: f.description, totalAmount: Number(f.total), currency: user?.functionalCurrency ?? "", startDate: f.start, months: Number(f.months), prepaidAssetAccountId: f.asset, expenseAccountId: f.expense });
     setF({ ...f, description: "", total: "" }); await reload();
   }, "Schedule created. Approve it to start the monthly amortisation."); };
   return (
@@ -120,6 +122,7 @@ function Prepayments() {
 }
 
 function Revenue() {
+  const { user } = useAuth();
   const contracts = useLoad<Row[]>("/automation/revenue/contracts", []);
   const position = useLoad<Row[]>("/automation/revenue/position", []);
   const act = useAction();
@@ -127,7 +130,7 @@ function Revenue() {
   const reload = async () => { await contracts.reload(); await position.reload(); };
   const submit = (e: React.FormEvent) => { e.preventDefault(); act.run(async () => {
     await api.post("/automation/revenue/contracts", {
-      contractNo: f.no, customerId: f.customer, startDate: f.start, endDate: f.end || null, transactionPrice: Number(f.price), currency: "",
+      contractNo: f.no, customerId: f.customer, startDate: f.start, endDate: f.end || null, transactionPrice: Number(f.price), currency: user?.functionalCurrency ?? "",
       receivableAccountId: f.receivable, contractLiabilityAccountId: f.liability, contractAssetAccountId: f.asset || null,
       obligations: [{ description: f.obDesc || "Performance obligation", standaloneSellingPrice: Number(f.price), pattern: f.pattern, startDate: f.start, endDate: f.pattern === "Ratable" ? f.end : null, revenueAccountId: f.obRevenue }],
     });
