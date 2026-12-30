@@ -741,7 +741,7 @@ namespace ApexERP.Application.Services
                     $"{context} is blocked by {invalid} missing, duplicate, cross-company or non-exact journal reversal evidence issue(s).");
         }
 
-        internal static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false, bool requireGrantDimension = false)
+        public static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false, bool requireGrantDimension = false)
         {
             if (original.Id == reversal.Id || original.ReversalOfId.HasValue ||
                 original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
