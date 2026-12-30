@@ -27,7 +27,7 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   const [resourceActuals, setResourceActuals] = useState<Record<string,{quantity:string;cost:string}>>({});
   const [closeouts, setCloseouts] = useState<Closeout[]>([]);
   const [resource, setResource] = useState({ type: "Employee", name: "", sourceId: "", warehouseId: "", unit: "Hours", quantity: 1, unitCost: 0, startDate: new Date().toISOString().slice(0,10), endDate: "", notes: "" });
-  const [milestone, setMilestone] = useState({ name: "", dueDate: new Date().toISOString().slice(0,10), amount: 0, currency: "USD", exchangeRate: 1, revenue: "", ar: "", vatControl: "", vatOutput: "" });
+  const [milestone, setMilestone] = useState({ name: "", dueDate: new Date().toISOString().slice(0,10), amount: 0, currency: "", exchangeRate: 1, revenue: "", ar: "", vatControl: "", vatOutput: "" });
   const [cost, setCost] = useState({ sourceType: "Timesheet", sourceId: "", date: new Date().toISOString().slice(0,10), amount: 0, debit: "", credit: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
