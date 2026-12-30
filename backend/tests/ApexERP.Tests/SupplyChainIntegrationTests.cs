@@ -1978,6 +1978,26 @@ public sealed class SupplyChainIntegrationTests
             var finalAgeing = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
             Assert.Equal(10m, Assert.Single(finalAgeing).Total);
 
+            var reversedCreditNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId);
+            var exactCreditReversalId = reversedCreditNote.ReversalJournalEntryId!.Value;
+            var exactCreditReversalDate = reversedCreditNote.ReversedAtUtc!.Value;
+            reversedCreditNote.ReversalJournalEntryId = targetJournal.Id;
+            await ctx.SaveChangesAsync();
+            var mismatchedPointerReconciliation =
+                await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.Contains(mismatchedPointerReconciliation.Exceptions,
+                x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
+
+            reversedCreditNote.ReversalJournalEntryId = exactCreditReversalId;
+            reversedCreditNote.ReversedAtUtc = UtcDate(6);
+            await ctx.SaveChangesAsync();
+            var mismatchedDateReconciliation =
+                await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.Contains(mismatchedDateReconciliation.Exceptions,
+                x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
+
+            reversedCreditNote.ReversedAtUtc = exactCreditReversalDate;
+            await ctx.SaveChangesAsync();
             var reconciliation = await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
             Assert.DoesNotContain(reconciliation.Exceptions, x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
 
