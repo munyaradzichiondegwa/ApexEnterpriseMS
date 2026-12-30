@@ -972,6 +972,12 @@ public sealed class ConsolidationIntercompanyIntegrationTests
                 new GlAccount { Id = interestReceivedId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-INT-R", Name = "Interest received", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.InterestReceived },
                 new GlAccount { Id = dividendsPaidId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-DIV-P", Name = "Dividends paid", Type = GlAccountType.Equity, Currency = "USD", CashFlowCategory = CashFlowCategory.DividendsPaid },
                 new GlAccount { Id = dividendsReceivedId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-DIV-R", Name = "Dividends received", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.DividendsReceived });
+            seed.TenantJurisdictions.Add(new TenantJurisdiction
+            {
+                TenantId = group.TenantId, CompanyId = group.ParentId, CountryCode = "ZW",
+                FunctionalCurrency = "USD", ReportingFramework = "IFRS", IsPrimary = true,
+                ConfigurationStatus = "Verified"
+            });
             seed.BankAccounts.Add(new BankAccount
             {
                 CompanyId = group.CompanyAId, Name = "Group test bank", AccountNo = "IAS7-GROUP-001",
@@ -1001,9 +1007,24 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             await seed.SaveChangesAsync();
         }
 
+        await using (var policyContext = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var policyService = new Ifrs18PresentationService(policyContext, new AuditService(policyContext));
+            var preparer = Guid.NewGuid();
+            var approver = Guid.NewGuid();
+            var draft = await policyService.CreateIas7CashFlowPolicyDraftAsync(
+                group.CompanyAId, preparer, "Financing", "Investing", "Investing", "Financing",
+                new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+                "Classify interest and dividend cash flows consistently by their elected IAS 7 activity.",
+                new[] { "IAS7-GROUP-POLICY-APPROVAL", "IAS7-GROUP-POLICY-SUPPORT" });
+            await policyService.ApproveIas7CashFlowPolicyDraftAsync(group.CompanyAId, draft.Id, approver);
+        }
+
         await using var reporting = db.NewContext(group.ParentId, tenantId: group.TenantId);
         var consolidation = new ConsolidationService(reporting, new ReportingService(reporting), new GroupScopeService(reporting));
-        var service = new GroupCashFlowStatementService(reporting, consolidation);
+        var ifrs18Presentation = new Ifrs18PresentationService(reporting, new AuditService(reporting));
+        var service = new GroupCashFlowStatementService(reporting, consolidation,
+            ifrs18PresentationService: ifrs18Presentation);
         var result = await service.GetStatementAsync(
             group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
 
