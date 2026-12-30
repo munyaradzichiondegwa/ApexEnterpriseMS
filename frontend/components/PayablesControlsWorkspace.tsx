@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AccountSelect, SupplierSelect } from "@/components/Pickers";
 import { Badge, DataTable, Loading, Notice, PageHeader, Panel, Section, Tabs, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -32,7 +32,8 @@ function Runs() {
   const invoices = useLoad<Row[]>("/ap/invoices", []);
   const act = useAction();
   const [bank, setBank] = useState(""); const [apAcct, setApAcct] = useState(""); const [date, setDate] = useState(today());
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState("");
+  useEffect(() => { if (!currency && user?.functionalCurrency) setCurrency(user.functionalCurrency); }, [currency, user?.functionalCurrency]);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const openRunInvoiceIds = new Set(runs.data.filter((r) => r.status === "Draft" || r.status === "Authorised").flatMap((r) => (r.items ?? []).map((i: Row) => i.apInvoiceId)));
   const payable = invoices.data.filter((i) => i.outstanding > 0 && i.status !== "Draft" && i.status !== "Cancelled" && i.currency === currency && i.matchStatus !== "Discrepancy" && !openRunInvoiceIds.has(i.id) && Number(i.vatAmount || 0) === 0 && Number(i.whtAmount || 0) === 0);
