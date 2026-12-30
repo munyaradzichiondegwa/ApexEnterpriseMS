@@ -810,3 +810,45 @@ public sealed class CashFlowStatementIntegrationTests
     }
 
 }
+
+
+public sealed class SupplierFinanceDisclosureIntegrationTests
+{
+    [PostgresFact]
+    public async Task Notes_disclosure_blocks_an_arrangement_without_linked_AP_liability_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Supplier Finance Disclosure Entity",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.SupplierFinanceArrangements.Add(new SupplierFinanceArrangement
+            {
+                CompanyId = companyId, ArrangementReference = "SF-ARR-001",
+                FinanceProviderName = "Example Finance Provider",
+                TermsAndConditions = "Provider settles approved supplier invoices; entity pays provider on contractual maturity.",
+                EffectiveFrom = new DateTime(2026, 1, 1), IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var service = new NotesToFinancialStatementsService(
+            context, new ArService(context, gl), new ApService(context, gl));
+
+        var notes = await service.GetNotesAsync(
+            companyId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        var disclosure = Assert.Single(notes.SupplierFinanceArrangements);
+        Assert.Equal("SF-ARR-001", disclosure.ArrangementReference);
+        Assert.False(disclosure.IsComplete);
+        Assert.Contains(disclosure.EvidenceExceptions,
+            x => x.Contains("No AP liabilities are linked", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("incomplete", notes.SupplierFinanceDisclosureStatus, StringComparison.OrdinalIgnoreCase);
+    }
+}
