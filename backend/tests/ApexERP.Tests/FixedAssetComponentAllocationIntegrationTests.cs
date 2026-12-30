@@ -208,6 +208,27 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.Equal(720m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(2, await verify.FixedAssetComponentAllocations.CountAsync(x => x.BatchId == batchId));
 
+        var notesGl = new GlPostingService(verify, new AuditService(verify), new JournalControlOptions());
+        var notesService = new NotesToFinancialStatementsService(
+            verify, new ArService(verify, notesGl), new ApService(verify, notesGl));
+        var notes = await notesService.GetNotesAsync(
+            companyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 31));
+        var parentPpe = notes.PropertyPlantEquipment.Single(x => x.CategoryName == "Plant and equipment");
+        var componentPpe = notes.PropertyPlantEquipment.Single(x => x.CategoryName == "Plant components");
+        Assert.Equal(500m, parentPpe.ComponentCostTransfersOut);
+        Assert.Equal(500m, componentPpe.ComponentCostTransfersIn);
+        Assert.Equal(100m, parentPpe.ComponentAccumulatedDepreciationTransfersOut);
+        Assert.Equal(100m, componentPpe.ComponentAccumulatedDepreciationTransfersIn);
+        Assert.Equal(60m, parentPpe.ComponentRevaluationSurplusTransfersOut);
+        Assert.Equal(60m, componentPpe.ComponentRevaluationSurplusTransfersIn);
+        Assert.Equal(0m, parentPpe.CostMovementReconciliationDifference);
+        Assert.Equal(0m, componentPpe.CostMovementReconciliationDifference);
+        Assert.Equal(0m, parentPpe.AccumulatedDepreciationMovementReconciliationDifference);
+        Assert.Equal(0m, componentPpe.AccumulatedDepreciationMovementReconciliationDifference);
+        Assert.All(notes.PropertyPlantEquipment, x => Assert.True(x.IsReconciled,
+            string.Join(" | ", x.ComponentTransferEvidenceExceptions)));
+        Assert.Contains("reconcile", notes.PpeMovementStatus, StringComparison.OrdinalIgnoreCase);
+
         var impairmentAudit = new AuditService(verify);
         var impairmentGl = new GlPostingService(verify, impairmentAudit, new JournalControlOptions());
         var impairmentGovernance = new GovernanceService(verify, impairmentAudit, new SettingsService(verify));
