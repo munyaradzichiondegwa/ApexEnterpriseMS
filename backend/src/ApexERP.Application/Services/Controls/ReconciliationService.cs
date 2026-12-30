@@ -712,6 +712,7 @@ namespace ApexERP.Application.Services
             if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
                 reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
                 original.Source != reversal.Source || original.Reference != reversal.Reference ||
+                reversal.EntryDate.Date < original.EntryDate.Date ||
                 original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count)
                 return false;
             var remaining = reversal.Lines.ToList();
