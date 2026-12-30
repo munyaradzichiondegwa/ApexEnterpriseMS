@@ -305,4 +305,133 @@ public sealed class InventoryReconciliationIntegrationTests
         Assert.Equal(2m, journal.Lines.Sum(x => x.Credit));
     }
 
+
+    [PostgresFact]
+    public async Task Historical_inventory_reconciliation_requires_exact_nrv_reversal_and_nets_it_by_reversal_date()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var inventoryAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var equityAccountId = Guid.NewGuid();
+        var assessmentId = Guid.NewGuid();
+        var originalJournalId = Guid.NewGuid();
+        var reversalJournalId = Guid.NewGuid();
+        var asOf = new DateTime(2026, 12, 29);
+        var assessmentDate = new DateTime(2026, 12, 15);
+        var reversalDate = new DateTime(2026, 12, 28);
+        var reference = $"INV-NrvWriteDown-{assessmentId.ToString("N")[..8]}";
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Historical NRV reversal tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Historical NRV reversal company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = inventoryAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "Inventory write-down expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = equityAccountId, CompanyId = companyId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "NRV-REV-001", Name = "NRV reversal stock",
+                AssetAccountId = inventoryAccountId, CogsAccountId = expenseAccountId,
+                ValuationMethod = ValuationMethod.AVCO, QuantityOnHand = 10m, AverageCost = 5m, IsActive = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                CompanyId = companyId, InventoryItemId = itemId, MovementDate = new DateTime(2026, 12, 1),
+                MovementType = MovementType.GRN, Quantity = 10m, UnitCost = 5m, Reference = "NRV-REV-RECEIPT"
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                CompanyId = companyId, InventoryItemId = itemId, MovementDate = assessmentDate,
+                MovementType = MovementType.Adjustment, Quantity = 0m, UnitCost = 5m,
+                Reference = "NrvWriteDown", JournalEntryId = originalJournalId
+            });
+            seed.InventoryNrvAssessments.Add(new InventoryNrvAssessment
+            {
+                Id = assessmentId, CompanyId = companyId, InventoryItemId = itemId,
+                AssessmentDate = assessmentDate, Quantity = 10m, UnitCost = 5m,
+                EstimatedSellingPrice = 4.5m, CostsToSell = 0m, NetRealisableValue = 4.5m,
+                WriteDownAmount = 5m, Kind = "NrvWriteDown", Reason = "Subsequent reversal control",
+                Status = "Posted", JournalEntryId = originalJournalId,
+                WriteDownExpenseAccountId = expenseAccountId
+            });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "NRV-OPENING", Reference = "NRV-OPENING",
+                    EntryDate = new DateTime(2026, 12, 1), Source = JournalSource.Manual,
+                    Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { Id = Guid.NewGuid(), GlAccountId = inventoryAccountId, Debit = 50m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 50m },
+                        new() { Id = Guid.NewGuid(), GlAccountId = equityAccountId, Credit = 50m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 50m }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = originalJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "NRV-WRITEDOWN", Reference = reference,
+                    EntryDate = assessmentDate, Source = JournalSource.Inventory,
+                    Status = JournalStatus.Reversed,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { Id = Guid.NewGuid(), GlAccountId = expenseAccountId, Debit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m },
+                        new() { Id = Guid.NewGuid(), GlAccountId = inventoryAccountId, Credit = 5m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 5m }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = reversalJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "NRV-WRITEDOWN-REV", Reference = reference,
+                    EntryDate = reversalDate, Source = JournalSource.Inventory,
+                    Status = JournalStatus.Posted, ReversalOfId = originalJournalId,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { Id = Guid.NewGuid(), GlAccountId = inventoryAccountId, Debit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m },
+                        new() { Id = Guid.NewGuid(), GlAccountId = expenseAccountId, Credit = 5m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 5m }
+                    }
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new ReconciliationService(ctx, gl, governance, settings, audit);
+
+        var valid = await service.RunAsync(companyId, "Inventory", asOf, Guid.NewGuid());
+        Assert.Equal(50m, valid.SubledgerTotal);
+        Assert.Equal(50m, valid.GlTotal);
+        Assert.Equal("Reconciled", valid.Status);
+
+        var alteredLine = await ctx.JournalLines.FirstAsync(x => x.JournalEntryId == reversalJournalId);
+        alteredLine.Debit += 1m;
+        alteredLine.BaseDebit += 1m;
+        await ctx.SaveChangesAsync();
+
+        var invalid = await service.RunAsync(companyId, "Inventory", asOf, Guid.NewGuid());
+        Assert.Equal("Unreconciled", invalid.Status);
+        Assert.Contains("NRV/obsolescence value adjustments", invalid.Explanation,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
 }
