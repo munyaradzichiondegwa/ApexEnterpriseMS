@@ -1421,7 +1421,7 @@ export default function ReportsPage() {
         <div className="card space-y-4">
           <div>
             <h3 className="font-semibold mb-2">Operating Activities</h3>
-            <div className="flex justify-between text-sm py-1"><span>Net Profit</span><span>{fmt(cashFlow.netProfit)}</span></div>
+            <div className="flex justify-between text-sm py-1"><span>{cashFlow.operatingProfitStartingPointLabel || "Profit or loss"}</span><span>{fmt(cashFlow.operatingProfitStartingPoint ?? cashFlow.netProfit)}</span></div>
             {cashFlow.operatingAdjustments.map((l: any, i: number) => (<div key={i} className="flex justify-between text-sm py-1"><span>{l.label}</span><span>{fmt(l.amount)}</span></div>))}
             <div className="border-t pt-2 mt-1 font-semibold flex justify-between"><span>Net Cash from Operating Activities</span><span>{fmt(cashFlow.netCashFromOperating)}</span></div>
           </div>
