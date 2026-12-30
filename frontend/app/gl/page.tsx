@@ -1,6 +1,34 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
+
+const CASH_FLOW_CATEGORY_LABELS: Record<number, string> = {
+  0: "Not applicable",
+  1: "Operating",
+  2: "Investing",
+  3: "Financing",
+  4: "Cash and cash equivalents",
+  5: "Interest paid",
+  6: "Interest received",
+  7: "Dividends paid",
+  8: "Dividends received",
+};
+const CASH_FLOW_CATEGORY_NAMES: Record<string, string> = {
+  NotApplicable: "Not applicable",
+  Operating: "Operating",
+  Investing: "Investing",
+  Financing: "Financing",
+  CashAndCashEquivalents: "Cash and cash equivalents",
+  InterestPaid: "Interest paid",
+  InterestReceived: "Interest received",
+  DividendsPaid: "Dividends paid",
+  DividendsReceived: "Dividends received",
+};
+function cashFlowCategoryLabel(value: unknown): string {
+  if (typeof value === "number" || /^\\d+$/.test(String(value ?? "")))
+    return CASH_FLOW_CATEGORY_LABELS[Number(value)] ?? "Not applicable";
+  return CASH_FLOW_CATEGORY_NAMES[String(value ?? "")] ?? "Not applicable";
+}
 import AppShell from "@/components/AppShell";
 import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import { api, extractErrorMessage } from "@/lib/api";
@@ -244,7 +272,7 @@ export default function GlPage() {
                     <td>{a.name}{a.isActive === false && <span className="ml-2 text-xs rounded bg-slate-200 px-1.5 py-0.5">Inactive</span>}</td>
                     <td>{a.type}</td>
                     <td>{a.currency}</td>
-                    <td>{(["Not applicable", "Operating", "Investing", "Financing", "Cash and cash equivalents", "Interest paid", "Interest received", "Dividends paid", "Dividends received"] as string[])[Number(a.cashFlowCategory) || 0] || "Not applicable"}</td>
+                    <td>{cashFlowCategoryLabel(a.cashFlowCategory)}</td>
                     <td className="text-right">{Number(a.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                     <td className="text-right">
                       {can("gl.accounts.manage") && (
