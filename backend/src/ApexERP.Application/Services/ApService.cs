@@ -1352,8 +1352,14 @@ namespace ApexERP.Application.Services
                 .ToDictionary(x => x.Key, x => x.ToList());
             var creditJournalIds = creditNotes.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var creditJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && creditJournalIds.Contains(x.Id) && x.EntryDate < endExclusive)
-                .Select(x => new { x.Id, x.Status, x.EntryDate, x.Source, x.Reference, x.ReversalOfId }).ToListAsync(ct);
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId &&
+                    (creditJournalIds.Contains(x.Id) ||
+                     (x.ReversalOfId.HasValue && creditJournalIds.Contains(x.ReversalOfId.Value))))
+                .ToListAsync(ct);
+            var creditReversalsByOriginal = creditJournals.Where(x => x.ReversalOfId.HasValue)
+                .GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => (IReadOnlyCollection<JournalEntry>)x.ToList());
             var supplierIds = invoices.Select(x => x.SupplierId).Concat(creditNotes.Select(x => x.SupplierId)).Distinct().ToArray();
             var suppliers = await _db.Suppliers.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && supplierIds.Contains(x.Id))
@@ -1431,14 +1437,35 @@ namespace ApexERP.Application.Services
             foreach (var note in creditNotes)
             {
                 var journal = creditJournals.FirstOrDefault(x => x.Id == note.JournalEntryId);
-                if (journal != null && (journal.Source != JournalSource.AP ||
-                    journal.Reference != note.CreditNoteNo || journal.ReversalOfId.HasValue ||
-                    journal.EntryDate.Date != note.CreditNoteDate.Date))
+                if (journal == null || journal.Source != JournalSource.AP ||
+                    journal.Reference != note.CreditNoteNo ||
+                    journal.EntryDate.Date != note.CreditNoteDate.Date)
                     throw new InvalidOperationException("AP ageing requires the exact same-company AP supplier-credit journal, credit-note reference and credit-note date.");
-                var wasPostedAtDate = journal != null && journal.EntryDate < endExclusive &&
+
+                var directReversals = creditReversalsByOriginal.GetValueOrDefault(journal.Id) ??
+                    Array.Empty<JournalEntry>();
+                var exactReversalLifecycle = ReconciliationService.HasExactJournalReversalLifecycle(
+                    journal, directReversals, note.ReversalJournalEntryId);
+                var noteLifecycleValid = note.Status switch
+                {
+                    ApSupplierCreditNoteStatus.Posted =>
+                        journal.Status == JournalStatus.Posted &&
+                        !note.ReversedAtUtc.HasValue && !note.ReversalJournalEntryId.HasValue,
+                    ApSupplierCreditNoteStatus.Reversed =>
+                        journal.Status == JournalStatus.Reversed &&
+                        note.ReversedAtUtc.HasValue && directReversals.Count == 1 &&
+                        directReversals.Single().EntryDate.Date == note.ReversedAtUtc.Value.Date,
+                    _ => false
+                };
+                if (!exactReversalLifecycle || !noteLifecycleValid)
+                    throw new InvalidOperationException("AP ageing is blocked by an incomplete, mismatched or non-exact supplier-credit reversal journal lifecycle.");
+
+                var reversalDate = note.Status == ApSupplierCreditNoteStatus.Reversed
+                    ? directReversals.Single().EntryDate : (DateTime?)null;
+                var wasPostedAtDate = journal.EntryDate < endExclusive &&
                     (journal.Status == JournalStatus.Posted ||
-                     (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value >= endExclusive));
-                if (!wasPostedAtDate || (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value < endExclusive))
+                     (journal.Status == JournalStatus.Reversed && reversalDate >= endExclusive));
+                if (!wasPostedAtDate)
                     continue;
                 var noteApplications = creditApplicationsByNote.GetValueOrDefault(note.Id) ?? new List<ApSupplierCreditApplication>();
                 var activeAppliedNow = noteApplications.Where(x => !x.ReversedAtUtc.HasValue).Sum(x => x.AppliedAmount);
