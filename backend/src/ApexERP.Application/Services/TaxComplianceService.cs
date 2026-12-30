@@ -603,7 +603,7 @@ namespace ApexERP.Application.Services
                     (hasReversal || noteReversalRows.Count != 0))
                 {
                     if (noteInPeriod || noteReversalRows.Any(x => x.EntryDate >= start && x.EntryDate < endExclusive))
-                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has an invalid or unlinked reversal sibling; its original credit-note movement is retained.");
+                        exceptions.Add($"AP supplier credit note {note.CreditNoteNo} has an invalid reversal link or unlinked reversal sibling; its original credit-note movement is retained.");
                 }
                 if (note.Status == ApSupplierCreditNoteStatus.Reversed && !validReversal)
                 {
