@@ -807,13 +807,17 @@ namespace ApexERP.Application.Services
                 foreach (var prior in priorSourceJournals)
                 {
                     if (prior.Status != "Reversed" || !prior.JournalEntryId.HasValue ||
-                        !prior.ReversalJournalEntryId.HasValue ||
-                        !await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                            x.Id == prior.JournalEntryId.Value && x.Status == JournalStatus.Reversed, token) ||
-                        !await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                            x.Id == prior.ReversalJournalEntryId.Value && x.Status == JournalStatus.Posted &&
-                            x.ReversalOfId == prior.JournalEntryId.Value, token))
-                        throw new InvalidOperationException("This source already has an active or unreconciled project-cost journal; a replacement is allowed only after the original journal has been reversed and its reversal evidence is posted.");
+                        !prior.ReversalJournalEntryId.HasValue)
+                        throw new InvalidOperationException("This source already has an active or unreconciled project-cost journal.");
+                    var original = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == prior.JournalEntryId.Value, token);
+                    var reversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                        .Where(x => x.CompanyId == companyId && x.ReversalOfId == prior.JournalEntryId.Value &&
+                            x.Status == JournalStatus.Posted).ToListAsync(token);
+                    if (original == null || reversals.Count != 1 ||
+                        reversals[0].Id != prior.ReversalJournalEntryId.Value ||
+                        !ReconciliationService.JournalReversesExactly(original, reversals[0]))
+                        throw new InvalidOperationException("A replacement project-cost journal requires exactly one posted, dimension-preserving reversal of the original.");
                 }
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found in this company.");
