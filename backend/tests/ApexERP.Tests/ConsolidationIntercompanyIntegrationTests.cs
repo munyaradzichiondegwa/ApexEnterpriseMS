@@ -1017,4 +1017,54 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Empty(result.ClassificationExceptions);
     }
 
+    [PostgresFact]
+    public async Task Intercompany_mirror_uses_its_own_ap_journal_identity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        Guid invoiceId;
+        await using (var seed = db.NewContext(null))
+        {
+            var period = await seed.AccountingPeriods.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyBId);
+            period.Status = PeriodStatus.Open;
+            var payable = await seed.GlAccounts.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyBId && x.Code == "IC-100");
+            var expense = await seed.GlAccounts.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyBId && x.Code == "5000");
+            var customer = new Customer { CompanyId = group.CompanyAId, Code = "MIRROR-C",
+                Name = "Mirror customer", Currency = "USD", LinkedCompanyId = group.CompanyBId, IsActive = true };
+            seed.Customers.Add(customer);
+            seed.Suppliers.Add(new Supplier { CompanyId = group.CompanyBId, Code = "MIRROR-S",
+                Name = "Mirror supplier", Currency = "USD", LinkedCompanyId = group.CompanyAId,
+                ApAccountId = payable.Id, IsActive = true });
+            seed.InterCompanyRules.Add(new InterCompanyRule { CompanyId = group.CompanyAId,
+                FromCompanyId = group.CompanyAId, ToCompanyId = group.CompanyBId,
+                DefaultSenderArAccountId = group.IntercompanyAccountId, DefaultReceiverApAccountId = expense.Id,
+                IsActive = true });
+            var journal = await seed.JournalEntries.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyAId && x.EntryNo == "JE-IC-SELL");
+            var invoice = new ArInvoice { CompanyId = group.CompanyAId, CustomerId = customer.Id,
+                InvoiceNo = "AR-MIRROR-TEST", InvoiceDate = new DateTime(2026, 1, 15),
+                DueDate = new DateTime(2026, 1, 31), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                JournalEntryId = journal.Id };
+            invoice.Lines.Add(new ArInvoiceLine { Description = "Service", Quantity = 1m,
+                UnitPrice = 100m, LineSubtotal = 100m, LineTotal = 100m });
+            seed.ArInvoices.Add(invoice);
+            await seed.SaveChangesAsync();
+            invoiceId = invoice.Id;
+        }
+        await using var context = db.NewContext(group.CompanyAId, tenantId: group.TenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var service = new InterCompanyService(context, gl, null!);
+        var link = await service.CreateMirrorPostingAsync(group.CompanyAId, invoiceId);
+        var mirror = await context.ApInvoices.IgnoreQueryFilters().SingleAsync(x => x.Id == link.MirrorApInvoiceId);
+        var journalEntry = await context.JournalEntries.IgnoreQueryFilters().Include(x => x.Lines)
+            .SingleAsync(x => x.Id == mirror.JournalEntryId);
+        Assert.Equal(mirror.InvoiceNo, journalEntry.Reference);
+        Assert.Contains(journalEntry.Lines, x => x.Narrative == "AP: " + mirror.InvoiceNo && x.Credit == 100m);
+        Assert.Equal(link.Id, (await service.CreateMirrorPostingAsync(group.CompanyAId, invoiceId)).Id);
+    }
+
 }
