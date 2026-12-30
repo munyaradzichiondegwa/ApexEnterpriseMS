@@ -268,7 +268,7 @@ namespace ApexERP.Application.Services
                 .Select(a => a.Id).ToHashSet();
             foreach (var account in accounts.Where(a => unclassifiedBankAccountIds.Contains(a.Id)))
                 classificationExceptions.Add(
-                    $"Bank GL account {account.Code} — {account.Name} is not an Asset account explicitly classified as cash and cash equivalents; its balance is excluded pending accounting-policy review.");
+                    $"GL account {account.Code} — {account.Name} is marked as a bank account or cash equivalent but is not an Asset account explicitly classified as cash and cash equivalents; its balance is excluded pending accounting-policy review.");
 
             // A bank flag identifies the operational bank account; it is not, by itself,
             // evidence that the balance qualifies as cash and cash equivalents for IAS 7.
