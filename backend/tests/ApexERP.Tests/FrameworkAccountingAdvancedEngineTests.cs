@@ -1264,11 +1264,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.False(missingReceiptBreakdown.Complete);
         Assert.Contains(missingReceiptBreakdown.Exceptions, message => message.Contains("Gross cash receipt subclasses"));
 
-        var nettedPayments = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+        var incompletePaymentBreakdown = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { Lines = input.Lines.Where(line => !line.LineCode.StartsWith("PAYMENT_", StringComparison.Ordinal))
-                .Append(new StatementLineInput(statement, "PAYMENT_NET_OPERATING", 120m, true, true, "IPSAS-CASH-SOURCE-SHA"))
+                .Append(new StatementLineInput(statement, "PAYMENT_OPERATING_EXPENDITURE", 119m, true, true, "IPSAS-CASH-SOURCE-SHA"))
                 .ToArray() });
-        Assert.False(nettedPayments.Complete);
+        Assert.False(incompletePaymentBreakdown.Complete);
+        Assert.Contains(incompletePaymentBreakdown.Exceptions, message => message.Contains("Gross cash payment subclasses"));
 
         var mismatchedGrossReceiptBreakdown = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { Lines = input.Lines.Select(line => line.LineCode == "RECEIPT_TAXES_AND_FEES"
