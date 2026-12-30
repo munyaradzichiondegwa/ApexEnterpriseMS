@@ -17,7 +17,13 @@ export default function ApPage() {
   const [taxCodes, setTaxCodes] = useState<any[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
   const [inventoryItems, setInventoryItems] = useState<any[]>([]);
-  const [tab, setTab] = useState<"invoices" | "suppliers" | "payments" | "controls">("invoices");
+  const [tab, setTab] = useState<"invoices" | "suppliers" | "payments" | "controls" | "supplierFinance">("invoices");
+  const [supplierFinanceArrangements, setSupplierFinanceArrangements] = useState<any[]>([]);
+  const [supplierFinanceForm, setSupplierFinanceForm] = useState({ arrangementReference: "", financeProviderName: "", termsAndConditions: "", securityAndGuarantees: "", effectiveFrom: new Date().toISOString().slice(0,10), effectiveTo: "" });
+  const [supplierFinanceLinkDrafts, setSupplierFinanceLinkDrafts] = useState<Record<string, { invoiceId: string; dueDate: string; lineItem: string; evidenceReference: string }>>({});
+  const [supplierFinancePaymentDrafts, setSupplierFinancePaymentDrafts] = useState<Record<string, { amount: string; paymentDate: string; providerReference: string; evidenceReference: string }>>({});
+  const [supplierFinanceDisclosure, setSupplierFinanceDisclosure] = useState<any>(null);
+  const [supplierFinancePeriod, setSupplierFinancePeriod] = useState({ start: new Date(new Date().getFullYear(),0,1).toISOString().slice(0,10), end: new Date().toISOString().slice(0,10) });
   const [invoiceForm,setInvoiceForm]=useState({supplierId:"",purchaseOrderId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:"",inventoryItemId:"",purchaseOrderLineId:""}]});
   const [postAccounts,setPostAccounts]=useState({apControlAccountId:"",vatInputAccountId:"",whtPayableAccountId:""});
   const [paymentForm,setPaymentForm]=useState({supplierId:"",paymentDate:new Date().toISOString().slice(0,10),currency:"",allocations:{} as Record<string,number>,bankGlAccountId:"",apControlAccountId:"",bankReference:""});
@@ -31,6 +37,7 @@ export default function ApPage() {
     api.get("/ap/suppliers/procurement-vendor-candidates").then((r) => setVendorCandidates(r.data || [])).catch(() => setVendorCandidates([]));
     api.get("/ap/invoices").then((r) => setInvoices(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/ap/payments").then((r) => setPayments(r.data)).catch(() => {});
+    api.get("/ap/supplier-finance/arrangements").then((r) => setSupplierFinanceArrangements(r.data || [])).catch(() => {});
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x:any)=>x.isActive))).catch(() => {});
     api.get("/tax/codes").then((r) => setTaxCodes(r.data.filter((x:any)=>x.isActive))).catch(() => {});
     api.get("/supply-chain/purchase-orders").then((r) => setPurchaseOrders(r.data || [])).catch(() => {});
@@ -63,6 +70,60 @@ export default function ApPage() {
       });
       setError(null);
       load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function createSupplierFinanceArrangement(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api.post("/ap/supplier-finance/arrangements", {
+        ...supplierFinanceForm,
+        securityAndGuarantees: supplierFinanceForm.securityAndGuarantees || null,
+        effectiveTo: supplierFinanceForm.effectiveTo || null,
+      });
+      setSupplierFinanceForm({ arrangementReference: "", financeProviderName: "", termsAndConditions: "", securityAndGuarantees: "", effectiveFrom: new Date().toISOString().slice(0,10), effectiveTo: "" });
+      setError(null); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function linkSupplierFinanceInvoice(arrangementId: string) {
+    const draft = supplierFinanceLinkDrafts[arrangementId];
+    if (!draft?.invoiceId || !draft.dueDate || !draft.lineItem.trim()) {
+      setError("Select a posted AP invoice, the entity payment due date and the statement-of-financial-position line item.");
+      return;
+    }
+    try {
+      await api.post(`/ap/supplier-finance/arrangements/${arrangementId}/liabilities`, {
+        apInvoiceId: draft.invoiceId, entityPaymentDueDate: draft.dueDate,
+        statementOfFinancialPositionLineItem: draft.lineItem.trim(),
+        evidenceReference: draft.evidenceReference.trim() || null,
+      });
+      setSupplierFinanceLinkDrafts(current => ({ ...current, [arrangementId]: { invoiceId: "", dueDate: "", lineItem: "Trade and other payables", evidenceReference: "" } }));
+      setError(null); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function recordSupplierFinanceProviderPayment(liabilityId: string) {
+    const draft = supplierFinancePaymentDrafts[liabilityId];
+    if (!draft?.amount || Number(draft.amount) <= 0 || !draft.paymentDate || !draft.providerReference.trim()) {
+      setError("Enter a positive provider-paid amount, payment date and provider reference.");
+      return;
+    }
+    try {
+      await api.post(`/ap/supplier-finance/liabilities/${liabilityId}/provider-payments`, {
+        amount: Number(draft.amount), paymentDate: draft.paymentDate,
+        providerReference: draft.providerReference.trim(), evidenceReference: draft.evidenceReference.trim() || null,
+      });
+      setSupplierFinancePaymentDrafts(current => ({ ...current, [liabilityId]: { amount: "", paymentDate: new Date().toISOString().slice(0,10), providerReference: "", evidenceReference: "" } }));
+      setError(null); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function loadSupplierFinanceDisclosure(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const response = await api.get("/ap/supplier-finance/disclosures", { params: { periodStart: supplierFinancePeriod.start, periodEnd: supplierFinancePeriod.end } });
+      setSupplierFinanceDisclosure(response.data); setError(null);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -164,7 +225,7 @@ export default function ApPage() {
 
 
       <div className="flex gap-2 mb-6">
-        {(["invoices", "suppliers", "payments", "controls"] as const).map((t) => (
+        {(["invoices", "suppliers", "payments", "supplierFinance", "controls"] as const).map((t) => (
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
@@ -256,6 +317,70 @@ export default function ApPage() {
               <label className="text-sm">WHT applicable (non-compliant supplier)</label>
             </div>
             <button className="btn-primary w-full">Add Supplier</button>
+          </form>
+        </div>
+      )}
+      {tab === "supplierFinance" && (
+        <div className="space-y-5">
+          <form onSubmit={createSupplierFinanceArrangement} className="card space-y-3">
+            <h2 className="font-semibold">Register supplier-finance arrangement</h2>
+            <p className="text-xs text-slate-500">Capture the contractual provider, terms, security and effective dates before linking AP liabilities.</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+              <div><label className="label">Arrangement reference</label><input className="input" required value={supplierFinanceForm.arrangementReference} onChange={e=>setSupplierFinanceForm({...supplierFinanceForm,arrangementReference:e.target.value})}/></div>
+              <div><label className="label">Finance provider</label><input className="input" required value={supplierFinanceForm.financeProviderName} onChange={e=>setSupplierFinanceForm({...supplierFinanceForm,financeProviderName:e.target.value})}/></div>
+              <div><label className="label">Effective from</label><input className="input" type="date" required value={supplierFinanceForm.effectiveFrom} onChange={e=>setSupplierFinanceForm({...supplierFinanceForm,effectiveFrom:e.target.value})}/></div>
+              <div><label className="label">Effective to (optional)</label><input className="input" type="date" value={supplierFinanceForm.effectiveTo} onChange={e=>setSupplierFinanceForm({...supplierFinanceForm,effectiveTo:e.target.value})}/></div>
+              <div className="md:col-span-2"><label className="label">Terms and conditions</label><textarea className="input min-h-20" required value={supplierFinanceForm.termsAndConditions} onChange={e=>setSupplierFinanceForm({...supplierFinanceForm,termsAndConditions:e.target.value})}/></div>
+              <div className="md:col-span-2 xl:col-span-3"><label className="label">Security and guarantees (if any)</label><textarea className="input min-h-16" value={supplierFinanceForm.securityAndGuarantees} onChange={e=>setSupplierFinanceForm({...supplierFinanceForm,securityAndGuarantees:e.target.value})}/></div>
+            </div>
+            <button className="btn-primary">Register arrangement</button>
+          </form>
+
+          <section className="space-y-4">
+            {supplierFinanceArrangements.map(arrangement => {
+              const draft = supplierFinanceLinkDrafts[arrangement.id] || { invoiceId: "", dueDate: "", lineItem: "Trade and other payables", evidenceReference: "" };
+              return <div key={arrangement.id} className="card space-y-3">
+                <div className="flex flex-wrap justify-between gap-2">
+                  <div><h3 className="font-semibold">{arrangement.arrangementReference} · {arrangement.financeProviderName}</h3><p className="text-xs text-slate-500">{arrangement.termsAndConditions}</p>{arrangement.securityAndGuarantees && <p className="text-xs text-slate-500">Security / guarantees: {arrangement.securityAndGuarantees}</p>}</div>
+                  <span className="text-xs text-slate-500">{new Date(arrangement.effectiveFrom).toLocaleDateString()} – {arrangement.effectiveTo ? new Date(arrangement.effectiveTo).toLocaleDateString() : "Open-ended"}</span>
+                </div>
+                <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>AP invoice</th><th>Entity due date</th><th>Balance status</th><th>Provider payments</th></tr></thead><tbody>
+                  {(arrangement.liabilities || []).map((liability:any) => {
+                    const invoice = invoices.find(i=>i.id===liability.apInvoiceId);
+                    const paymentDraft = supplierFinancePaymentDrafts[liability.id] || { amount: "", paymentDate: new Date().toISOString().slice(0,10), providerReference: "", evidenceReference: "" };
+                    return <tr key={liability.id}><td>{invoice?.invoiceNo || liability.apInvoiceId}<div className="text-xs text-slate-500">{liability.statementOfFinancialPositionLineItem}</div></td>
+                      <td>{new Date(liability.entityPaymentDueDate).toLocaleDateString()}</td>
+                      <td>{invoice ? `${Number(invoice.outstanding).toFixed(2)} ${invoice.currency} · ${invoice.status}` : "Invoice not in current register"}</td>
+                      <td className="min-w-[330px]"><div className="space-y-2">{(liability.providerPayments || []).map((p:any)=><div key={p.id} className="text-xs">{Number(p.amount).toFixed(2)} · {new Date(p.paymentDate).toLocaleDateString()} · {p.providerReference}</div>)}
+                        <div className="grid grid-cols-2 gap-2"><input className="input" aria-label="Provider paid amount" type="number" min="0.01" step="0.01" placeholder="Amount" value={paymentDraft.amount} onChange={e=>setSupplierFinancePaymentDrafts(v=>({...v,[liability.id]:{...paymentDraft,amount:e.target.value}}))}/><input className="input" aria-label="Provider payment date" type="date" value={paymentDraft.paymentDate} onChange={e=>setSupplierFinancePaymentDrafts(v=>({...v,[liability.id]:{...paymentDraft,paymentDate:e.target.value}}))}/><input className="input" aria-label="Provider reference" placeholder="Provider reference" value={paymentDraft.providerReference} onChange={e=>setSupplierFinancePaymentDrafts(v=>({...v,[liability.id]:{...paymentDraft,providerReference:e.target.value}}))}/><input className="input" aria-label="Payment evidence" placeholder="Evidence reference" value={paymentDraft.evidenceReference} onChange={e=>setSupplierFinancePaymentDrafts(v=>({...v,[liability.id]:{...paymentDraft,evidenceReference:e.target.value}}))}/></div>
+                        <button type="button" className="btn-secondary text-xs" onClick={()=>recordSupplierFinanceProviderPayment(liability.id)}>Record provider payment</button>
+                      </div></td></tr>;
+                  })}
+                </tbody></table></div>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-2 border-t pt-3">
+                  <select className="input md:col-span-2" aria-label={`AP invoice for ${arrangement.arrangementReference}`} value={draft.invoiceId} onChange={e=>setSupplierFinanceLinkDrafts(v=>({...v,[arrangement.id]:{...draft,invoiceId:e.target.value}}))}><option value="">Select posted AP invoice</option>{invoices.filter(i=>["Posted","Partial","Paid"].includes(i.status)&&!(arrangement.liabilities||[]).some((l:any)=>l.apInvoiceId===i.id)).map(i=><option key={i.id} value={i.id}>{i.invoiceNo} · {i.supplier?.name} · {Number(i.outstanding).toFixed(2)} {i.currency}</option>)}</select>
+                  <input className="input" type="date" aria-label="Entity payment due date" value={draft.dueDate} onChange={e=>setSupplierFinanceLinkDrafts(v=>({...v,[arrangement.id]:{...draft,dueDate:e.target.value}}))}/>
+                  <input className="input" aria-label="Statement line item" value={draft.lineItem} onChange={e=>setSupplierFinanceLinkDrafts(v=>({...v,[arrangement.id]:{...draft,lineItem:e.target.value}}))}/>
+                  <input className="input md:col-span-3" aria-label="Liability evidence reference" placeholder="Contract / liability evidence reference" value={draft.evidenceReference} onChange={e=>setSupplierFinanceLinkDrafts(v=>({...v,[arrangement.id]:{...draft,evidenceReference:e.target.value}}))}/>
+                  <button type="button" className="btn-secondary" onClick={()=>linkSupplierFinanceInvoice(arrangement.id)}>Link AP liability</button>
+                </div>
+              </div>;
+            })}
+            {!supplierFinanceArrangements.length && <p className="card text-sm text-slate-500">No supplier-finance arrangements registered.</p>}
+          </section>
+
+          <form onSubmit={loadSupplierFinanceDisclosure} className="card space-y-3">
+            <h2 className="font-semibold">IAS 7.44F–44H disclosure schedule</h2>
+            <div className="flex flex-wrap items-end gap-3"><div><label className="label">Period start</label><input className="input" type="date" required value={supplierFinancePeriod.start} onChange={e=>setSupplierFinancePeriod({...supplierFinancePeriod,start:e.target.value})}/></div><div><label className="label">Period end</label><input className="input" type="date" required value={supplierFinancePeriod.end} onChange={e=>setSupplierFinancePeriod({...supplierFinancePeriod,end:e.target.value})}/></div><button className="btn-primary">Generate disclosure</button></div>
+            {supplierFinanceDisclosure && <div className="space-y-3">
+              <p className="text-xs text-slate-500">Amounts in {supplierFinanceDisclosure.functionalCurrency}. {supplierFinanceDisclosure.measurementBasis}</p>
+              {(supplierFinanceDisclosure.arrangements || []).map((a:any)=><div key={a.id} className="rounded border p-3 space-y-2">
+                <h3 className="font-medium">{a.arrangementReference} · {a.financeProviderName}</h3><p className="text-xs text-slate-500">{a.termsAndConditions}</p>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm"><div><span className="text-slate-500">Opening liability</span><div className="font-semibold">{Number(a.openingCarryingAmount).toFixed(2)}</div></div><div><span className="text-slate-500">Closing liability</span><div className="font-semibold">{Number(a.closingCarryingAmount).toFixed(2)}</div></div><div><span className="text-slate-500">Opening supplier-paid portion</span><div className="font-semibold">{Number(a.openingAmountForWhichSupplierAlreadyPaid).toFixed(2)}</div></div><div><span className="text-slate-500">Closing supplier-paid portion</span><div className="font-semibold">{Number(a.closingAmountForWhichSupplierAlreadyPaid).toFixed(2)}</div></div></div>
+                <p className="text-xs text-slate-500">Arrangement due-date range: {a.arrangementPaymentDueDays.minimum}–{a.arrangementPaymentDueDays.maximum} days after invoice. Comparable trade payables: {a.comparableTradePayableDueDays ? `${a.comparableTradePayableDueDays.minimum}–${a.comparableTradePayableDueDays.maximum} days` : "No comparable open trade payables at period end"}.</p>
+                <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Invoice</th><th>Currency</th><th>Supplier due</th><th>Entity due</th><th>Closing liability</th><th>Provider payments</th></tr></thead><tbody>{a.liabilities.map((l:any)=><tr key={l.id}><td>{l.invoiceNo}</td><td>{l.currency}</td><td>{new Date(l.supplierInvoiceDueDate).toLocaleDateString()}</td><td>{new Date(l.entityPaymentDueDate).toLocaleDateString()}</td><td className="text-right">{Number(l.closingCarryingAmount).toFixed(2)}</td><td>{l.providerPayments.map((p:any)=>`${Number(p.amount).toFixed(2)} ${l.currency} · ${new Date(p.paymentDate).toLocaleDateString()}`).join("; ") || "None recorded"}</td></tr>)}</tbody></table></div>
+              </div>)}
+            </div>}
           </form>
         </div>
       )}
