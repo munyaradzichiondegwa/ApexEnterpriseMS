@@ -12,6 +12,7 @@ const CASH_FLOW_CATEGORY_LABELS: Record<number, string> = {
   6: "Interest received",
   7: "Dividends paid",
   8: "Dividends received",
+  9: "Capitalised interest paid (US GAAP)",
 };
 const CASH_FLOW_CATEGORY_NAMES: Record<string, string> = {
   NotApplicable: "Not applicable",
@@ -23,13 +24,14 @@ const CASH_FLOW_CATEGORY_NAMES: Record<string, string> = {
   InterestReceived: "Interest received",
   DividendsPaid: "Dividends paid",
   DividendsReceived: "Dividends received",
+  CapitalisedInterestPaid: "Capitalised interest paid (US GAAP)",
 };
 function cashFlowCategoryValue(value: unknown): string {
   if (typeof value === "number" || /^\\d+$/.test(String(value ?? ""))) return String(Number(value) || 0);
   const values: Record<string, string> = {
     NotApplicable: "0", Operating: "1", Investing: "2", Financing: "3",
     CashAndCashEquivalents: "4", InterestPaid: "5", InterestReceived: "6",
-    DividendsPaid: "7", DividendsReceived: "8",
+    DividendsPaid: "7", DividendsReceived: "8", CapitalisedInterestPaid: "9",
   };
   return values[String(value ?? "")] ?? "0";
 }
@@ -313,6 +315,7 @@ export default function GlPage() {
                           <option value="0">Not applicable</option><option value="1">Operating</option><option value="2">Investing</option>
                           <option value="3">Financing</option><option value="4">Cash equivalents</option><option value="5">Interest paid</option>
                           <option value="6">Interest received</option><option value="7">Dividends paid</option><option value="8">Dividends received</option>
+                          <option value="9">Capitalised interest paid (US GAAP)</option>
                         </select>
                         {can("gl.accounts.manage") && cashFlowCategoryDrafts[a.id] !== undefined &&
                           cashFlowCategoryDrafts[a.id] !== cashFlowCategoryValue(a.cashFlowCategory) && (
@@ -361,8 +364,9 @@ export default function GlPage() {
                   <option value="6">Interest received</option>
                   <option value="7">Dividends paid</option>
                   <option value="8">Dividends received</option>
+                  <option value="9">Capitalised interest paid (US GAAP)</option>
                 </select>
-                <p className="text-xs text-slate-500 mt-1">Interest and dividend natures are classified under IAS 7 using the approved IFRS 18 business-activity policy where applicable.</p>
+                <p className="text-xs text-slate-500 mt-1">Use a dedicated liability account for capitalised interest payable. US GAAP classifies qualifying PP&amp;E/productive-asset interest actually paid as investing; other frameworks require the underlying-asset activity mapping or applicable policy before reporting.</p>
               </div>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newAccount.isBankAccount} onChange={(e) => setNewAccount({ ...newAccount, isBankAccount: e.target.checked })} /> Bank / cash account</label>
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newAccount.isControlAccount} onChange={(e) => setNewAccount({ ...newAccount, isControlAccount: e.target.checked })} /> Control account</label>

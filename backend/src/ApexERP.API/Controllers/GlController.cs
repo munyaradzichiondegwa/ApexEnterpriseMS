@@ -78,6 +78,8 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "Dividends received must be mapped to an income account." });
             if (req.CashFlowCategory == CashFlowCategory.DividendsPaid && req.Type is not (GlAccountType.Equity or GlAccountType.Expense))
                 return BadRequest(new { error = "Dividends paid must be mapped to an equity or expense account." });
+            if (req.CashFlowCategory == CashFlowCategory.CapitalisedInterestPaid && req.Type != GlAccountType.Liability)
+                return BadRequest(new { error = "Capitalised interest paid must be mapped to a dedicated liability account." });
 
             var code = req.Code.Trim();
             return await _db.InTransactionAsync<IActionResult>(async token =>
@@ -147,6 +149,8 @@ namespace ApexERP.API.Controllers
                         return BadRequest(new { error = "Dividends received must be mapped to an income account." });
                     if (category == CashFlowCategory.DividendsPaid && account.Type is not (GlAccountType.Equity or GlAccountType.Expense))
                         return BadRequest(new { error = "Dividends paid must be mapped to an equity or expense account." });
+                    if (category == CashFlowCategory.CapitalisedInterestPaid && account.Type != GlAccountType.Liability)
+                        return BadRequest(new { error = "Capitalised interest paid must be mapped to a dedicated liability account." });
 
                     var hasPostedHistory = await (from line in _db.JournalLines
                         join entry in _db.JournalEntries on line.JournalEntryId equals entry.Id

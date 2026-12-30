@@ -507,7 +507,7 @@ public sealed class CashFlowStatementIntegrationTests
             reportingFrameworkCode: "IFRS");
         Assert.Equal(CashFlowCategory.NotApplicable, result.Categories[account.Id]);
         Assert.Contains(result.Exceptions, message =>
-            message.Contains("framework-specific capitalised-interest cash-flow policy", StringComparison.OrdinalIgnoreCase));
+            message.Contains("underlying-asset activity classification", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

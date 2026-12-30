@@ -795,7 +795,7 @@ namespace ApexERP.Application.Services
                 {
                     // Do not reuse IAS 7/IPSAS elections as an ASC 230 substitute.
                     AddException(groupAccounts,
-                        "requires a separately approved framework-specific capitalised-interest cash-flow policy; only the fixed US GAAP investing classification is currently executable");
+                        "requires evidence-linked underlying-asset activity classification under IAS 7.33A or the applicable framework-specific policy; only the fixed US GAAP investing classification for qualifying PP&E and other productive assets is currently executable");
                     continue;
                 }
 
