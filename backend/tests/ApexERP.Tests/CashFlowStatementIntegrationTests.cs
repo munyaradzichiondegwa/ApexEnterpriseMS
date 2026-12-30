@@ -240,4 +240,43 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(0m, result.Amount);
         Assert.Equal(1, result.UnsupportedCount);
     }
+    [PostgresFact]
+    public async Task Cash_flow_requires_explicit_cash_equivalent_classification_for_bank_accounts()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId,
+                Name = "Unclassified bank account entity",
+                BaseCurrency = "USD",
+                FunctionalCurrency = "USD"
+            });
+            seed.GlAccounts.Add(new GlAccount
+            {
+                CompanyId = companyId,
+                Code = "1010",
+                Name = "Unclassified demand deposit",
+                Type = GlAccountType.Asset,
+                IsBankAccount = true,
+                CashFlowCategory = CashFlowCategory.NotApplicable
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new CashFlowStatementService(context, new ReportingService(context));
+        var result = await service.GetStatementAsync(companyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        Assert.Contains(result.ClassificationExceptions,
+            exception => exception.Contains("not explicitly classified as cash and cash equivalents",
+                StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(0m, result.CashAtStart);
+        Assert.Equal(0m, result.CashAtEnd);
+    }
+
 }
