@@ -928,6 +928,28 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(13.2m, creditDateVat.InputVat);
             Assert.Empty(creditDateVat.Exceptions ?? Array.Empty<string>());
 
+            // A source AP invoice with a stray direct reversal sibling cannot support
+            // a supplier credit note, even when its invoice and credit-note journals
+            // still carry Posted status. The original invoice-date tax movement remains.
+            var sourceInvoiceDraftReversal = new JournalEntry
+            {
+                CompanyId = f.CompanyId, PeriodId = journal.PeriodId,
+                EntryNo = "JE-SOURCE-INVOICE-DRAFT-REV-" + Guid.NewGuid().ToString("N")[..8],
+                Description = "Unlinked source invoice reversal sibling",
+                EntryDate = new DateTime(2026, 12, 11), Source = JournalSource.AP,
+                Reference = (await ctx.ApInvoices.Where(x => x.Id == f.ApInvoiceId).Select(x => x.InvoiceNo).SingleAsync()),
+                Status = JournalStatus.Draft, ReversalOfId = f.SourceJournalId
+            };
+            ctx.JournalEntries.Add(sourceInvoiceDraftReversal);
+            await ctx.SaveChangesAsync();
+            var creditWithInvalidSourceInvoice = await taxCompliance.GenerateVatReturnAsync(
+                f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 10));
+            Assert.Equal(16.5m, creditWithInvalidSourceInvoice.InputVat);
+            Assert.Contains(creditWithInvalidSourceInvoice.Exceptions ?? Array.Empty<string>(),
+                x => x.Contains(note.CreditNoteNo, StringComparison.Ordinal));
+            ctx.JournalEntries.Remove(sourceInvoiceDraftReversal);
+            await ctx.SaveChangesAsync();
+
             // An unlinked draft reversal sibling is still conflicting lifecycle evidence.
             // Tax reporting must retain the original dated movement but expose the bad chain.
             var strayDraftReversal = new JournalEntry
