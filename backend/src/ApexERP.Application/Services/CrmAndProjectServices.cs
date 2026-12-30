@@ -814,8 +814,9 @@ namespace ApexERP.Application.Services
                     var reversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                         .Where(x => x.CompanyId == companyId && x.ReversalOfId == prior.JournalEntryId.Value &&
                             x.Status == JournalStatus.Posted).ToListAsync(token);
-                    if (original == null || reversals.Count != 1 ||
-                        reversals[0].Id != prior.ReversalJournalEntryId.Value ||
+                    if (original == null ||
+                        !ReconciliationService.IsExactProjectCostJournalSource(prior, original, JournalStatus.Reversed) ||
+                        reversals.Count != 1 || reversals[0].Id != prior.ReversalJournalEntryId.Value ||
                         !ReconciliationService.JournalReversesExactly(original, reversals[0]))
                         throw new InvalidOperationException("A replacement project-cost journal requires exactly one posted, dimension-preserving reversal of the original.");
                 }
