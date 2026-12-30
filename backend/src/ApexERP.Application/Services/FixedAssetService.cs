@@ -884,11 +884,14 @@ namespace ApexERP.Application.Services
                 .Concat(allocations.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Concat(assets.Where(x => x.DisposalJournalEntryId.HasValue).Select(x => x.DisposalJournalEntryId!.Value))
                 .Distinct().ToArray();
-            var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+            var journals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && journalIds.Contains(x.Id)).ToListAsync(ct);
-            var reversedLifecycleJournalIds = (await _db.JournalEntries.Where(x =>
-                x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
-                x.ReversalOfId.HasValue && journalIds.Contains(x.ReversalOfId.Value))
+            // Any direct reversal sibling makes a lifecycle source non-active. Do not
+            // ignore Draft/Pending siblings: the ledger, subledger and close evidence
+            // paths all require zero siblings for a Posted original.
+            var reversedLifecycleJournalIds = (await _db.JournalEntries.AsNoTracking().Where(x =>
+                x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                journalIds.Contains(x.ReversalOfId.Value))
                 .Select(x => x.ReversalOfId!.Value).ToListAsync(ct)).ToHashSet();
             var journalById = journals.ToDictionary(x => x.Id);
             var assetById = assets.ToDictionary(x => x.Id);
