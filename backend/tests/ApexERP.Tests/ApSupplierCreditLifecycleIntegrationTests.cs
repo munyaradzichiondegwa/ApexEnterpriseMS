@@ -1083,6 +1083,28 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(ApSupplierCreditNoteStatus.Reversed, reversed.Status);
             Assert.Equal(0m, reversed.CreditBalance);
             Assert.True(reversed.ReversalJournalEntryId.HasValue);
+
+            var ageingBeforeCreditReversal = new List<(string DocumentNo, decimal Amount)>();
+            await ap.GetAgeingAsync(f.CompanyId, new DateTime(2026, 12, 12),
+                onDocument: (documentNo, _, amount) => ageingBeforeCreditReversal.Add((documentNo, amount)));
+            Assert.Contains(ageingBeforeCreditReversal,
+                x => x.DocumentNo == note.CreditNoteNo && x.Amount == -24.2m);
+
+            var ageingAfterCreditReversal = new List<(string DocumentNo, decimal Amount)>();
+            await ap.GetAgeingAsync(f.CompanyId, new DateTime(2026, 12, 31),
+                onDocument: (documentNo, _, amount) => ageingAfterCreditReversal.Add((documentNo, amount)));
+            Assert.DoesNotContain(ageingAfterCreditReversal, x => x.DocumentNo == note.CreditNoteNo);
+
+            var exactCreditReversalId = reversed.ReversalJournalEntryId.Value;
+            reversed.ReversalJournalEntryId = f.TargetJournalId;
+            await ctx.SaveChangesAsync();
+            var invalidCreditReversalAgeing = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.GetAgeingAsync(f.CompanyId, new DateTime(2026, 12, 31)));
+            Assert.Contains("supplier-credit reversal", invalidCreditReversalAgeing.Message,
+                StringComparison.OrdinalIgnoreCase);
+            reversed.ReversalJournalEntryId = exactCreditReversalId;
+            await ctx.SaveChangesAsync();
+
             var reversedCreditReconciliation = await reconciliation.RunAsync(f.CompanyId, "AP",
                 new DateTime(2026, 12, 13), Guid.NewGuid());
             Assert.Equal("Reconciled", reversedCreditReconciliation.Status);
