@@ -727,11 +727,8 @@ namespace ApexERP.Application.Services
             bool HasPostedReversal(Guid? originalId) =>
                 originalId.HasValue &&
                 journalById.TryGetValue(originalId.Value, out var original) &&
-                original.Status == ApexERP.Domain.Common.JournalStatus.Reversed &&
                 reversalsByOriginal.TryGetValue(originalId.Value, out var reversals) &&
-                reversals.Count == 1 &&
-                reversals[0].Status == ApexERP.Domain.Common.JournalStatus.Posted &&
-                ReconciliationService.JournalReversesExactly(original, reversals[0]);
+                ReconciliationService.HasExactJournalReversalLifecycle(original, reversals);
 
             var purchaseOrderLineAmount = po.Lines.Sum(x => x.LineTotal);
             if (Math.Abs(po.Total - purchaseOrderLineAmount) > tolerance)
@@ -868,20 +865,30 @@ namespace ApexERP.Application.Services
             {
                 var status = invoice.Status.ToString();
                 var journalStatus = JournalStatus(invoice.JournalEntryId);
+                var invoiceJournal = invoice.JournalEntryId.HasValue &&
+                    journalById.TryGetValue(invoice.JournalEntryId.Value, out var invoiceSourceJournal)
+                    ? invoiceSourceJournal : null;
+                var invoiceReversalRows = invoice.JournalEntryId.HasValue
+                    ? reversalsByOriginal.GetValueOrDefault(invoice.JournalEntryId.Value) ?? new List<JournalEntry>()
+                    : new List<JournalEntry>();
+                var exactInvoiceReversalLifecycle = invoiceJournal != null &&
+                    ReconciliationService.HasExactJournalReversalLifecycle(
+                        invoiceJournal, invoiceReversalRows, invoice.ReversalJournalEntryId);
                 if (status is "Posted" or "Partial" or "Paid")
                 {
-                    if (journalStatus != "Posted")
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is in a posted state without a posted source journal.");
-                    else if (invoice.JournalEntryId.HasValue &&
-                        reversalsByOriginal.ContainsKey(invoice.JournalEntryId.Value))
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} remains Posted but has a direct reversal sibling; the source is excluded from active payables evidence.");
+                    if (journalStatus != "Posted" || !exactInvoiceReversalLifecycle ||
+                        invoice.ReversedAtUtc.HasValue)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is in a posted state without a clean, unlinked original source-journal lifecycle.");
                     else
                         postedInvoices.Add(invoice);
                 }
                 else if (status == "Reversed" || journalStatus == "Reversed")
                 {
-                    if (journalStatus != "Reversed" || !HasPostedReversal(invoice.JournalEntryId))
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed without one exact posted compensating journal; it is excluded from reversed payables totals.");
+                    var exactReversalDate = invoice.ReversedAtUtc.HasValue &&
+                        invoiceReversalRows.Count == 1 &&
+                        invoiceReversalRows[0].EntryDate.Date == invoice.ReversedAtUtc.Value.Date;
+                    if (journalStatus != "Reversed" || !exactInvoiceReversalLifecycle || !exactReversalDate)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed without its exact linked posted compensating journal and effective reversal date; it is excluded from reversed payables totals.");
                     else
                         reversedInvoices.Add(invoice);
                 }
@@ -945,23 +952,33 @@ namespace ApexERP.Application.Services
                     exceptions.Add("Supplier credit note " + note.CreditNoteNo +
                         " lacks the explicit same-company AP supplier to purchase-order vendor crosswalk.");
                 var noteJournalStatus = JournalStatus(note.JournalEntryId);
+                var noteJournal = note.JournalEntryId.HasValue &&
+                    journalById.TryGetValue(note.JournalEntryId.Value, out var sourceCreditJournal)
+                    ? sourceCreditJournal : null;
+                var noteReversalRows = note.JournalEntryId.HasValue
+                    ? reversalsByOriginal.GetValueOrDefault(note.JournalEntryId.Value) ?? new List<JournalEntry>()
+                    : new List<JournalEntry>();
+                var exactNoteReversalLifecycle = noteJournal != null &&
+                    ReconciliationService.HasExactJournalReversalLifecycle(
+                        noteJournal, noteReversalRows, note.ReversalJournalEntryId);
                 if (note.Status == ApSupplierCreditNoteStatus.Posted)
                 {
-                    if (noteJournalStatus != "Posted" || !note.JournalEntryId.HasValue ||
-                        reversalsByOriginal.ContainsKey(note.JournalEntryId.Value) ||
-                        !journalById.TryGetValue(note.JournalEntryId.Value, out var creditJournal) ||
-                        Math.Abs(creditJournal.Lines.Sum(x => x.Debit) - creditJournal.Lines.Sum(x => x.Credit)) > tolerance ||
-                        Math.Abs(creditJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).Sum(x => x.Debit) -
+                    if (noteJournalStatus != "Posted" || !exactNoteReversalLifecycle ||
+                        note.ReversedAtUtc.HasValue || noteJournal == null ||
+                        Math.Abs(noteJournal.Lines.Sum(x => x.Debit) - noteJournal.Lines.Sum(x => x.Credit)) > tolerance ||
+                        Math.Abs(noteJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).Sum(x => x.Debit) -
                             note.SupplierCreditAmount) > tolerance)
                         exceptions.Add("Supplier credit note " + note.CreditNoteNo +
-                            " does not have a balanced posted journal with the exact AP control debit.");
+                            " does not have a balanced posted journal with the exact AP control debit and clean reversal lifecycle.");
                 }
                 else if (note.Status == ApSupplierCreditNoteStatus.Reversed)
                 {
-                    if (noteJournalStatus != "Reversed" || !HasPostedReversal(note.JournalEntryId) ||
-                        JournalStatus(note.ReversalJournalEntryId) != "Posted")
+                    var exactReversalDate = note.ReversedAtUtc.HasValue &&
+                        noteReversalRows.Count == 1 &&
+                        noteReversalRows[0].EntryDate.Date == note.ReversedAtUtc.Value.Date;
+                    if (noteJournalStatus != "Reversed" || !exactNoteReversalLifecycle || !exactReversalDate)
                         exceptions.Add("Supplier credit note " + note.CreditNoteNo +
-                            " is reversed without its original and compensating journals in the expected states.");
+                            " is reversed without its exact linked posted compensating journal and effective reversal date.");
                     if (!creditNotes.Any(x => x.Id != note.Id && x.SupplierReturnId == note.SupplierReturnId &&
                         x.ApInvoiceId == note.ApInvoiceId && x.Status == ApSupplierCreditNoteStatus.Posted))
                         exceptions.Add("Supplier credit note " + note.CreditNoteNo +
