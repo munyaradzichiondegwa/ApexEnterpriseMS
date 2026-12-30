@@ -104,22 +104,6 @@ public sealed class GroupCashFlowStatementService
         bool ClassificationValid, string? ClassificationException,
         IReadOnlyList<CashFlowCategory> NonCashCategories, decimal NonCashAmount);
 
-    private async Task<bool> UsesIfrs18CashFlowStartAsync(
-        Guid companyId, DateTime periodStart, CancellationToken ct)
-    {
-        var jurisdiction = await _db.TenantJurisdictions.Where(x => x.CompanyId == companyId)
-            .OrderByDescending(x => x.IsPrimary).ThenBy(x => x.CountryCode).FirstOrDefaultAsync(ct);
-        if (jurisdiction == null ||
-            !string.Equals(jurisdiction.ReportingFramework, "IFRS", StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (periodStart.Date >= new DateTime(2027, 1, 1)) return true;
-        if (_frameworkProfiles == null) return false;
-        var standards = await _frameworkProfiles.GetEffectiveStandardsAsync(
-            companyId, jurisdiction.CountryCode, "IFRS", periodStart.Date, ct);
-        return standards.Any(x => string.Equals(x.Code.Replace(" ", string.Empty),
-            "IFRS18", StringComparison.OrdinalIgnoreCase));
-    }
-
     public async Task<GroupCashFlowStatementResult> GetStatementAsync(
         Guid parentCompanyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
     {
