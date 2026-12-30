@@ -155,21 +155,26 @@ function Rates() {
   const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/controls/statutory-rates", []);
   const act = useAction();
-  const [f, setF] = useState({ code: "NSSA_EMPLOYEE", rate: "", ceiling: "", from: today(), source: "" });
+  const [f, setF] = useState({ code: "NSSA_EMPLOYEE", rate: "", ceiling: "", currency: user?.functionalCurrency ?? "", from: today(), source: "" });
+  useEffect(() => {
+    if (!f.currency && user?.functionalCurrency)
+      setF(current => ({ ...current, currency: user.functionalCurrency! }));
+  }, [f.currency, user?.functionalCurrency]);
   return (
     <>
       <Notice error={act.error} notice={act.notice} />
       <Section title="Payroll statutory rates" description="NSSA, AIDS levy and similar rates change by notice. Enter each change with its effective date and the notice it comes from; a second person approves it. Payroll uses the rate in force on the pay date. Until a company records a rate, payroll falls back to the built-in default.">
-        <form className="grid md:grid-cols-5 gap-4 items-end mb-4" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await api.post("/controls/statutory-rates", { code: f.code, ratePct: Number(f.rate), ceiling: f.ceiling ? Number(f.ceiling) : null, currency: "USD", effectiveFrom: f.from, sourceReference: f.source }); await reload(); }, "Proposed. A second person must approve it."); }}>
+        <form className="grid md:grid-cols-6 gap-4 items-end mb-4" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await api.post("/controls/statutory-rates", { code: f.code, ratePct: Number(f.rate), ceiling: f.ceiling ? Number(f.ceiling) : null, currency: f.currency.trim().toUpperCase(), effectiveFrom: f.from, sourceReference: f.source }); await reload(); }, "Proposed. A second person must approve it."); }}>
           <div><label className="label" htmlFor="r-code">Rate</label><select id="r-code" className="input" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })}>{["NSSA_EMPLOYEE", "NSSA_EMPLOYER", "AIDS_LEVY", "ZIMDEF", "NEC_LEVY"].map((c) => <option key={c}>{c}</option>)}</select></div>
           <TextField label="Rate %" type="number" step="0.0001" min="0" max="100" required value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} />
           <TextField label="Monthly ceiling (optional)" type="number" step="0.01" min="0" value={f.ceiling} onChange={(e) => setF({ ...f, ceiling: e.target.value })} />
+          <div><label className="label" htmlFor="r-currency">Ceiling currency (ISO 4217)</label><input id="r-currency" className="input" required maxLength={3} minLength={3} pattern="[A-Za-z]{3}" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} /></div>
           <TextField label="Effective from" type="date" required value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} />
           <TextField label="Source notice" required value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} />
-          <div className="md:col-span-5"><button className="btn-primary" disabled={act.busy}>Propose</button></div>
+          <div className="md:col-span-6"><button className="btn-primary" disabled={act.busy || !/^[A-Z]{3}$/.test(f.currency.trim().toUpperCase())}>Propose</button></div>
         </form>
         {loading ? <Loading what="rates" /> : <DataTable caption="Statutory rates" exportName="statutory-rates" rowKey={(r) => r.id} rows={data} columns={[
-          { header: "Rate", cell: (r) => r.code }, { header: "%", align: "right", cell: (r) => r.ratePct }, { header: "Ceiling", align: "right", cell: (r) => (r.ceiling ? fmtMoney(r.ceiling, user?.functionalCurrency) : "None"), csv: (r) => r.ceiling ?? "" },
+          { header: "Rate", cell: (r) => r.code }, { header: "%", align: "right", cell: (r) => r.ratePct }, { header: "Ceiling", align: "right", cell: (r) => (r.ceiling ? fmtMoney(r.ceiling, r.currency ?? user?.functionalCurrency) : "None"), csv: (r) => r.ceiling ?? "" }, { header: "Currency", cell: (r) => r.currency ?? "Unspecified" },
           { header: "From", cell: (r) => fmtDate(r.effectiveFrom) }, { header: "To", cell: (r) => (r.effectiveTo ? fmtDate(r.effectiveTo) : "Open") }, { header: "Source", cell: (r) => r.sourceReference },
           { header: "Status", cell: (r) => <Badge text={r.approvedBy ? "Approved" : "Pending"} /> }, { header: "Action", cell: (r) => !r.approvedBy ? <button className="btn-primary text-xs" onClick={() => act.run(async () => { await api.post(`/controls/statutory-rates/${r.id}/approve`); await reload(); }, "Approved.")}>Approve</button> : null }]} />}
       </Section>
