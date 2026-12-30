@@ -311,4 +311,116 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(1, result.UnsupportedCount);
     }
 
+    [Fact]
+    public void IAS7_default_interest_and_dividend_natures_resolve_to_permitted_cash_flow_categories()
+    {
+        var interestPaid = new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid };
+        var interestReceived = new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived };
+        var dividendsPaid = new GlAccount { Id = Guid.NewGuid(), Code = "3101", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.DividendsPaid };
+        var dividendsReceived = new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived };
+
+        var result = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { interestPaid, interestReceived, dividendsPaid, dividendsReceived },
+            new DateTime(2027, 1, 1), presentation: null);
+
+        Assert.Equal(CashFlowCategory.Financing, result.Categories[interestPaid.Id]);
+        Assert.Equal(CashFlowCategory.Investing, result.Categories[interestReceived.Id]);
+        Assert.Equal(CashFlowCategory.Financing, result.Categories[dividendsPaid.Id]);
+        Assert.Equal(CashFlowCategory.Investing, result.Categories[dividendsReceived.Id]);
+        Assert.Empty(result.Exceptions);
+    }
+
+    [Fact]
+    public void IFRS18_main_business_activity_uses_related_profit_or_loss_categories()
+    {
+        var interestPaid = new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid };
+        var interestReceived = new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived };
+        var dividendsReceived = new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived };
+        var profile = ApprovedIfrs18BusinessActivityProfile(investsInAssets: true);
+        var presentation = CreateIfrs18CashFlowPresentation(profile,
+            new Ifrs18AccountPresentationLine(interestPaid.Id, interestPaid.Code, "Interest expense", Ifrs18PresentationCategories.Operating, 10m),
+            new Ifrs18AccountPresentationLine(interestReceived.Id, interestReceived.Code, "Interest income", Ifrs18PresentationCategories.Investing, 20m),
+            new Ifrs18AccountPresentationLine(dividendsReceived.Id, dividendsReceived.Code, "Dividend income", Ifrs18PresentationCategories.Operating, 30m));
+
+        var result = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { interestPaid, interestReceived, dividendsReceived },
+            new DateTime(2027, 1, 1), presentation);
+
+        Assert.Equal(CashFlowCategory.Operating, result.Categories[interestPaid.Id]);
+        Assert.Equal(CashFlowCategory.Investing, result.Categories[interestReceived.Id]);
+        Assert.Equal(CashFlowCategory.Operating, result.Categories[dividendsReceived.Id]);
+        Assert.Empty(result.Exceptions);
+    }
+
+    [Fact]
+    public void IFRS18_split_related_items_require_and_apply_one_consistent_IAS7_policy_choice()
+    {
+        var firstInterest = new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived };
+        var secondInterest = new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived };
+        var profileWithoutChoice = ApprovedIfrs18BusinessActivityProfile(investsInAssets: true);
+        var splitPresentation = CreateIfrs18CashFlowPresentation(profileWithoutChoice,
+            new Ifrs18AccountPresentationLine(firstInterest.Id, firstInterest.Code, "Interest income A", Ifrs18PresentationCategories.Operating, 10m),
+            new Ifrs18AccountPresentationLine(secondInterest.Id, secondInterest.Code, "Interest income B", Ifrs18PresentationCategories.Investing, 20m));
+
+        var unresolved = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { firstInterest, secondInterest }, new DateTime(2027, 1, 1), splitPresentation);
+        Assert.Equal(CashFlowCategory.NotApplicable, unresolved.Categories[firstInterest.Id]);
+        Assert.Equal(CashFlowCategory.NotApplicable, unresolved.Categories[secondInterest.Id]);
+        Assert.Contains(unresolved.Exceptions, x => x.Contains("requires one approved IAS 7 cash-flow policy choice", StringComparison.OrdinalIgnoreCase));
+
+        var profileWithChoice = ApprovedIfrs18BusinessActivityProfile(
+            investsInAssets: true, interestReceivedCashFlowCategory: Ifrs18PresentationCategories.Financing);
+        var approvedChoice = CreateIfrs18CashFlowPresentation(profileWithChoice,
+            new Ifrs18AccountPresentationLine(firstInterest.Id, firstInterest.Code, "Interest income A", Ifrs18PresentationCategories.Operating, 10m),
+            new Ifrs18AccountPresentationLine(secondInterest.Id, secondInterest.Code, "Interest income B", Ifrs18PresentationCategories.Investing, 20m));
+
+        var resolved = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { firstInterest, secondInterest }, new DateTime(2027, 1, 1), approvedChoice);
+        Assert.Equal(CashFlowCategory.Financing, resolved.Categories[firstInterest.Id]);
+        Assert.Equal(CashFlowCategory.Financing, resolved.Categories[secondInterest.Id]);
+        Assert.Empty(resolved.Exceptions);
+    }
+
+    [Fact]
+    public void IFRS18_special_cash_flow_nature_fails_closed_without_an_approved_profile_or_related_mapping()
+    {
+        var interestReceived = new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived };
+        var noProfile = CreateIfrs18CashFlowPresentation(null);
+        var noProfileResult = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { interestReceived }, new DateTime(2027, 1, 1), noProfile);
+        Assert.Equal(CashFlowCategory.NotApplicable, noProfileResult.Categories[interestReceived.Id]);
+        Assert.Contains(noProfileResult.Exceptions, x => x.Contains("approved IFRS 18 main-business-activity profile", StringComparison.OrdinalIgnoreCase));
+
+        var profile = ApprovedIfrs18BusinessActivityProfile(investsInAssets: true);
+        var missingMapping = CreateIfrs18CashFlowPresentation(profile);
+        var missingMappingResult = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { interestReceived }, new DateTime(2027, 1, 1), missingMapping);
+        Assert.Equal(CashFlowCategory.NotApplicable, missingMappingResult.Categories[interestReceived.Id]);
+        Assert.Contains(missingMappingResult.Exceptions, x => x.Contains("no approved IFRS 18 profit-or-loss category", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static Ifrs18BusinessActivityProfileRecord ApprovedIfrs18BusinessActivityProfile(
+        bool investsInAssets,
+        bool providesFinancing = false,
+        string? interestPaidCashFlowCategory = null,
+        string? interestReceivedCashFlowCategory = null,
+        string? dividendsReceivedCashFlowCategory = null) =>
+        new(Guid.NewGuid(), investsInAssets, providesFinancing,
+            investsInAssets ? "The entity invests in assets as a main business activity." : string.Empty,
+            investsInAssets ? new[] { "Approved investment activity evidence" } : Array.Empty<string>(),
+            providesFinancing ? "The entity provides financing to customers as a main business activity." : string.Empty,
+            providesFinancing ? new[] { "Approved financing activity evidence" } : Array.Empty<string>(),
+            new DateTime(2027, 1, 1), null, "Approved", Guid.NewGuid(), DateTime.UtcNow,
+            Guid.NewGuid(), DateTime.UtcNow, interestPaidCashFlowCategory,
+            interestReceivedCashFlowCategory, dividendsReceivedCashFlowCategory);
+
+    private static Ifrs18ProfitOrLossPresentation CreateIfrs18CashFlowPresentation(
+        Ifrs18BusinessActivityProfileRecord? profile,
+        params Ifrs18AccountPresentationLine[] accountLines) =>
+        new(Guid.NewGuid(), new DateTime(2027, 1, 1), new DateTime(2027, 12, 31), "USD",
+            Array.Empty<Ifrs18PresentationLine>(), accountLines,
+            0m, 0m, 0m, 0m, 0m, 0m, accountLines.Length, accountLines.Length,
+            Array.Empty<Ifrs18AccountMapping>(), true, "Complete",
+            profile, profile == null ? "No approved profile" : "Approved profile covers the period", "test-fingerprint");
+
 }
