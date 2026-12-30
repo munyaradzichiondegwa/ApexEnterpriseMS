@@ -91,6 +91,8 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
             .OrderBy(key => key, StringComparer.Ordinal);
         foreach (var key in statutoryLockKeys)
             await _db.AcquireTransactionLockAsync(key, ct);
+        foreach (var currency in new[] { "USD", "ZWG" }.OrderBy(x => x, StringComparer.Ordinal))
+            await _db.AcquireTransactionLockAsync($"payroll-paye-bands:{companyId:N}:{currency}", ct);
 
         using var parsed = JsonDocument.Parse(document.RulesJson);
         if (!parsed.RootElement.TryGetProperty("paye", out var paye) || paye.ValueKind != JsonValueKind.Object)
@@ -119,9 +121,12 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
             }).OrderBy(x => x.Lower).ToList();
             if (bands.Count == 0 || bands[0].Lower != 0m ||
                 bands.Any(x => x.Lower < 0m || x.Rate is < 0m or > 1m || x.Deduct < 0m ||
-                    (x.Upper.HasValue && x.Upper.Value < x.Lower)) ||
-                bands.Take(bands.Count - 1).Any(x => !x.Upper.HasValue))
-                throw new InvalidOperationException($"PAYE bands for {currency} are incomplete or invalid.");
+                    (x.Upper.HasValue && x.Upper.Value <= x.Lower)) ||
+                bands.Take(bands.Count - 1).Any(x => !x.Upper.HasValue) ||
+                bands[^1].Upper.HasValue ||
+                Enumerable.Range(1, Math.Max(0, bands.Count - 1)).Any(index =>
+                    !bands[index - 1].Upper.HasValue || bands[index].Lower <= bands[index - 1].Upper!.Value))
+                throw new InvalidOperationException($"PAYE bands for {currency} are incomplete, overlapping or invalid.");
 
             if (await _db.PayeTaxBands.AnyAsync(b => b.CompanyId == companyId && b.Currency == currency &&
                 b.EffectiveFrom == document.EffectiveFrom, ct))
@@ -130,15 +135,28 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
             var previousBands = await _db.PayeTaxBands.Where(b => b.CompanyId == companyId && b.Currency == currency &&
                 b.EffectiveFrom < document.EffectiveFrom && (!b.EffectiveTo.HasValue || b.EffectiveTo >= document.EffectiveFrom)).ToListAsync(ct);
             foreach (var previous in previousBands)
-                previous.EffectiveTo = document.EffectiveFrom.AddDays(-1);
+                previous.EffectiveTo = document.EffectiveFrom.Date.AddDays(-1);
+
+            var nextPayeSchedule = await _db.PayeTaxBands.Where(b => b.CompanyId == companyId &&
+                    b.Currency == currency && b.EffectiveFrom > document.EffectiveFrom)
+                .OrderBy(b => b.EffectiveFrom).Select(b => (DateTime?)b.EffectiveFrom).FirstOrDefaultAsync(ct);
+            var payeEffectiveTo = document.EffectiveTo?.Date;
+            if (nextPayeSchedule.HasValue)
+            {
+                var beforeNextSchedule = nextPayeSchedule.Value.Date.AddDays(-1);
+                if (!payeEffectiveTo.HasValue || payeEffectiveTo.Value > beforeNextSchedule)
+                    payeEffectiveTo = beforeNextSchedule;
+            }
+            if (payeEffectiveTo.HasValue && payeEffectiveTo.Value < document.EffectiveFrom.Date)
+                throw new InvalidOperationException($"PAYE schedule for {currency} has an invalid effective range.");
 
             foreach (var band in bands)
             {
                 _db.PayeTaxBands.Add(new PayeTaxBand
                 {
                     CompanyId = companyId, Currency = currency, LowerBound = band.Lower, UpperBound = band.Upper,
-                    Rate = band.Rate, Deduct = band.Deduct, EffectiveFrom = document.EffectiveFrom,
-                    EffectiveTo = document.EffectiveTo, CreatedBy = document.CreatedBy
+                    Rate = band.Rate, Deduct = band.Deduct, EffectiveFrom = document.EffectiveFrom.Date,
+                    EffectiveTo = payeEffectiveTo, CreatedBy = document.CreatedBy
                 });
             }
 
