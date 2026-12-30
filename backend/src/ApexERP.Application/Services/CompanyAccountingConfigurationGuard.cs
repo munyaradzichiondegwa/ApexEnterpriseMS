@@ -48,6 +48,28 @@ public static class CompanyAccountingConfigurationGuard
             await db.ApPaymentRuns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.BankReconciliations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.PettyCashFunds.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PettyCashVouchers.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct);
+            await db.PettyCashVouchers.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            // Public-sector budget, commitment and cash-source records can contain
+            // functional-currency amounts before a corresponding GL journal is posted.
+            await db.FundCentres.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorBudgetVersions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorBudgetVersionLines.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorBudgetReconciliations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorBudgetAllocations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorBudgetExecutionActuals.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorBudgetVarianceExplanations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.Commitments.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.CommitmentLedgerEntries.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorExpectedCashSources.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorCashSourceSubmissions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorCashSourceReconciliationLines.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            // Imported statement batches carry denomination and opening/closing balances
+            // even when their transactions have not yet been matched or journaled.
+            await db.BankStatementImportBatches.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.BankStatementImportedTransactions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ExternalCashbookImportBatches.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ExternalCashbookImportedTransactions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ExternalCashbookTransferPairs.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.AssetRevaluations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct);
     }
 }
