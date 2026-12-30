@@ -41,6 +41,7 @@ namespace ApexERP.API.Controllers
             {
                 var grant = await _db.InTransactionAsync(async token =>
                 {
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                     await _db.AcquireTransactionLockAsync($"grant-number:{CompanyId:N}:{req.GrantNo.Trim()}", token);
                     return await _grants.CreateGrantAsync(CompanyId, req.GrantNo, req.Title,
                     req.DonorCustomerId, req.AwardAmount, req.Currency, req.StartDate, req.EndDate, req.IndirectCostRatePct,
@@ -115,6 +116,7 @@ namespace ApexERP.API.Controllers
             {
                 var result = await _db.InTransactionAsync(async token =>
                 {
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                     await _db.AcquireTransactionLockAsync($"grant-subaward:{CompanyId:N}:{id:N}", token);
                     return await _grants.CreateSubAwardAsync(CompanyId, id, req.SubAwardeeName, req.VendorId, req.Amount, req.Currency, req.StartDate, req.EndDate, req.ReportingRequirements, token);
                 });
