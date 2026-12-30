@@ -21,6 +21,20 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
         Guid? ProjectId, Guid? ProjectCostCentreId,
         Guid? TargetProjectId, Guid? TargetProjectCostCentreId);
 
+    [PostgresFact]
+    public async Task Active_supplier_credit_uniqueness_is_a_filtered_unique_database_model_index()
+    {
+        await using var db = await TestDb.CreateAsync();
+        await using var context = db.NewContext(null);
+        var entity = context.Model.FindEntityType(typeof(ApSupplierCreditNote));
+        Assert.NotNull(entity);
+        var index = entity!.GetIndexes().Single(x =>
+            x.Properties.Select(property => property.Name).SequenceEqual(
+                new[] { "CompanyId", "SupplierReturnId", "ApInvoiceId" }));
+        Assert.True(index.IsUnique);
+        Assert.Equal("\\\"Status\\\" <> 2", index.GetFilter());
+    }
+
     private static GlPostingService Gl(ApexErpDbContext db) =>
         new(db, new AuditService(db), new JournalControlOptions());
 
