@@ -37,7 +37,7 @@ namespace ApexERP.Application.Services
             ProjectCostJournal record, JournalEntry journal, JournalStatus expectedStatus)
         {
             if (record.CompanyId != journal.CompanyId || record.ProjectId == Guid.Empty ||
-                record.SourceType != "Timesheet" || record.Amount <= 0m ||
+                record.SourceType is not ("Timesheet" or "InventoryMovement" or "ApInvoice" or "ResourcePlan") || record.Amount <= 0m ||
                 !record.JournalEntryId.HasValue || record.JournalEntryId.Value != journal.Id ||
                 record.Status != (expectedStatus == JournalStatus.Posted ? "Posted" : "Reversed") ||
                 (expectedStatus == JournalStatus.Posted && record.ReversalJournalEntryId.HasValue) ||
