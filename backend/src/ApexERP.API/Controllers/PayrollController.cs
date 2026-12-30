@@ -562,9 +562,8 @@ namespace ApexERP.API.Controllers
                     journal.EntryDate.Date == transaction.TransactionDate.Date &&
                     statementLine.TransactionDate.Date == transaction.TransactionDate.Date &&
                     statementLine.Debit == transaction.Debit && statementLine.Credit == transaction.Credit &&
-                    statementLine.Reference is { } statementReference &&
-                    transaction.Reference is { } transactionReference &&
-                    string.Equals(statementReference.Trim(), transactionReference.Trim(), StringComparison.Ordinal) &&
+                    statementLine.Reference != null && transaction.Reference != null &&
+                    string.Equals(statementLine.Reference!.Trim(), transaction.Reference!.Trim(), StringComparison.Ordinal) &&
                     statementLine.Currency == account.Currency &&
                     account.Currency == snapshot.Currency &&
                     transaction.TransactionDate >= batch.PeriodStart &&
