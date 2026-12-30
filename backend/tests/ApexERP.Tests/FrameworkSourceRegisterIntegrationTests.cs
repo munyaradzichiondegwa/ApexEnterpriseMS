@@ -118,9 +118,13 @@ public sealed class FrameworkSourceRegisterIntegrationTests
         var otherLiabilityId = Guid.NewGuid();
         var openingJournalId = Guid.NewGuid();
         var paymentJournalId = Guid.NewGuid();
+        var paymentReversalJournalId = Guid.NewGuid();
+        var payment2JournalId = Guid.NewGuid();
         var depreciationJournalId = Guid.NewGuid();
         var fxJournalId = Guid.NewGuid();
         var paymentLineId = Guid.NewGuid();
+        var paymentReversalLineId = Guid.NewGuid();
+        var paymentLine2Id = Guid.NewGuid();
         var depreciationLineId = Guid.NewGuid();
         var fxMovementLineId = Guid.NewGuid();
         var start = new DateTime(2026, 10, 1);
@@ -144,7 +148,9 @@ public sealed class FrameworkSourceRegisterIntegrationTests
                 new GlAccount { Id = otherLiabilityId, CompanyId = otherCompany, Code = "2500", Name = "Foreign lease liability", Type = GlAccountType.Liability, Currency = "USD" });
             seed.JournalEntries.AddRange(
                 new JournalEntry { Id = openingJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-OPEN", EntryDate = new DateTime(2026, 9, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
-                new JournalEntry { Id = paymentJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-PAY", EntryDate = new DateTime(2026, 10, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { Id = paymentJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-PAY", EntryDate = new DateTime(2026, 10, 15), Source = JournalSource.Manual, Status = JournalStatus.Reversed, Reference = "LEASE-PAY" },
+                new JournalEntry { Id = paymentReversalJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-PAY-REV", EntryDate = new DateTime(2026, 10, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted, Reference = "LEASE-PAY", ReversalOfId = paymentJournalId },
+                new JournalEntry { Id = payment2JournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-PAY-2", EntryDate = new DateTime(2026, 10, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted, Reference = "LEASE-PAY-2" },
                 new JournalEntry { Id = depreciationJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-DEP", EntryDate = new DateTime(2026, 11, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
                 new JournalEntry { Id = fxJournalId, CompanyId = company, PeriodId = Guid.NewGuid(), EntryNo = "LEASE-FX", EntryDate = new DateTime(2026, 12, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted });
             seed.JournalLines.AddRange(
@@ -152,6 +158,10 @@ public sealed class FrameworkSourceRegisterIntegrationTests
                 new JournalLine { Id = Guid.NewGuid(), JournalEntryId = openingJournalId, GlAccountId = rouAssetId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = paymentLineId, JournalEntryId = paymentJournalId, GlAccountId = liabilityId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = Guid.NewGuid(), JournalEntryId = paymentJournalId, GlAccountId = cashId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = paymentReversalLineId, JournalEntryId = paymentReversalJournalId, GlAccountId = liabilityId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = paymentReversalJournalId, GlAccountId = cashId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = paymentLine2Id, JournalEntryId = payment2JournalId, GlAccountId = liabilityId, Debit = 5m, BaseDebit = 5m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { Id = Guid.NewGuid(), JournalEntryId = payment2JournalId, GlAccountId = cashId, Credit = 5m, BaseCredit = 5m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = depreciationLineId, JournalEntryId = depreciationJournalId, GlAccountId = depreciationId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = Guid.NewGuid(), JournalEntryId = depreciationJournalId, GlAccountId = depreciationExpenseId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { Id = fxMovementLineId, JournalEntryId = fxJournalId, GlAccountId = rouAssetId, Debit = 5m, BaseDebit = 5m, Currency = "USD", ExchangeRate = 1m },
@@ -166,7 +176,7 @@ public sealed class FrameworkSourceRegisterIntegrationTests
             {
                 new ScheduleMovementLedgerMapping("Opening lease liability", new[] { liabilityId }, true, 1),
                 new ScheduleMovementLedgerMapping("Lease liability payments", new[] { liabilityId }, true, -1)
-                    { JournalLineIds = new[] { paymentLineId } },
+                    { JournalLineIds = new[] { paymentLineId, paymentLine2Id } },
                 new ScheduleMovementLedgerMapping("Opening right-of-use asset", new[] { rouAssetId }, false, 1),
                 new ScheduleMovementLedgerMapping("Right-of-use asset depreciation", new[] { depreciationId }, true, 1)
                     { JournalLineIds = new[] { depreciationLineId } },
@@ -176,14 +186,14 @@ public sealed class FrameworkSourceRegisterIntegrationTests
             MovementRateEvidence = new[]
             {
                 new ScheduleMovementRateEvidence("Opening lease liability", start.AddDays(-1), 100m, "LEASE-WP-001"),
-                new ScheduleMovementRateEvidence("Lease liability payments", new DateTime(2026, 10, 15), 10m, "LEASE-WP-001"),
+                new ScheduleMovementRateEvidence("Lease liability payments", new DateTime(2026, 10, 15), 5m, "LEASE-WP-001"),
                 new ScheduleMovementRateEvidence("Opening right-of-use asset", start.AddDays(-1), 100m, "LEASE-WP-001"),
                 new ScheduleMovementRateEvidence("Right-of-use asset depreciation", new DateTime(2026, 11, 30), 10m, "LEASE-WP-001"),
                 new ScheduleMovementRateEvidence("Right-of-use asset foreign exchange movement", new DateTime(2026, 12, 15), 5m, "LEASE-WP-001")
             }
         };
         var schedule = new LeaseScheduleInput(basis,
-            new LeaseLiabilityMovement(100m, 0m, 0m, 0m, 0m, 10m, 0m, 90m),
+            new LeaseLiabilityMovement(100m, 0m, 0m, 0m, 0m, 5m, 0m, 95m),
             new LeaseRightOfUseMovement(100m, 0m, 0m, 10m, 0m, 0m, 95m) { ForeignExchangeMovement = 5m },
             new[] { new LeaseMaturityBucket("year 1", 10m) });
         var payload = System.Text.Json.JsonSerializer.SerializeToElement(schedule,
