@@ -116,7 +116,7 @@ public sealed class FinancialSourceCaptureLockIntegrationTests
             {
                 Id = bankAccountId, CompanyId = companyId, Name = "Operating bank",
                 AccountNo = "BANK-LOCK-001", BankName = "Test Bank", Currency = "USD",
-                GlAccountId = bankGlAccountId, IsActive = true
+                GlAccountId = bankGlAccountId
             });
             await seed.SaveChangesAsync();
         }
