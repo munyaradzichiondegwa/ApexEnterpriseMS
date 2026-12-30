@@ -152,4 +152,32 @@ public sealed class Ifrs18CashFlowCategoryAdjustmentTests
         Assert.Contains(result.Exceptions, x => x.Contains("missing or ambiguous", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public void Ias7_special_nature_rejects_an_approved_profile_outside_its_effective_dates()
+    {
+        var accountId = Guid.NewGuid();
+        var account = new GlAccount
+        {
+            Id = accountId, CompanyId = Guid.NewGuid(), Code = "6100",
+            Name = "Interest expense", Type = GlAccountType.Expense,
+            CashFlowCategory = CashFlowCategory.InterestPaid
+        };
+        var presentation = SpecialNaturePresentation(accountId,
+            new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
+            Ifrs18PresentationCategories.Operating);
+        presentation = presentation with
+        {
+            BusinessActivityProfile = presentation.BusinessActivityProfile! with
+            {
+                EffectiveTo = new DateTime(2027, 4, 30)
+            }
+        };
+
+        var result = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { account }, new DateTime(2027, 5, 1), presentation);
+
+        Assert.Equal(CashFlowCategory.NotApplicable, result.Categories[accountId]);
+        Assert.Contains(result.Exceptions, x => x.Contains("effective", StringComparison.OrdinalIgnoreCase));
+    }
+
 }
