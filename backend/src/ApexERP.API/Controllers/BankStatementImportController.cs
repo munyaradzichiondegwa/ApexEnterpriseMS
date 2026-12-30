@@ -430,6 +430,9 @@ public sealed class BankStatementImportController : ApiControllerBase
         {
             var matched = await _db.InTransactionAsync(async token =>
             {
+                // Keep statement matching in the same company-wide serialization domain as
+                // journal posting/reversal and bank-account currency/configuration changes.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                 await _db.AcquireTransactionLockAsync($"bank-statement-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"bank-transaction:{CompanyId:N}:{req.BankTransactionId:N}", token);
                 var batch = await _db.BankStatementImportBatches.SingleOrDefaultAsync(x =>
