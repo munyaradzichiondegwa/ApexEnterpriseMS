@@ -94,6 +94,9 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
 
             var batch = await _db.InTransactionAsync(async token =>
             {
+                // Imported external cashbook rows are currency-bearing source evidence and
+                // participate in the same company configuration guard as bank statements.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                 var sourceCode = req.SourceSystemCode.Trim().ToUpperInvariant();
                 var accountCode = req.SourceAccountCode.Trim();
                 await _db.AcquireTransactionLockAsync(
