@@ -65,24 +65,37 @@ public sealed class FxRevaluationService
         // monetary account without changing its foreign-currency quantity. Include those
         // posted adjustments (and their posted reversals) so the next period posts only
         // the movement since the last carrying-value measurement.
-        var priorFxJournalIds = await _db.JournalEntries
+        var priorFxJournals = await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
             .Where(j => j.CompanyId == companyId && j.Source == JournalSource.FxRevaluation &&
                 (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
                 j.EntryDate < asOfExclusive)
-            .Select(j => j.Id)
             .ToListAsync(ct);
-        var priorFxReversalIds = priorFxJournalIds.Count == 0
-            ? new List<Guid>()
-            : await _db.JournalEntries
+        var priorFxJournalIds = priorFxJournals.Select(j => j.Id).ToArray();
+        var priorFxReversals = priorFxJournalIds.Length == 0
+            ? new List<JournalEntry>()
+            : await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
                 .Where(j => j.CompanyId == companyId && j.ReversalOfId.HasValue &&
-                    priorFxJournalIds.Contains(j.ReversalOfId.Value) &&
-                    j.Status == JournalStatus.Posted && j.EntryDate < asOfExclusive)
-                .Select(j => j.Id)
+                    priorFxJournalIds.Contains(j.ReversalOfId.Value))
                 .ToListAsync(ct);
-        var priorFxAdjustmentJournalIds = priorFxJournalIds.Concat(priorFxReversalIds).Distinct().ToList();
-        var priorFxAdjustments = priorFxAdjustmentJournalIds.Count == 0
+        var priorFxReversalsByOriginal = priorFxReversals
+            .GroupBy(j => j.ReversalOfId!.Value)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        foreach (var original in priorFxJournals)
+        {
+            var linked = priorFxReversalsByOriginal.GetValueOrDefault(original.Id) ?? new List<JournalEntry>();
+            if ((original.Status == JournalStatus.Posted && linked.Count != 0) ||
+                (original.Status == JournalStatus.Reversed &&
+                    (linked.Count != 1 || !ReconciliationService.JournalReversesExactly(original, linked[0]))) ||
+                original.Status is not (JournalStatus.Posted or JournalStatus.Reversed))
+                throw new InvalidOperationException("A prior FX revaluation has missing, duplicated or altered reversal evidence; subsequent carrying-value measurement is blocked.");
+        }
+        var priorFxReversalIds = priorFxReversals
+            .Where(j => j.Status == JournalStatus.Posted && j.EntryDate < asOfExclusive)
+            .Select(j => j.Id).ToArray();
+        var priorFxAdjustmentJournalIds = priorFxJournalIds.Concat(priorFxReversalIds).Distinct().ToArray();
+        var priorFxAdjustments = priorFxAdjustmentJournalIds.Length == 0
             ? new Dictionary<Guid, decimal>()
-            : await _db.JournalLines
+            : await _db.JournalLines.AsNoTracking()
                 .Where(l => accountIds.Contains(l.GlAccountId) &&
                     priorFxAdjustmentJournalIds.Contains(l.JournalEntryId) &&
                     l.Currency.ToUpper() == functionalCurrency)
@@ -109,22 +122,40 @@ public sealed class FxRevaluationService
             .Select(line => new { AccountId = line.GlAccountId, JournalId = line.JournalEntryId,
                 Amount = line.BaseDebit - line.BaseCredit })
             .ToListAsync(ct);
-        var settlementJournalIds = settlementAdjustmentRows.Select(line => line.JournalId).Distinct().ToList();
-        var settlementReversalRows = settlementJournalIds.Count == 0
-            ? new List<(Guid AccountId, decimal Amount)>()
-            : (await _db.JournalLines.AsNoTracking()
-                .Where(line => accountIds.Contains(line.GlAccountId) &&
-                    line.Currency.ToUpper() == functionalCurrency &&
-                    line.JournalEntry!.CompanyId == companyId &&
-                    (line.JournalEntry.Source == JournalSource.AR || line.JournalEntry.Source == JournalSource.AP) &&
-                    line.JournalEntry.ReversalOfId.HasValue &&
-                    settlementJournalIds.Contains(line.JournalEntry.ReversalOfId.Value) &&
-                    line.JournalEntry.Status == JournalStatus.Posted &&
-                    line.JournalEntry.EntryDate < asOfExclusive)
-                .Select(line => new { AccountId = line.GlAccountId,
-                    Amount = line.BaseDebit - line.BaseCredit })
-                .ToListAsync(ct))
-                .Select(line => (line.AccountId, line.Amount)).ToList();
+        var settlementJournalIds = settlementAdjustmentRows.Select(line => line.JournalId).Distinct().ToArray();
+        var settlementJournals = settlementJournalIds.Length == 0
+            ? new List<JournalEntry>()
+            : await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
+                .Where(j => j.CompanyId == companyId && settlementJournalIds.Contains(j.Id))
+                .ToListAsync(ct);
+        var settlementReversals = settlementJournalIds.Length == 0
+            ? new List<JournalEntry>()
+            : await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
+                .Where(j => j.CompanyId == companyId && j.ReversalOfId.HasValue &&
+                    settlementJournalIds.Contains(j.ReversalOfId.Value))
+                .ToListAsync(ct);
+        var settlementReversalsByOriginal = settlementReversals
+            .GroupBy(j => j.ReversalOfId!.Value)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        if (settlementJournals.Count != settlementJournalIds.Length)
+            throw new InvalidOperationException("A prior AR/AP FX settlement adjustment has no same-company source journal.");
+        foreach (var original in settlementJournals)
+        {
+            var linked = settlementReversalsByOriginal.GetValueOrDefault(original.Id) ?? new List<JournalEntry>();
+            if (original.ReversalOfId.HasValue ||
+                original.Source is not (JournalSource.AR or JournalSource.AP) ||
+                (original.Status == JournalStatus.Posted && linked.Count != 0) ||
+                (original.Status == JournalStatus.Reversed &&
+                    (linked.Count != 1 || !ReconciliationService.JournalReversesExactly(original, linked[0]))) ||
+                original.Status is not (JournalStatus.Posted or JournalStatus.Reversed))
+                throw new InvalidOperationException("A prior AR/AP FX settlement adjustment has missing, duplicated or altered reversal evidence; subsequent carrying-value measurement is blocked.");
+        }
+        var settlementReversalRows = settlementReversals
+            .Where(j => j.Status == JournalStatus.Posted && j.EntryDate < asOfExclusive)
+            .SelectMany(j => j.Lines.Where(line => accountIds.Contains(line.GlAccountId) &&
+                line.Currency.ToUpper() == functionalCurrency)
+                .Select(line => (AccountId: line.GlAccountId, Amount: line.BaseDebit - line.BaseCredit)))
+            .ToList();
         var priorSettlementAdjustments = settlementAdjustmentRows
             .Select(line => (line.AccountId, line.Amount))
             .Concat(settlementReversalRows)
