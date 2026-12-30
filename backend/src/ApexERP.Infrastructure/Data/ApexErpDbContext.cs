@@ -305,7 +305,8 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
 
             modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.CreditNoteNo }).IsUnique();
-            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.ApInvoiceId });
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.ApInvoiceId })
+                .IsUnique().HasFilter("\"Status\" <> 2");
             modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierId, x.Status, x.CreditNoteDate });
             modelBuilder.Entity<ApSupplierCreditNote>().Property(x => x.Currency).HasMaxLength(3);
             modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Supplier>().WithMany()
