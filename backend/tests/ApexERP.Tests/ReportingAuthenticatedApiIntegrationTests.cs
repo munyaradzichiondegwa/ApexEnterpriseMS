@@ -109,7 +109,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var unpostedArReceiptId = Guid.NewGuid();
         var unpostedApPaymentId = Guid.NewGuid();
 
-        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage","ap.invoices.post","reports.issuance.review","reports.issuance.approve","reports.issuance.publish","reports.accounting-policies.manage","reports.accounting-policies.review","reports.accounting-policies.approve","reports.accounting-policies.publish"]""";
+        const string permissions = """["gl.journals.reverse","group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage","ap.invoices.post","reports.issuance.review","reports.issuance.approve","reports.issuance.publish","reports.accounting-policies.manage","reports.accounting-policies.review","reports.accounting-policies.approve","reports.accounting-policies.publish"]""";
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.AddRange(
