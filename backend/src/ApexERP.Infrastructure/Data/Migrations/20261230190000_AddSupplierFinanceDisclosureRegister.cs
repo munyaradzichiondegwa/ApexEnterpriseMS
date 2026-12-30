@@ -1,3 +1,4 @@
+using System;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -77,6 +78,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_SupplierFinanceProviderPayments", x => x.Id);
+                    table.CheckConstraint("CK_SupplierFinanceProviderPayments_Amount", "\"Amount\" > 0");
                     
                 });
 
@@ -107,7 +109,7 @@ BEGIN
       RAISE EXCEPTION 'Entity payment due date cannot precede the supplier invoice due date.';
     END IF;
   ELSIF TG_TABLE_NAME = 'SupplierFinanceProviderPayments' THEN
-    SELECT "CompanyId" INTO v_company FROM "SupplierFinanceLiabilities" WHERE "Id" = NEW."SupplierFinanceLiabilityId";
+    SELECT "CompanyId" INTO v_company FROM "SupplierFinanceLiabilities" WHERE "Id" = NEW."SupplierFinanceLiabilityId" FOR UPDATE;
     IF NOT FOUND OR v_company IS DISTINCT FROM NEW."CompanyId" THEN
       RAISE EXCEPTION 'Supplier-finance liability must belong to the same company.';
     END IF;
