@@ -85,6 +85,10 @@ public static class CompanyAccountingConfigurationGuard
             await db.SalesOrders.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.CustomerReturns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.WorkOrders.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ManufacturingWorkCentres.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.WorkOrderRoutingOperations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ManufacturingScrapRecords.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ManufacturingReworkRecords.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.ManufacturingVariances.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             // Donor and statutory source registers may carry transaction currency before
             // the corresponding subledger or GL settlement is completed.
