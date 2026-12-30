@@ -1128,13 +1128,22 @@ namespace ApexERP.Application.Services
             foreach (var accrual in accruals)
             {
                 var accrualStatus = accrual.Status.Trim();
+                var accrualJournal = accrual.JournalEntryId.HasValue &&
+                    journalById.TryGetValue(accrual.JournalEntryId.Value, out var sourceAccrualJournal)
+                    ? sourceAccrualJournal : null;
+                var accrualReversalRows = accrual.JournalEntryId.HasValue
+                    ? reversalsByOriginal.GetValueOrDefault(accrual.JournalEntryId.Value) ?? new List<JournalEntry>()
+                    : new List<JournalEntry>();
+                var exactAccrualReversalLifecycle = accrualJournal != null &&
+                    ReconciliationService.HasExactJournalReversalLifecycle(
+                        accrualJournal, accrualReversalRows, accrual.ReversalJournalEntryId);
                 var originalStatus = JournalStatus(accrual.JournalEntryId);
-                var reversalStatus = JournalStatus(accrual.ReversalJournalEntryId);
                 if (accrualStatus == "Posted")
                 {
-                    if (originalStatus != "Posted")
-                        exceptions.Add($"Accrual {accrual.Id} is marked posted without a posted accrual journal.");
-                    openAccrualAmount += accrual.Amount;
+                    if (originalStatus != "Posted" || !exactAccrualReversalLifecycle)
+                        exceptions.Add($"Accrual {accrual.Id} is marked posted without a clean, unlinked original accrual journal lifecycle.");
+                    else
+                        openAccrualAmount += accrual.Amount;
                     if (postedInvoices.Any(x => x.Id == accrual.MatchedApInvoiceId))
                     {
                         accrualDoubleCountAmount += accrual.Amount;
@@ -1143,8 +1152,8 @@ namespace ApexERP.Application.Services
                 }
                 else if (accrualStatus is "Matched" or "Reversed")
                 {
-                    if (reversalStatus != "Posted")
-                        exceptions.Add($"Accrual {accrual.Id} is marked {accrualStatus} without a posted reversal journal.");
+                    if (originalStatus != "Reversed" || !exactAccrualReversalLifecycle)
+                        exceptions.Add($"Accrual {accrual.Id} is marked {accrualStatus} without its exact linked posted compensating journal.");
                     else
                         reversedAccrualAmount += accrual.Amount;
                 }
