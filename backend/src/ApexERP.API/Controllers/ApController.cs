@@ -79,31 +79,47 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("suppliers")]
-        public async Task<IActionResult> CreateSupplier(CreateSupplierRequest r)
+        public async Task<IActionResult> CreateSupplier(CreateSupplierRequest r, CancellationToken ct)
         {
-            // A request model, not the entity: the client cannot set the id, the tenant, the payment hold or the inter-company link.
-            // Bank details given here are the supplier's FIRST details; any later change goes through the verified bank-change workflow.
-            if (string.IsNullOrWhiteSpace(r.Code) || string.IsNullOrWhiteSpace(r.Name)) return BadRequest(new { error = "A supplier code and name are required." });
-            if (r.WhtRate < 0 || r.WhtRate > 1) return BadRequest(new { error = "The withholding rate must be between 0 and 1 (for example 0.10 for 10%)." });
-            var currency = string.IsNullOrWhiteSpace(r.Currency) ? "USD" : r.Currency.Trim().ToUpperInvariant();
-            if (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z') || r.PaymentTermsDays < 0)
-                return BadRequest(new { error = "Supplier currency must be a three-letter ISO code and payment terms cannot be negative." });
-            if (await _db.Suppliers.AnyAsync(x => x.CompanyId == CompanyId && x.Code == r.Code.Trim())) return Conflict(new { error = $"Supplier code {r.Code.Trim()} already exists." });
-            var s = new Supplier
+            // A request model, not the entity: the client cannot set the id, tenant or payment hold.
+            if (string.IsNullOrWhiteSpace(r.Code) || string.IsNullOrWhiteSpace(r.Name))
+                return BadRequest(new { error = "A supplier code and name are required." });
+            if (r.WhtRate < 0 || r.WhtRate > 1)
+                return BadRequest(new { error = "The withholding rate must be between 0 and 1 (for example 0.10 for 10%)." });
+
+            return await _db.InTransactionAsync<IActionResult>(async token =>
             {
-                CompanyId = CompanyId, Code = r.Code.Trim(), Name = r.Name.Trim(), Email = r.Email, Phone = r.Phone, Currency = currency,
-                ApAccountId = r.ApAccountId, VatNo = r.VatNo, PaymentTermsDays = r.PaymentTermsDays, WhtApplicable = r.WhtApplicable, WhtRate = r.WhtRate,
-                BankName = r.BankName, BankAccountNo = r.BankAccountNo, BankBranch = r.BankBranch, CreatedBy = UserId
-            };
-            _db.Suppliers.Add(s);
-            await _db.SaveChangesAsync();
-            // Do not serialize the Supplier entity: it contains raw bank coordinates.
-            return Ok(new
-            {
-                s.Id, s.CompanyId, s.Code, s.Name, s.Email, s.Phone, s.Currency, s.ApAccountId,
-                s.VatNo, s.PaymentTermsDays, s.WhtApplicable, s.WhtRate, s.IsActive,
-                s.PaymentHold, s.LinkedCompanyId, s.CreatedAt, s.UpdatedAt, s.CreatedBy, s.UpdatedBy
-            });
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
+                    .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var currency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(r.Currency) ? companyCurrency : r.Currency)
+                    ?? throw new InvalidOperationException("A valid supplier or company functional currency is required.");
+                if (r.PaymentTermsDays < 0)
+                    return BadRequest(new { error = "Supplier payment terms cannot be negative." });
+                if (await _db.Suppliers.AnyAsync(x => x.CompanyId == CompanyId && x.Code == r.Code.Trim(), token))
+                    return Conflict(new { error = $"Supplier code {r.Code.Trim()} already exists." });
+
+                var supplier = new Supplier
+                {
+                    CompanyId = CompanyId, Code = r.Code.Trim(), Name = r.Name.Trim(),
+                    Email = r.Email, Phone = r.Phone, Currency = currency,
+                    ApAccountId = r.ApAccountId, VatNo = r.VatNo, PaymentTermsDays = r.PaymentTermsDays,
+                    WhtApplicable = r.WhtApplicable, WhtRate = r.WhtRate,
+                    BankName = r.BankName, BankAccountNo = r.BankAccountNo, BankBranch = r.BankBranch,
+                    CreatedBy = UserId
+                };
+                _db.Suppliers.Add(supplier);
+                await _db.SaveChangesAsync(token);
+                // Do not serialize the Supplier entity: it contains raw bank coordinates.
+                return Ok(new
+                {
+                    supplier.Id, supplier.CompanyId, supplier.Code, supplier.Name, supplier.Email, supplier.Phone,
+                    supplier.Currency, supplier.ApAccountId, supplier.VatNo, supplier.PaymentTermsDays,
+                    supplier.WhtApplicable, supplier.WhtRate, supplier.IsActive, supplier.PaymentHold,
+                    supplier.LinkedCompanyId, supplier.CreatedAt, supplier.UpdatedAt, supplier.CreatedBy, supplier.UpdatedBy
+                });
+            }, ct);
         }
 
         [HttpGet("suppliers/procurement-vendor-candidates")]
