@@ -743,6 +743,75 @@ namespace ApexERP.Application.Services
                     $"{context} is blocked by {invalid} missing, duplicate, cross-company or non-exact journal reversal evidence issue(s).");
         }
 
+        /// <summary>
+        /// Validates reversal lineage only for journals selected as source evidence. The related
+        /// population includes each selected journal's original and every direct reversal sibling,
+        /// regardless of sibling status, so draft/pending duplicates cannot be ignored.
+        /// </summary>
+        internal static IReadOnlyList<Guid> FindInvalidSelectedJournalReversalEvidence(
+            IReadOnlyCollection<JournalEntry> relatedJournals,
+            IReadOnlyCollection<Guid> selectedJournalIds)
+        {
+            if (selectedJournalIds.Any(id => id == Guid.Empty))
+                throw new ArgumentException("Selected journal IDs must be valid.", nameof(selectedJournalIds));
+
+            var byId = relatedJournals.GroupBy(journal => journal.Id)
+                .ToDictionary(group => group.Key, group => group.Single());
+            var invalid = new List<Guid>();
+            foreach (var selectedId in selectedJournalIds.Distinct())
+            {
+                if (!byId.TryGetValue(selectedId, out var selected))
+                {
+                    invalid.Add(selectedId);
+                    continue;
+                }
+
+                var originalId = selected.ReversalOfId ?? selected.Id;
+                if (!byId.TryGetValue(originalId, out var original))
+                {
+                    invalid.Add(selectedId);
+                    continue;
+                }
+
+                var directReversals = relatedJournals
+                    .Where(journal => journal.ReversalOfId == originalId).ToArray();
+                if (!HasExactJournalReversalLifecycle(original, directReversals) ||
+                    (selected.ReversalOfId.HasValue &&
+                     directReversals.Count(journal => journal.Id == selected.Id) != 1))
+                    invalid.Add(selectedId);
+            }
+
+            return invalid.Distinct().ToArray();
+        }
+
+        internal static async Task EnsureSelectedJournalReversalEvidenceAsync(
+            IQueryable<JournalEntry> journalQuery, Guid companyId,
+            IReadOnlyCollection<Guid> selectedJournalIds, CancellationToken ct, string context)
+        {
+            if (companyId == Guid.Empty || selectedJournalIds.Any(id => id == Guid.Empty))
+                throw new ArgumentException("A valid company and selected journal IDs are required.");
+            var ids = selectedJournalIds.Distinct().ToArray();
+            if (ids.Length == 0) return;
+
+            var selected = await journalQuery.AsNoTracking().Include(journal => journal.Lines)
+                .Where(journal => journal.CompanyId == companyId && ids.Contains(journal.Id))
+                .ToListAsync(ct);
+            if (selected.Count != ids.Length)
+                throw new InvalidOperationException($"{context} references a missing or foreign-company journal.");
+
+            var originalIds = selected.Select(journal => journal.ReversalOfId ?? journal.Id)
+                .Distinct().ToArray();
+            var related = await journalQuery.AsNoTracking().Include(journal => journal.Lines)
+                .Where(journal => journal.CompanyId == companyId &&
+                    (originalIds.Contains(journal.Id) ||
+                     (journal.ReversalOfId.HasValue && originalIds.Contains(journal.ReversalOfId.Value))))
+                .ToListAsync(ct);
+            var invalid = FindInvalidSelectedJournalReversalEvidence(related, ids);
+            if (invalid.Count > 0)
+                throw new InvalidOperationException(
+                    $"{context} is blocked by {invalid.Count} selected journal(s) with missing, duplicate, non-exact or invalid reversal evidence.");
+        }
+
         internal static bool HasExactJournalReversalLifecycle(
             JournalEntry original, IReadOnlyCollection<JournalEntry> directReversals)
         {
