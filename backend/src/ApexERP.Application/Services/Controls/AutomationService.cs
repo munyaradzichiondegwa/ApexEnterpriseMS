@@ -96,11 +96,12 @@ namespace ApexERP.Application.Services
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved accruals can be posted.");
+                var rate = await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, a.Currency, a.AccrualDate, token);
                 var je = await Gl.PostAsync(companyId, a.AccrualDate, JournalSource.Accrual, $"Accrual: {a.Description}", $"ACR-{a.Id.ToString("N")[..8]}",
                     new[]
                     {
-                        new GlLineRequest(a.ExpenseAccountId, a.Amount, 0, a.Currency, 1m, a.CostCentreId, a.Description),
-                        new GlLineRequest(a.AccruedLiabilityAccountId, 0, a.Amount, a.Currency, 1m, null, "Accrued liability")
+                        new GlLineRequest(a.ExpenseAccountId, a.Amount, 0, a.Currency, rate, a.CostCentreId, a.Description),
+                        new GlLineRequest(a.AccruedLiabilityAccountId, 0, a.Amount, a.Currency, rate, null, "Accrued liability")
                     }, token, userId);
                 a.JournalEntryId = je.Id; a.Status = "Posted";
                 Audit.Record(companyId, userId, "Accrual.Posted", "Accruals", nameof(AccrualSchedule), a.Id, null, new { je.EntryNo });
@@ -240,12 +241,13 @@ namespace ApexERP.Application.Services
                 var p = await Db.PrepaymentSchedules.Include(x => x.Lines).FirstAsync(x => x.Id == scheduleId && x.CompanyId == companyId, token);
                 var line = p.Lines.First(l => l.Id == lineId);
                 if (line.JournalEntryId != null) return false;
+                var rate = await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, p.Currency, p.StartDate, token);
                 var je = await Gl.PostAsync(companyId, MonthEnd(line.PeriodStart), JournalSource.Prepayment, $"Prepayment amortisation: {p.Description} ({line.Sequence}/{p.Months})",
                     $"PPD-{p.Id.ToString("N")[..8]}-{line.Sequence}",
                     new[]
                     {
-                        new GlLineRequest(p.ExpenseAccountId, line.Amount, 0, p.Currency, 1m, p.CostCentreId, p.Description),
-                        new GlLineRequest(p.PrepaidAssetAccountId, 0, line.Amount, p.Currency, 1m, null, "Prepayment released")
+                        new GlLineRequest(p.ExpenseAccountId, line.Amount, 0, p.Currency, rate, p.CostCentreId, p.Description),
+                        new GlLineRequest(p.PrepaidAssetAccountId, 0, line.Amount, p.Currency, rate, null, "Prepayment released")
                     }, token, userId);
                 line.JournalEntryId = je.Id; line.PostedAt = DateTime.UtcNow;
                 if (p.Lines.All(l => l.JournalEntryId != null)) p.Status = "Completed";
@@ -356,11 +358,12 @@ namespace ApexERP.Application.Services
                 var c = await Load(companyId, id, token);
                 if (c.Status != "Active") throw new InvalidOperationException("Only active contracts can be billed.");
                 if (amount <= 0 || c.BilledToDate + amount > c.TransactionPrice) throw new InvalidOperationException("The billing amount must be positive and cannot exceed the unbilled contract price.");
+                var rate = await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, c.Currency, date, token);
                 var je = await Gl.PostAsync(companyId, date, JournalSource.Revenue, $"Contract billing {c.ContractNo}", $"{c.ContractNo}-BILL-{c.BilledToDate + amount:0.##}",
                     new[]
                     {
-                        new GlLineRequest(c.ReceivableAccountId, amount, 0, c.Currency, 1m, null, "Contract billing"),
-                        new GlLineRequest(c.ContractLiabilityAccountId, 0, amount, c.Currency, 1m, null, "Contract liability")
+                        new GlLineRequest(c.ReceivableAccountId, amount, 0, c.Currency, rate, null, "Contract billing"),
+                        new GlLineRequest(c.ContractLiabilityAccountId, 0, amount, c.Currency, rate, null, "Contract liability")
                     }, token, userId);
                 c.BilledToDate += amount; c.BillingJournalEntryId = je.Id;
                 Audit.Record(companyId, userId, "RevenueContract.Billed", "Revenue", nameof(RevenueContract), c.Id, null, new { amount });
@@ -425,10 +428,11 @@ namespace ApexERP.Application.Services
             if (fromAsset > 0 && c.ContractAssetAccountId == null)
                 throw new InvalidOperationException($"Revenue of {amount:N2} exceeds billings and no contract-asset account is configured. Bill the customer or set a contract-asset account.");
 
+            var rate = await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, c.CompanyId, c.Currency, date, ct);
             var lines = new List<GlLineRequest>();
-            if (fromLiability > 0) lines.Add(new GlLineRequest(c.ContractLiabilityAccountId, fromLiability, 0, c.Currency, 1m, null, "Contract liability released"));
-            if (fromAsset > 0) lines.Add(new GlLineRequest(c.ContractAssetAccountId!.Value, fromAsset, 0, c.Currency, 1m, null, "Contract asset (revenue ahead of billing)"));
-            lines.Add(new GlLineRequest(ob.RevenueAccountId, 0, amount, c.Currency, 1m, null, $"Revenue: {ob.Description}"));
+            if (fromLiability > 0) lines.Add(new GlLineRequest(c.ContractLiabilityAccountId, fromLiability, 0, c.Currency, rate, null, "Contract liability released"));
+            if (fromAsset > 0) lines.Add(new GlLineRequest(c.ContractAssetAccountId!.Value, fromAsset, 0, c.Currency, rate, null, "Contract asset (revenue ahead of billing)"));
+            lines.Add(new GlLineRequest(ob.RevenueAccountId, 0, amount, c.Currency, rate, null, $"Revenue: {ob.Description}"));
             return await Gl.PostAsync(c.CompanyId, date, JournalSource.Revenue, $"Revenue {c.ContractNo}: {ob.Description}", reference, lines, ct, userId);
         }
 
