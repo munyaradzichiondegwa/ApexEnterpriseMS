@@ -195,11 +195,10 @@ namespace ApexERP.Application.Services
             var whtAmount = supplier.WhtApplicable ? Math.Round(subtotal * supplier.WhtRate, 6) : 0m;
             var total = subtotal + vatTotal;
 
-            var invoiceNo = await GenerateNoAsync(companyId, "PINV", ct);
             var invoice = new ApInvoice
             {
                 CompanyId = companyId,
-                InvoiceNo = invoiceNo,
+                InvoiceNo = string.Empty,
                 SupplierId = supplierId,
                 InvoiceDate = invoiceDate,
                 DueDate = invoiceDate.AddDays(supplier.PaymentTermsDays),
@@ -222,6 +221,9 @@ namespace ApexERP.Application.Services
             };
             await _db.InTransactionAsync(async token =>
             {
+                // Generate the document number inside the same transaction as its insert;
+                // GenerateNoAsync uses a transaction-scoped company/prefix lock.
+                invoice.InvoiceNo = await GenerateNoAsync(companyId, "PINV", token);
                 if (normalizedSupplierInvoiceNo != null)
                 {
                     await _db.AcquireTransactionLockAsync(
