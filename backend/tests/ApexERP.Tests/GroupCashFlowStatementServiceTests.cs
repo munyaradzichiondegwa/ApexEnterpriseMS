@@ -1,5 +1,6 @@
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
 using Xunit;
 
 namespace ApexERP.Tests;
@@ -98,4 +99,71 @@ public sealed class GroupCashFlowStatementServiceTests
         Assert.Equal(expected,
             GroupCashFlowStatementService.IsUnclassifiedNonCashBalanceSheetMovement(accountType, category));
     }
+    [Fact]
+    public void Group_cash_flow_counts_depreciation_reversals_only_when_exact_and_unique()
+    {
+        var companyId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var original = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Source = JournalSource.Assets,
+            Reference = "DEP-001", EntryDate = new DateTime(2026, 3, 31),
+            Status = JournalStatus.Reversed,
+            Lines = new List<JournalLine>
+            {
+                new() { GlAccountId = expenseAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new() { GlAccountId = assetAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+            }
+        };
+        var reversal = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Source = JournalSource.Assets,
+            Reference = "DEP-001", EntryDate = new DateTime(2026, 4, 10),
+            Status = JournalStatus.Posted, ReversalOfId = original.Id,
+            Lines = original.Lines.Select(line => new JournalLine
+            {
+                GlAccountId = line.GlAccountId, Debit = line.Credit, Credit = line.Debit,
+                BaseDebit = line.BaseCredit, BaseCredit = line.BaseDebit,
+                Currency = line.Currency, ExchangeRate = line.ExchangeRate
+            }).ToList()
+        };
+
+        var valid = GroupCashFlowStatementService.ResolveKnownDepreciationJournalIds(
+            new[] { original, reversal }, new[] { original.Id },
+            new DateTime(2026, 4, 1), new DateTime(2026, 5, 1));
+        Assert.Contains(original.Id, valid);
+        Assert.Contains(reversal.Id, valid);
+
+        reversal.Lines[0].BaseCredit = 99m;
+        var forged = GroupCashFlowStatementService.ResolveKnownDepreciationJournalIds(
+            new[] { original, reversal }, new[] { original.Id },
+            new DateTime(2026, 4, 1), new DateTime(2026, 5, 1));
+        Assert.Empty(forged);
+    }
+
+    [Fact]
+    public void Group_cash_flow_does_not_ignore_draft_reversal_siblings_on_posted_depreciation()
+    {
+        var companyId = Guid.NewGuid();
+        var source = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Source = JournalSource.Assets,
+            Reference = "DEP-002", EntryDate = new DateTime(2026, 3, 31),
+            Status = JournalStatus.Posted
+        };
+        var draftReversal = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Source = JournalSource.Assets,
+            Reference = "DEP-002", EntryDate = new DateTime(2026, 4, 2),
+            Status = JournalStatus.Draft, ReversalOfId = source.Id
+        };
+
+        var known = GroupCashFlowStatementService.ResolveKnownDepreciationJournalIds(
+            new[] { source, draftReversal }, new[] { source.Id },
+            new DateTime(2026, 4, 1), new DateTime(2026, 5, 1));
+
+        Assert.Empty(known);
+    }
+
 }
