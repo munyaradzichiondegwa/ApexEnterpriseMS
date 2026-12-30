@@ -413,6 +413,43 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Self_tests_reject_a_reversal_pointer_without_an_exact_reversed_source_journal()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var (company, _, expense, liability, _) = await SeedAsync(db);
+            await using (var seed = db.NewContext(company, Approver))
+            {
+                var original = await Gl(seed).PostAsync(company, new DateTime(2026, 10, 15),
+                    JournalSource.Manual, "source journal", "REV-SOURCE-1",
+                    new[]
+                    {
+                        new GlLineRequest(expense, 25m, 0m, "USD", 1m, null, "expense"),
+                        new GlLineRequest(liability, 0m, 25m, "USD", 1m, null, "liability")
+                    });
+                seed.JournalEntries.Add(new JournalEntry
+                {
+                    CompanyId = company, EntryNo = "JE-MALFORMED-REVERSAL", Description = "Not an exact reversal",
+                    EntryDate = new DateTime(2026, 10, 16), PeriodId = original.PeriodId,
+                    Source = JournalSource.Manual, Reference = "REV-SOURCE-1",
+                    Status = JournalStatus.Posted, ReversalOfId = original.Id,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { GlAccountId = expense, Debit = 25m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 25m, Narrative = "wrong direction" },
+                        new() { GlAccountId = liability, Credit = 25m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 25m, Narrative = "wrong direction" }
+                    }
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var verify = db.NewContext(company, Approver);
+            var results = await new ControlMonitoringService(verify, Gov(verify),
+                new SettingsService(verify), new AuditService(verify)).RunSelfTestsAsync(company);
+            var reversalTest = Assert.Single(results.Where(x => x.Code == "G"));
+            Assert.False(reversalTest.Passed);
+            Assert.Contains("exact source evidence", reversalTest.Title);
+        }
+
+        [PostgresFact]
         public async Task Evidence_upload_and_download_are_bound_to_the_authenticated_company_and_target_record()
         {
             await using var db = await TestDb.CreateAsync();
