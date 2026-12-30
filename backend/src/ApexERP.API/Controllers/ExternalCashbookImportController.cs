@@ -460,8 +460,10 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     var original = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
                         x.Id == journal.ReversalOfId.Value && x.CompanyId == CompanyId, token);
                     if (original == null || original.Status != JournalStatus.Reversed ||
-                        !JournalReversesExactly(original, journal))
-                        throw new InvalidOperationException("A bank reversal transaction must retain its exact reversed original journal.");
+                        !JournalReversesExactly(original, journal) ||
+                        await _db.JournalEntries.CountAsync(x =>
+                            x.CompanyId == CompanyId && x.ReversalOfId == original.Id, token) != 1)
+                        throw new InvalidOperationException("A bank reversal transaction must retain one unique, exact reversed original journal.");
                 }
                 var bankJournalLines = journal.Lines.Where(x =>
                     x.GlAccountId == bankAccount.GlAccountId).ToList();
