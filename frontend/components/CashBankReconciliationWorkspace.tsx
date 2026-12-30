@@ -64,7 +64,6 @@ function BankCertification() {
 
 function PettyCash() {
   const { user } = useAuth();
-  const { user } = useAuth();
   const canApprove = hasPermission(user?.permissions, "controls.approve");
   const funds = useLoad<Row[]>("/controls/ops/petty-cash/funds", []);
   const vouchers = useLoad<Row[]>("/controls/ops/petty-cash/vouchers", []);
