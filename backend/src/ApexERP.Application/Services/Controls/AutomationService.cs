@@ -42,9 +42,9 @@ namespace ApexERP.Application.Services
     {
         public AccrualService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
-        public Task<AccrualSchedule> CreateAsync(Guid companyId, string description, decimal amount, string currency,
+        public Task<AccrualSchedule> CreateAsync(Guid companyId, string description, decimal amount, string? currency,
             DateTime accrualDate, Guid expenseAccountId, Guid liabilityAccountId, Guid? supplierId,
-            bool autoReverse, Guid? costCentreId, Guid userId, string? currency = null, CancellationToken ct = default)
+            bool autoReverse, Guid? costCentreId, Guid userId, CancellationToken ct = default)
         {
             return Db.InTransactionAsync(async token =>
             {
@@ -167,8 +167,8 @@ namespace ApexERP.Application.Services
         public PrepaymentService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
         public Task<PrepaymentSchedule> CreateAsync(Guid companyId, string description, decimal total,
-            string currency, DateTime start, int months, Guid prepaidAssetAccountId, Guid expenseAccountId,
-            Guid? supplierId, Guid? costCentreId, Guid userId, string? currency = null, CancellationToken ct = default)
+            string? currency, DateTime start, int months, Guid prepaidAssetAccountId, Guid expenseAccountId,
+            Guid? supplierId, Guid? costCentreId, Guid userId, CancellationToken ct = default)
         {
             return Db.InTransactionAsync(async token =>
             {
@@ -278,9 +278,9 @@ namespace ApexERP.Application.Services
         private static int MonthsInclusive(DateTime a, DateTime b) => (b.Year - a.Year) * 12 + b.Month - a.Month + 1;
 
         public Task<RevenueContract> CreateContractAsync(Guid companyId, string contractNo, Guid customerId,
-            DateTime start, DateTime? end, decimal transactionPrice, string currency, Guid receivableAccountId,
+            DateTime start, DateTime? end, decimal transactionPrice, string? currency, Guid receivableAccountId,
             Guid contractLiabilityAccountId, Guid? contractAssetAccountId,
-            IReadOnlyList<ObligationRequest> obligations, Guid userId, string? currency = null, Guid? modifiedFrom = null,
+            IReadOnlyList<ObligationRequest> obligations, Guid userId, Guid? modifiedFrom = null,
             string? modificationNote = null, CancellationToken ct = default)
         {
             return Db.InTransactionAsync(async token =>
