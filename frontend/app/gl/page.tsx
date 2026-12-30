@@ -100,7 +100,7 @@ export default function GlPage() {
     setError(null);
     try {
       await api.post("/gl/accounts", newAccount);
-      setNewAccount({ code: "", name: "", type: "Asset", currency: "USD", isBankAccount: false, isControlAccount: false });
+      setNewAccount({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false });
       load();
     } catch (err) {
       setError(extractErrorMessage(err));
