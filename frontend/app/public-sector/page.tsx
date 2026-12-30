@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
 import { downloadCsv } from "@/lib/exports";
 import { buildLifecycleActionRequest, getLifecycleActionSourceEventType, procurementLifecycleActions, type ProcurementLifecycleActionKey } from "@/lib/procurement-lifecycle";
@@ -11,6 +12,7 @@ import { buildLifecycleActionRequest, getLifecycleActionSourceEventType, procure
 
 
 export default function PublicSectorPage() {
+  const { user } = useAuth();
   const [tab, setTab] = useState<"funds" | "tenders" | "assets" | "ipsas24">("funds");
   const [year] = useState(new Date().getFullYear());
   const [fundCentres, setFundCentres] = useState<any[]>([]);
@@ -30,7 +32,7 @@ export default function PublicSectorPage() {
   const [registerAttestation, setRegisterAttestation] = useState<any | null>(null);
   const [registerAttestationEvidence, setRegisterAttestationEvidence] = useState("");
   const [expectedSourceDraft, setExpectedSourceDraft] = useState({ sourceKind: "BankAccount", sourceCode: "", sourceName: "", sourceIdentifier: "", isRequired: true });
-  const [sourceSubmissionDraft, setSourceSubmissionDraft] = useState({ expectedCashSourceId: "", recordCount: 0, controlTotal: 0, openingBalance: 0, closingBalance: 0, currency: "USD", evidenceReference: "", revisionReason: "" });
+  const [sourceSubmissionDraft, setSourceSubmissionDraft] = useState({ expectedCashSourceId: "", recordCount: 0, controlTotal: 0, openingBalance: 0, closingBalance: 0, currency: user?.functionalCurrency ?? "", evidenceReference: "", revisionReason: "" });
   const [recordLineDraft, setRecordLineDraft] = useState({ submissionId: "", sourceRecordId: "", sourceReference: "", budgetExecutionActualId: "", isExcluded: false, exclusionReason: "" });
   const [reconciliationLines, setReconciliationLines] = useState<any[]>([]);
   const [zeroActivityEvidence, setZeroActivityEvidence] = useState("");
@@ -40,7 +42,7 @@ export default function PublicSectorPage() {
   const [cashApPayments, setCashApPayments] = useState<any[]>([]);
   const [cashActualDraft, setCashActualDraft] = useState({ budgetVersionId: "", budgetVersionLineId: "", sourceKind: "BankTransaction", sourceRecordId: "", eventKind: "CashPayment", effectiveDate: new Date().toISOString().slice(0, 10), cashFlowSection: "Operating" });
   const [budgetDraftId, setBudgetDraftId] = useState<string | null>(null);
-  const [budgetDraft, setBudgetDraft] = useState({ kind: "Original", currency: "USD", accountingBasis: "Accrual", classificationBasis: "", entityScope: "", periodStart: `${year}-01-01T00:00:00.000Z`, periodEnd: `${year + 1}-01-01T00:00:00.000Z`, authorityReference: "", amendmentReason: "", amendmentNature: "" });
+  const [budgetDraft, setBudgetDraft] = useState({ kind: "Original", currency: user?.functionalCurrency ?? "", accountingBasis: "Accrual", classificationBasis: "", entityScope: "", periodStart: `${year}-01-01T00:00:00.000Z`, periodEnd: `${year + 1}-01-01T00:00:00.000Z`, authorityReference: "", amendmentReason: "", amendmentNature: "" });
   const [budgetLines, setBudgetLines] = useState([{ fundCentreId: "", glAccountId: "", costCentreId: null as string | null, description: "", classificationCode: "", treasuryClassificationCode: "", noteReference: "", amount: 0 }]);
   const [varianceDraft, setVarianceDraft] = useState({ budgetVersionLineId: "", explanation: "", evidenceReference: "", commentReference: "" });
   const [budgetReconciliations, setBudgetReconciliations] = useState<any[]>([]);
@@ -100,6 +102,11 @@ export default function PublicSectorPage() {
     api.get("/public-sector/asset-verification/batches").then((r) => setBatches(r.data)).catch(() => {});
   }
   useEffect(load, []);
+  useEffect(() => {
+    if (!user?.functionalCurrency) return;
+    setBudgetDraft(current => current.currency ? current : { ...current, currency: user.functionalCurrency! });
+    setSourceSubmissionDraft(current => current.currency ? current : { ...current, currency: user.functionalCurrency! });
+  }, [user?.functionalCurrency]);
 
   async function loadProcurementLifecycle(tenderId: string) {
     if (!tenderId) return;
@@ -1355,7 +1362,7 @@ export default function PublicSectorPage() {
               <form onSubmit={createSourceSubmission} className="grid grid-cols-1 md:grid-cols-4 gap-2 border-t pt-3">
                 <select className="input md:col-span-2" required value={sourceSubmissionDraft.expectedCashSourceId} onChange={(e) => {
                   const version = approvedBudgetVersions[0];
-                  setSourceSubmissionDraft({ ...sourceSubmissionDraft, expectedCashSourceId: e.target.value, currency: version?.currency ?? "USD", revisionReason: "" });
+                  setSourceSubmissionDraft({ ...sourceSubmissionDraft, expectedCashSourceId: e.target.value, currency: version?.currency ?? user?.functionalCurrency ?? "", revisionReason: "" });
                 }}>
                   <option value="">Select approved expected source</option>
                   {expectedCashSources.filter((x: any) => x.status === "Approved").map((source: any) => <option key={source.id} value={source.id}>{source.sourceCode} — {source.sourceName}</option>)}
