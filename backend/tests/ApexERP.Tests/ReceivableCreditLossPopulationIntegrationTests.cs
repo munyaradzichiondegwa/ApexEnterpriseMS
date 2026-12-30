@@ -191,7 +191,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Foreign-currency ECL company",
+                Id = companyId, TenantId = companyId, Name = "Foreign-currency ECL company",
                 BaseCurrency = "ZWL", FunctionalCurrency = "ZWL"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
