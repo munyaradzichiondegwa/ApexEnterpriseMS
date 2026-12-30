@@ -264,7 +264,7 @@ namespace ApexERP.Application.Services
 
             var classificationExceptions = cashFlowCategoryExceptions;
             var unclassifiedBankAccountIds = accounts
-                .Where(a => a.IsBankAccount && !Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(a))
+                .Where(a => (a.IsBankAccount || a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents) && !Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(a))
                 .Select(a => a.Id).ToHashSet();
             foreach (var account in accounts.Where(a => unclassifiedBankAccountIds.Contains(a.Id)))
                 classificationExceptions.Add(
