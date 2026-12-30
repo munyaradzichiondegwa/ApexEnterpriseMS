@@ -883,6 +883,39 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             Assert.Equal(0m, postedCreditReconciliation.Difference);
             Assert.Equal(25.3m, journal.Lines.Sum(x => x.Debit));
             Assert.Equal(25.3m, journal.Lines.Sum(x => x.Credit));
+
+            // A non-posted direct reversal sibling is still conflicting lifecycle evidence.
+            // Supplier-credit application must not silently ignore it just because the
+            // payment journal itself still carries Posted status.
+            var paymentJournalId = await ctx.JournalEntries.Where(x =>
+                x.CompanyId == f.CompanyId && x.Reference == "PAY-CREDIT-LIFECYCLE")
+                .Select(x => x.Id).SingleAsync();
+            await using (var draftReversalContext = db.NewContext(f.CompanyId))
+            {
+                var paymentJournal = await draftReversalContext.JournalEntries.SingleAsync(x =>
+                    x.Id == paymentJournalId);
+                var draftReversal = new JournalEntry
+                {
+                    CompanyId = f.CompanyId, PeriodId = paymentJournal.PeriodId,
+                    EntryNo = "JE-DRAFT-REV-" + Guid.NewGuid().ToString("N")[..8],
+                    Description = "Unposted duplicate payment reversal",
+                    EntryDate = new DateTime(2026, 12, 7), Source = JournalSource.AP,
+                    Reference = paymentJournal.Reference, Status = JournalStatus.Draft,
+                    ReversalOfId = paymentJournal.Id
+                };
+                draftReversalContext.JournalEntries.Add(draftReversal);
+                await draftReversalContext.SaveChangesAsync();
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ap.ApplySupplierCreditAsync(f.CompanyId, note.Id, f.TargetInvoiceId, 12m,
+                        new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid()));
+
+                draftReversalContext.JournalEntries.Remove(draftReversal);
+                await draftReversalContext.SaveChangesAsync();
+            }
+
+            Assert.Equal(24.2m, note.CreditBalance);
+            Assert.Equal(50m, (await ctx.ApInvoices.SingleAsync(x => x.Id == f.TargetInvoiceId)).Outstanding);
             Assert.Equal(24.2m, journal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId).Sum(x => x.Debit));
             Assert.Equal(1.1m, journal.Lines.Where(x => x.GlAccountId == f.WhtAccountId).Sum(x => x.Debit));
             Assert.Equal(20m, journal.Lines.Where(x => x.GlAccountId == f.GrniAccountId).Sum(x => x.Credit));
