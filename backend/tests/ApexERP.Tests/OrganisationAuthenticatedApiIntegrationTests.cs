@@ -334,4 +334,124 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
         var crossTenant = await client.GetAsync("/api/v1/organisation/companies");
         Assert.Equal(HttpStatusCode.Unauthorized, crossTenant.StatusCode);
     }
+
+    [PostgresFact]
+    public async Task Creating_legal_entities_uses_active_company_currency_defaults_not_deployment_profile_properties()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
+        var profileId = Guid.NewGuid();
+        const string permissions = "[\"*\"]";
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Multi-entity currency defaults tenant", IsActive = true
+            });
+            seed.SubscriptionPlans.Add(new SubscriptionPlan
+            {
+                Id = planId, Code = "MULTI-ENTITY-CURRENCY", Name = "Multi-entity currency test",
+                MaxSeats = 10, MaxCompanies = 5, ModuleCodesJson = permissions,
+                Currency = "USD", IsActive = true
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Existing legal entity",
+                BaseCurrency = "ZWG", FunctionalCurrency = "USD",
+                FiscalYearStartMonth = 1, IsActive = true
+            });
+            seed.Roles.Add(new Role
+            {
+                Id = roleId, CompanyId = companyId, Name = "Administrator",
+                PermissionsJson = permissions, IsSystemRole = true
+            });
+            seed.Users.Add(new User
+            {
+                Id = userId, CompanyId = companyId, Email = "multi-entity-currency@example.test",
+                PasswordHash = "not-used-by-this-API-test", FirstName = "Tenant", LastName = "Administrator",
+                RoleId = roleId, IsActive = true
+            });
+            seed.DeploymentProfiles.Add(new DeploymentProfile
+            {
+                Id = profileId, Code = "PRIVATE-CO", Name = "Private company",
+                Sector = "PRIVATE", ConfigurationJson = "{\"features\":[\"general-ledger\"]}",
+                Version = 1, ConfigurationSchemaVersion = 1, IsActive = true
+            });
+            seed.TenantOnboardings.Add(new TenantOnboarding
+            {
+                TenantId = tenantId, DeploymentProfileId = profileId, Status = "InProgress"
+            });
+            await seed.SaveChangesAsync();
+            seed.TenantSubscriptions.Add(new TenantSubscription
+            {
+                TenantId = tenantId, PlanId = planId, Status = "Active",
+                StartsAt = DateTime.UtcNow.AddDays(-1), CurrentPeriodEndsAt = DateTime.UtcNow.AddDays(30)
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        string AccessToken()
+        {
+            var claims = new[]
+            {
+                new Claim("sub", userId.ToString()),
+                new Claim("tenant_id", tenantId.ToString()),
+                new Claim("company_id", companyId.ToString()),
+                new Claim("role_id", roleId.ToString()),
+                new Claim("role", "Administrator"),
+                new Claim("permissions", permissions)
+            };
+            var credentials = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(JwtSecret)),
+                SecurityAlgorithms.HmacSha256);
+            var jwt = new JwtSecurityToken(
+                issuer: JwtIssuer, audience: JwtIssuer, claims: claims,
+                notBefore: DateTime.UtcNow.AddMinutes(-1),
+                expires: DateTime.UtcNow.AddMinutes(5),
+                signingCredentials: credentials);
+            return new JwtSecurityTokenHandler().WriteToken(jwt);
+        }
+
+        using var factory = new TenantApiFactory(db.ConnectionString);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", AccessToken());
+
+        var inherited = await client.PostAsJsonAsync("/api/v1/organisation/companies", new
+        {
+            Name = "Inherited currency subsidiary",
+            RegistrationNo = "MULTI-ENTITY-001",
+            FiscalYearStartMonth = 1
+        });
+        Assert.Equal(HttpStatusCode.Created, inherited.StatusCode);
+        var inheritedBody = await inherited.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var inheritedId = inheritedBody.GetProperty("id").GetGuid();
+
+        var overridden = await client.PostAsJsonAsync("/api/v1/organisation/companies", new
+        {
+            Name = "Explicit currency subsidiary",
+            RegistrationNo = "MULTI-ENTITY-002",
+            Currency = "EUR",
+            FunctionalCurrency = "GBP",
+            FiscalYearStartMonth = 1
+        });
+        Assert.Equal(HttpStatusCode.Created, overridden.StatusCode);
+        var overriddenBody = await overridden.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var overriddenId = overriddenBody.GetProperty("id").GetGuid();
+
+        await using var verify = db.NewContext(companyId, userId, tenantId);
+        var inheritedCompany = await verify.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == inheritedId);
+        Assert.Equal("ZWG", inheritedCompany.BaseCurrency);
+        Assert.Equal("USD", inheritedCompany.FunctionalCurrency);
+
+        var overriddenCompany = await verify.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == overriddenId);
+        Assert.Equal("EUR", overriddenCompany.BaseCurrency);
+        Assert.Equal("GBP", overriddenCompany.FunctionalCurrency);
+    }
+
 }
