@@ -67,6 +67,7 @@ public sealed class FxRevaluationService
         // the movement since the last carrying-value measurement.
         var priorFxJournals = await _db.JournalEntries.AsNoTracking().Include(j => j.Lines)
             .Where(j => j.CompanyId == companyId && j.Source == JournalSource.FxRevaluation &&
+                !j.ReversalOfId.HasValue &&
                 (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) &&
                 j.EntryDate < asOfExclusive && j.Lines.Any(line => accountIds.Contains(line.GlAccountId)))
             .ToListAsync(ct);
