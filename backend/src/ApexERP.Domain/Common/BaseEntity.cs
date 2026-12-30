@@ -217,7 +217,14 @@ namespace ApexERP.Domain.Common
         Operating,
         Investing,
         Financing,
-        CashAndCashEquivalents
+        CashAndCashEquivalents,
+        // IAS 7 / IFRS 18 special cash-flow natures. These are resolved to
+        // Operating, Investing or Financing at report date using the approved
+        // main-business-activity profile and related IFRS 18 P&L category.
+        InterestPaid,
+        InterestReceived,
+        DividendsPaid,
+        DividendsReceived
     }
 
     /// <summary>Marks whether a GL account's movements are Other Comprehensive Income (IAS 1) rather
