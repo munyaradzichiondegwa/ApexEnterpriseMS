@@ -65,7 +65,7 @@ namespace ApexERP.Application.Services
             return Math.Round(insurable * r.RatePct / 100m, 6);
         }
 
-        public decimal CalculateNssaEmployer(decimal monthlyGross, IReadOnlyList<StatutoryRate>? rates = null, string currency = "USD")
+        public decimal CalculateNssaEmployer(decimal monthlyGross, IReadOnlyList<StatutoryRate>? rates = null, string? currency = null)
         {
             currency = JournalValidator.NormaliseCurrency(currency)
                 ?? throw new InvalidOperationException("A valid NSSA employer currency is required.");
@@ -75,7 +75,7 @@ namespace ApexERP.Application.Services
             return Math.Round(insurable * r.RatePct / 100m, 6);
         }
 
-        public decimal CalculateAidsLevy(decimal paye, IReadOnlyList<StatutoryRate>? rates = null, string currency = "USD")
+        public decimal CalculateAidsLevy(decimal paye, IReadOnlyList<StatutoryRate>? rates = null, string? currency = null)
         {
             currency = JournalValidator.NormaliseCurrency(currency)
                 ?? throw new InvalidOperationException("A valid AIDS Levy currency is required.");
