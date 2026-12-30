@@ -592,6 +592,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var companyId = Guid.NewGuid();
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Payroll test tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId, Name = "Overlapping statutory rate company",
@@ -614,7 +615,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var context = db.NewContext(companyId);
+        await using var context = db.NewContext(companyId, tenantId: companyId);
         var payroll = new PayrollService(context,
             new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -787,6 +788,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var companyId = Guid.NewGuid();
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Payroll test tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId, Name = "Functional-currency payroll default company",
@@ -795,7 +797,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var context = db.NewContext(companyId);
+        await using var context = db.NewContext(companyId, tenantId: companyId);
         var payroll = new PayrollService(context,
             new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
