@@ -119,4 +119,77 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         Assert.Empty(await verify.PrepaymentSchedules.Where(x => x.CompanyId == companyId).ToListAsync());
         Assert.Empty(await verify.RevenueContracts.Where(x => x.CompanyId == companyId).ToListAsync());
     }
+    [PostgresFact]
+    public async Task Accrual_prepayment_and_revenue_contract_default_to_functional_currency_and_reject_unmeasured_foreign_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var liabilityId = Guid.NewGuid();
+        var prepaidAssetId = Guid.NewGuid();
+        var receivableId = Guid.NewGuid();
+        var contractLiabilityId = Guid.NewGuid();
+        var incomeId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 20);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Functional-currency schedule defaults",
+                BaseCurrency = "ZWG", FunctionalCurrency = "ZWG"
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "SCHEDULE-CUSTOMER",
+                Name = "Schedule customer", Currency = "ZWG", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = liabilityId, CompanyId = companyId, Code = "2200", Name = "Accrued liability", Type = GlAccountType.Liability, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = prepaidAssetId, CompanyId = companyId, Code = "1500", Name = "Prepaid asset", Type = GlAccountType.Asset, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = receivableId, CompanyId = companyId, Code = "1100", Name = "Receivable", Type = GlAccountType.Asset, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = contractLiabilityId, CompanyId = companyId, Code = "2300", Name = "Contract liability", Type = GlAccountType.Liability, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = incomeId, CompanyId = companyId, Code = "4100", Name = "Revenue", Type = GlAccountType.Income, Currency = "ZWG", IsActive = true, IsPostable = true });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, userId);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var governance = new GovernanceService(context, audit, settings);
+        var accruals = new AccrualService(context, gl, governance, audit);
+        var prepayments = new PrepaymentService(context, gl, governance, audit);
+        var revenue = new RevenueService(context, gl, governance, audit);
+
+        var accrual = await accruals.CreateAsync(companyId, "ZWG accrual", 100m, null,
+            date, expenseId, liabilityId, null, false, null, userId);
+        var prepayment = await prepayments.CreateAsync(companyId, "ZWG prepayment", 120m, null,
+            date, 12, prepaidAssetId, expenseId, null, null, userId);
+        var contract = await revenue.CreateContractAsync(companyId, "SCHEDULE-ZWG-001", customerId,
+            date, null, 100m, null, receivableId, contractLiabilityId, null,
+            new[] { new ObligationRequest("Support", 100m, "PointInTime", date, null, incomeId) }, userId);
+
+        Assert.Equal("ZWG", accrual.Currency);
+        Assert.Equal("ZWG", prepayment.Currency);
+        Assert.Equal("ZWG", contract.Currency);
+
+        var foreignAccrual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            accruals.CreateAsync(companyId, "Unsupported USD accrual", 100m, "USD",
+                date, expenseId, liabilityId, null, false, null, userId));
+        var foreignPrepayment = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            prepayments.CreateAsync(companyId, "Unsupported USD prepayment", 100m, "USD",
+                date, 12, prepaidAssetId, expenseId, null, null, userId));
+        var foreignRevenue = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            revenue.CreateContractAsync(companyId, "SCHEDULE-USD-001", customerId, date, null,
+                100m, "USD", receivableId, contractLiabilityId, null,
+                new[] { new ObligationRequest("Support", 100m, "PointInTime", date, null, incomeId) }, userId));
+        Assert.Contains("company functional currency", foreignAccrual.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("company functional currency", foreignPrepayment.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("company functional currency", foreignRevenue.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
 }
