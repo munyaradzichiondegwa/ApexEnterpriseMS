@@ -238,10 +238,6 @@ public sealed partial class FrameworkAccountingRuleService
                 "fair-value" => item.Draft.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!.Basis,
                 _ => throw new InvalidOperationException("Unsupported source register kind.")
             };
-            if (next == "Published")
-                await GroupFinancialStatementPackService.RequireScheduleMovementLedgerBalancesAsync(
-                    _db, company, item.Draft.Start, item.Draft.End, item.Draft.Kind,
-                    item.Draft.Payload, movementBasis, token);
             var updated = (item.Status, next) switch
             {
                 ("Draft", "Reviewed") => item with { Status = next, ReviewedBy = actor },
@@ -249,6 +245,10 @@ public sealed partial class FrameworkAccountingRuleService
                 ("Approved", "Published") => item with { Status = next, PublishedBy = actor, PublishedAt = DateTime.UtcNow },
                 _ => throw new InvalidOperationException("Invalid source register transition.")
             };
+            if (next == "Published")
+                await GroupFinancialStatementPackService.RequireScheduleMovementLedgerBalancesAsync(
+                    _db, company, item.Draft.Start, item.Draft.End, item.Draft.Kind,
+                    item.Draft.Payload, movementBasis, token);
             if (next == "Published")
             {
                 await _db.AcquireTransactionLockAsync($"source-register-period:{company:N}:{item.Draft.PolicyId:N}:{item.Draft.Kind}", token);
