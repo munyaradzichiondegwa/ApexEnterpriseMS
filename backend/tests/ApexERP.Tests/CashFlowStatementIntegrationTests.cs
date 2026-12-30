@@ -136,6 +136,15 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(-450m, result.NetIncreaseInCash);
         Assert.Equal(0m, result.ReconciliationDifference);
         Assert.Empty(result.ClassificationExceptions);
+
+        var missingRequiredIfrs18 = await service.GetStatementAsync(
+            companyId, new DateTime(2026, 3, 1), new DateTime(2026, 3, 31),
+            ifrs18Presentation: null, requireIfrs18Profile: true);
+        Assert.Contains(missingRequiredIfrs18.ClassificationExceptions,
+            x => x.Contains("requires an effective IFRS 18 presentation", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("required; mapping incomplete", missingRequiredIfrs18.OperatingProfitStartingPointLabel,
+            StringComparison.OrdinalIgnoreCase);
+
         var nonCash = Assert.Single(result.NonCashInvestingAndFinancing);
         Assert.Equal(250m, nonCash.Amount);
         Assert.Contains("ASSET-PURCHASE-CREDIT", nonCash.Label);
