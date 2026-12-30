@@ -35,6 +35,19 @@ public static class CompanyAccountingConfigurationGuard
             await db.DividendDeclarations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.EclProvisionRuns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.AccrualSchedules.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ProjectCostJournals.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct);
+            await db.ProjectCostJournals.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            // Draft measurement schedules and governed monetary registers are also tied to
+            // the current functional currency even before they generate a journal.
+            await db.MaterialityConfigurations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PrepaymentSchedules.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.RevenueContracts.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ImpairmentAssessments.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.InventoryNrvAssessments.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.CreditLimitOverrides.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ArCreditNotes.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ApPaymentRuns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.BankReconciliations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PettyCashFunds.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PettyCashVouchers.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct);
     }
 }
