@@ -17,8 +17,10 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
         var budgetedProjectCompanyId = Guid.NewGuid();
         var zeroBudgetProjectCompanyId = Guid.NewGuid();
         var inventoryCostCompanyId = Guid.NewGuid();
+        var glBalanceCompanyId = Guid.NewGuid();
         var inventoryAssetAccountId = Guid.NewGuid();
         var inventoryCogsAccountId = Guid.NewGuid();
+        var openingBalanceAccountId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -59,6 +61,14 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
                 {
                     Id = inventoryCostCompanyId,
                     Name = "Inventory master cost company",
+                    FunctionalCurrency = "USD",
+                    BaseCurrency = "USD",
+                    IsActive = true
+                },
+                new Company
+                {
+                    Id = glBalanceCompanyId,
+                    Name = "Unjournaled opening balance company",
                     FunctionalCurrency = "USD",
                     BaseCurrency = "USD",
                     IsActive = true
@@ -107,6 +117,18 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
                     Type = GlAccountType.Expense,
                     IsActive = true,
                     IsPostable = true
+                },
+                new GlAccount
+                {
+                    Id = openingBalanceAccountId,
+                    CompanyId = glBalanceCompanyId,
+                    Code = "3000",
+                    Name = "Opening balance equity",
+                    Type = GlAccountType.Equity,
+                    Currency = "USD",
+                    CurrentBalance = 500m,
+                    IsActive = true,
+                    IsPostable = true
                 });
             seed.InventoryItems.Add(new InventoryItem
             {
@@ -134,6 +156,8 @@ public sealed class CompanyAccountingConfigurationGuardIntegrationTests
             verify, zeroBudgetProjectCompanyId));
         Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
             verify, inventoryCostCompanyId));
+        Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
+            verify, glBalanceCompanyId));
         Assert.False(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
             verify, emptyCompanyId));
     }
