@@ -88,10 +88,19 @@ namespace ApexERP.Domain.Controls
             return normalized.ToString();
         }
 
-        public static bool LikelyDuplicate(string? noA, decimal amountA, DateTime dateA, string? noB, decimal amountB, DateTime dateB)
+        public static bool LikelyDuplicate(
+            string? noA, decimal amountA, string? currencyA, DateTime dateA,
+            string? noB, decimal amountB, string? currencyB, DateTime dateB)
         {
-            var sameNo = NormaliseInvoiceNo(noA).Length > 0 && NormaliseInvoiceNo(noA) == NormaliseInvoiceNo(noB);
-            var sameAmountAndDate = amountA == amountB && dateA.Date == dateB.Date;
+            var normalizedA = NormaliseInvoiceNo(noA);
+            var sameNo = normalizedA.Length > 0 &&
+                string.Equals(normalizedA, NormaliseInvoiceNo(noB), StringComparison.Ordinal);
+            var sameCurrency = !string.IsNullOrWhiteSpace(currencyA) &&
+                !string.IsNullOrWhiteSpace(currencyB) &&
+                string.Equals(currencyA.Trim(), currencyB.Trim(), StringComparison.OrdinalIgnoreCase);
+            // Raw transaction amounts are comparable only when their currencies agree.
+            // Do not flag USD 100 and ZWG 100 as duplicates merely because their numerals match.
+            var sameAmountAndDate = sameCurrency && amountA == amountB && dateA.Date == dateB.Date;
             return sameNo || sameAmountAndDate;
         }
 
