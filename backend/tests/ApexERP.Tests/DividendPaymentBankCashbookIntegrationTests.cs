@@ -79,6 +79,26 @@ public sealed class DividendPaymentBankCashbookIntegrationTests
             x.CompanyId == companyId && x.Id == paid.PaymentJournalEntryId);
         Assert.Equal(JournalSource.Bank, paymentJournal.Source);
         Assert.Equal(bankMovement.Reference, paymentJournal.Reference);
+
+        var secondDeclaration = await service.DeclareAsync(companyId, paymentDate, 50m, "USD",
+            retainedEarningsId, dividendsPayableId);
+        var secondDeclarationJournalId = secondDeclaration.DeclarationJournalEntryId!.Value;
+        context.JournalEntries.Add(new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId,
+            EntryNo = "DIV-DECLARATION-INVALID-REVERSAL",
+            Reference = "DIV-DECLARATION-INVALID-REVERSAL",
+            EntryDate = paymentDate, Source = JournalSource.Manual,
+            Status = JournalStatus.Posted, ReversalOfId = secondDeclarationJournalId
+        });
+        await context.SaveChangesAsync();
+        var reversalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.PayAsync(companyId, secondDeclaration.Id, paymentDate,
+                dividendsPayableId, bankAccountId));
+        Assert.Contains("reversal record", reversalError.Message, StringComparison.OrdinalIgnoreCase);
+        var unpaidDeclaration = await context.DividendDeclarations.SingleAsync(x => x.Id == secondDeclaration.Id);
+        Assert.False(unpaidDeclaration.IsPaid);
+        Assert.Null(unpaidDeclaration.PaymentJournalEntryId);
     }
 
     [PostgresFact]
