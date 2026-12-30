@@ -84,6 +84,13 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<GlLineRequest> lines, Guid? postedBy, Guid? reversalOfId, bool allowInactiveAccounts,
             CancellationToken ct)
         {
+            // Serialize posting against account-level cash-flow classification changes.
+            // Acquire in stable account-id order so multi-line journals cannot deadlock.
+            foreach (var accountId in lines.Select(line => line.GlAccountId)
+                .Where(id => id != Guid.Empty).Distinct().OrderBy(id => id))
+                await _db.AcquireTransactionLockAsync(
+                    $"gl-account-cash-flow:{companyId:N}:{accountId:N}", ct);
+
             await EnsureFiscalYearOpenForPostingAsync(companyId, entryDate, source, reference, ct);
             if (reversalOfId == null) lines = await ApplyFxControlsAsync(companyId, entryDate, lines, ct);
             var validated = JournalValidator.ValidateLines(lines, allowZeroLines: true);
