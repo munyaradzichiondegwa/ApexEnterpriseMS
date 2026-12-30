@@ -367,4 +367,43 @@ public sealed class ArInvoiceValidationIntegrationTests
         Assert.Equal(2, persisted.Count);
     }
 
+    [PostgresFact]
+    public async Task AR_invoice_capture_reads_customer_only_after_company_configuration_lock_is_acquired()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+
+        await using var blocker = db.NewContext(f.CompanyId);
+        await using var held = await blocker.Database.BeginTransactionAsync();
+        await blocker.AcquireCompanyAccountingConfigurationLockAsync(f.CompanyId);
+
+        async Task<ArInvoice> Capture()
+        {
+            await using var context = db.NewContext(f.CompanyId);
+            var service = CreateService(context);
+            return await service.CreateInvoiceAsync(f.CompanyId, f.CustomerId,
+                new DateTime(2026, 12, 10), "USD", 1m,
+                new[] { ValidLine(f.IncomeAccountId) }, Guid.NewGuid());
+        }
+
+        var capture = Capture();
+        await Task.Delay(150);
+        Assert.False(capture.IsCompleted,
+            "AR invoice capture must wait for the shared company-accounting-configuration lock before reading its customer.");
+
+        await using (var deactivate = db.NewContext(f.CompanyId))
+        {
+            var customer = await deactivate.Customers.SingleAsync(x => x.Id == f.CustomerId);
+            customer.IsActive = false;
+            await deactivate.SaveChangesAsync();
+        }
+
+        await held.CommitAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => capture);
+        Assert.Contains("inactive customer", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(f.CompanyId);
+        Assert.Empty(await verify.ArInvoices.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+    }
+
 }
