@@ -151,8 +151,12 @@ public sealed class GroupCashFlowStatementService
             }
             return resolution;
         }
-        var cashAccountIds = accounts.Where(a => a.IsBankAccount ||
-            a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents).Select(a => a.Id).ToHashSet();
+        foreach (var account in accounts.Where(a => a.IsBankAccount &&
+                     !Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(a)))
+            cashFlowClassificationExceptions.Add(
+                $"{companies[account.CompanyId].Name}: bank GL account {account.Code} — {account.Name} is not an Asset account explicitly classified as cash and cash equivalents; excluded from IAS 7 group cash balances.");
+        var cashAccountIds = accounts.Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
+            .Select(a => a.Id).ToHashSet();
         if (cashAccountIds.Count == 0)
             throw new InvalidOperationException("The group has no bank or cash-and-cash-equivalents GL accounts.");
 
