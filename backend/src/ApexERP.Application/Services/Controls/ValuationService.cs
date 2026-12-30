@@ -781,7 +781,7 @@ namespace ApexERP.Application.Services
             var population = await populationService.GetReceivableCreditLossPopulationAsync(companyId, asOf.Date, ct);
             var lastBucketEnd = rates.Max(r => r.ToDays);
             var balances = population.Exposures.Select(x => new ReceivableBalance(
-                x.CustomerId, Math.Min(Math.Max(0, x.DaysPastDue), lastBucketEnd), x.Exposure)).ToList();
+                x.CustomerReference, Math.Min(Math.Max(0, x.DaysPastDue), lastBucketEnd), x.Exposure)).ToList();
             var matrix = rates.Select(r => new AgeingBucket(r.FromDays, r.ToDays, r.LossRatePct)).ToList();
             var required = ExpectedCreditLoss.Provision(balances, matrix);
             var totalReceivables = population.Exposures.Sum(x => x.Exposure);
@@ -794,7 +794,7 @@ namespace ApexERP.Application.Services
                 RequiredAllowance = required, PreviousAllowance = previous, Movement = required - previous,
                 MatrixSnapshotJson = JsonSerializer.Serialize(new
                 {
-                    functionalCurrency = population.Basis.FunctionalCurrency,
+                    functionalCurrency = population.Basis.Currency,
                     lossRateMatrix = matrix,
                     sourceEvidenceReferences = population.Basis.SourceEvidenceReferences,
                     exposures = population.Exposures
