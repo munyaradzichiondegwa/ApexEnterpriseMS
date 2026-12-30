@@ -127,7 +127,6 @@ namespace ApexERP.API.Controllers
             {
                 return await _db.InTransactionAsync<IActionResult>(async token =>
                 {
-                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                     await _db.AcquireTransactionLockAsync($"gl-account-cash-flow:{CompanyId:N}:{id:N}", token);
                     var account = await _db.GlAccounts.FirstOrDefaultAsync(a =>
                         a.Id == id && a.CompanyId == CompanyId, token);
