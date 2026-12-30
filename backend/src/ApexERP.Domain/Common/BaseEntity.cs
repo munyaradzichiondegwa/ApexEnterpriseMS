@@ -223,7 +223,9 @@ namespace ApexERP.Domain.Common
         InterestPaid,
         InterestReceived,
         DividendsPaid,
-        DividendsReceived
+        DividendsReceived,
+        // Dedicated liability account for cash interest capitalised into qualifying assets.
+        CapitalisedInterestPaid
     }
 
     /// <summary>Marks whether a GL account's movements are Other Comprehensive Income (IAS 1) rather

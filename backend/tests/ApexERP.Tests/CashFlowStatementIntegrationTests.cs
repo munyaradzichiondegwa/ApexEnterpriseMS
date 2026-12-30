@@ -389,7 +389,8 @@ public sealed class CashFlowStatementIntegrationTests
             new GlAccount { Id = Guid.NewGuid(), Code = "6101", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid },
             new GlAccount { Id = Guid.NewGuid(), Code = "4101", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived },
             new GlAccount { Id = Guid.NewGuid(), Code = "3101", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.DividendsPaid },
-            new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived }
+            new GlAccount { Id = Guid.NewGuid(), Code = "4102", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived },
+            new GlAccount { Id = Guid.NewGuid(), Code = "2115", Type = GlAccountType.Liability, CashFlowCategory = CashFlowCategory.CapitalisedInterestPaid }
         };
         var conflictingIas7Policy = new Ias7CashFlowPolicyRecord(
             Guid.NewGuid(), "Financing", "Investing", "Investing", "Operating",
@@ -405,7 +406,24 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(CashFlowCategory.Operating, result.Categories[accounts[1].Id]);
         Assert.Equal(CashFlowCategory.Financing, result.Categories[accounts[2].Id]);
         Assert.Equal(CashFlowCategory.Operating, result.Categories[accounts[3].Id]);
+        Assert.Equal(CashFlowCategory.Investing, result.Categories[accounts[4].Id]);
         Assert.Empty(result.Exceptions);
+    }
+
+    [Fact]
+    public void Capitalised_interest_cash_flow_fails_closed_outside_US_GAAP_until_framework_policy_is_supported()
+    {
+        var account = new GlAccount
+        {
+            Id = Guid.NewGuid(), Code = "2115", Type = GlAccountType.Liability,
+            CashFlowCategory = CashFlowCategory.CapitalisedInterestPaid
+        };
+        var result = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { account }, new DateTime(2026, 6, 30), presentation: null,
+            reportingFrameworkCode: "IFRS");
+        Assert.Equal(CashFlowCategory.NotApplicable, result.Categories[account.Id]);
+        Assert.Contains(result.Exceptions, message =>
+            message.Contains("framework-specific capitalised-interest cash-flow policy", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

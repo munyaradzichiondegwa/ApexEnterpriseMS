@@ -752,6 +752,7 @@ namespace ApexERP.Application.Services
                     CashFlowCategory.InterestReceived => account.Type == GlAccountType.Income,
                     CashFlowCategory.DividendsReceived => account.Type == GlAccountType.Income,
                     CashFlowCategory.DividendsPaid => account.Type is GlAccountType.Equity or GlAccountType.Expense,
+                    CashFlowCategory.CapitalisedInterestPaid => account.Type == GlAccountType.Liability,
                     _ => false
                 });
                 if (!expectedTypeValid)
@@ -770,6 +771,8 @@ namespace ApexERP.Application.Services
                         CashFlowCategory.InterestReceived => CashFlowCategory.Operating,
                         CashFlowCategory.DividendsReceived => CashFlowCategory.Operating,
                         CashFlowCategory.DividendsPaid => CashFlowCategory.Financing,
+                        // ASC 230-10-45-13(c): paid capitalised interest is an investing outflow.
+                        CashFlowCategory.CapitalisedInterestPaid => CashFlowCategory.Investing,
                         _ => CashFlowCategory.NotApplicable
                     };
                     SetGroupCategory(groupAccounts, usGaapCategory);
@@ -785,6 +788,14 @@ namespace ApexERP.Application.Services
                 if (normalizedFrameworkCode is not ("IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" or "IPSAS_CASH"))
                 {
                     AddException(groupAccounts, $"is not supported by the cash-flow classification engine for framework {normalizedFrameworkCode}");
+                    continue;
+                }
+
+                if (nature == CashFlowCategory.CapitalisedInterestPaid)
+                {
+                    // Do not reuse IAS 7/IPSAS elections as an ASC 230 substitute.
+                    AddException(groupAccounts,
+                        "requires a separately approved framework-specific capitalised-interest cash-flow policy; only the fixed US GAAP investing classification is currently executable");
                     continue;
                 }
 
@@ -931,7 +942,8 @@ namespace ApexERP.Application.Services
 
         private static bool IsSpecialNature(CashFlowCategory category) =>
             category is CashFlowCategory.InterestPaid or CashFlowCategory.InterestReceived or
-                CashFlowCategory.DividendsPaid or CashFlowCategory.DividendsReceived;
+                CashFlowCategory.DividendsPaid or CashFlowCategory.DividendsReceived or
+                CashFlowCategory.CapitalisedInterestPaid;
 
         // IFRS 18 default classification for entities without a specified main business activity.
         private static CashFlowCategory DefaultCategory(CashFlowCategory nature) => nature switch
