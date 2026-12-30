@@ -52,6 +52,13 @@ public sealed record GroupNoteConsolidatedAmount(
     string Schedule, string Description, string PresentationCurrency,
     decimal PresentationAmount, int ContributingEntityCount);
 public sealed record GroupSourceScheduleEvidence(Guid CompanyId, Guid RegisterId, Guid PolicyId, string Kind, string Currency, string SourceReference, string LedgerReference, object Result);
+internal sealed record IncomeTaxCashFlowMovement(
+    Guid CompanyId, Guid JournalEntryId, DateTime EntryDate, Guid TaxControlLineId,
+    Guid CashLineId, Guid TaxControlAccountId, Guid CashAccountId, decimal CashMovement, string Caption);
+
+internal sealed record IncomeTaxCashFlowEvidence(
+    IReadOnlyList<IncomeTaxCashFlowMovement> Movements, IReadOnlySet<Guid> TaxControlAccountIds);
+
 public sealed record GroupNotesDisclosureResult(
     string PresentationCurrency, IReadOnlyList<GroupEntityNotesDisclosure> EntitySchedules,
     IReadOnlyList<GroupIntercompanyDisclosure> IntraGroupTransactions,
@@ -513,7 +520,7 @@ public sealed class GroupFinancialStatementPackService
     /// Tax-control movements alone are not evidence of cash paid or refunded. Non-cash
     /// withholding credits and applications against payable are deliberately excluded.
     /// </summary>
-    internal static async Task RequireIncomeTaxCashCounterpartEvidenceAsync(
+    internal static async Task<IReadOnlyList<IncomeTaxCashFlowMovement>> ResolveIncomeTaxCashFlowMovementsAsync(
         ApexErpDbContext db, Guid companyId, DateTime periodStart, DateTime periodEnd,
         JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
     {
@@ -534,6 +541,7 @@ public sealed class GroupFinancialStatementPackService
         var endExclusive = ReportingDates.EndExclusive(periodEnd);
         using var crossTenant = db.CrossTenantScope();
         var consumedCashLines = new HashSet<(Guid JournalId, Guid LineId)>();
+        var resolved = new List<IncomeTaxCashFlowMovement>();
 
         foreach (var (caption, amount) in cashCaptions.Where(x => x.Value != 0m))
         {
@@ -596,6 +604,10 @@ public sealed class GroupFinancialStatementPackService
                         throw new InvalidOperationException($"Income-tax cash movement '{caption}' in journal {journal.EntryNo} requires exactly one equal-and-opposite same-currency cash-equivalent GL line; found {candidates.Length}.");
                     if (!consumedCashLines.Add((journal.Id, candidates[0].Id)))
                         throw new InvalidOperationException($"Income-tax cash movement '{caption}' reuses a cash-equivalent journal line for more than one tax-control movement.");
+                    if (journal.EntryDate >= start && journal.EntryDate < endExclusive)
+                        resolved.Add(new IncomeTaxCashFlowMovement(companyId, journal.Id, journal.EntryDate.Date,
+                            taxLine.Id, candidates[0].Id, taxLine.GlAccountId, candidates[0].GlAccountId,
+                            candidates[0].BaseDebit - candidates[0].BaseCredit, caption));
                 }
 
                 if (original.Status == JournalStatus.Posted && reversals.Length == 0)
@@ -634,6 +646,69 @@ public sealed class GroupFinancialStatementPackService
                 RequireCashCounterpart(reversal, reversalLine);
             }
         }
+        return resolved.OrderBy(x => x.EntryDate).ThenBy(x => x.JournalEntryId)
+            .ThenBy(x => x.TaxControlLineId).ToArray();
+    }
+
+    internal static async Task RequireIncomeTaxCashCounterpartEvidenceAsync(
+        ApexErpDbContext db, Guid companyId, DateTime periodStart, DateTime periodEnd,
+        JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
+    {
+        await ResolveIncomeTaxCashFlowMovementsAsync(
+            db, companyId, periodStart, periodEnd, payload, basis, ct);
+    }
+
+    internal static async Task<IncomeTaxCashFlowEvidence> ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
+        ApexErpDbContext db, FrameworkAccountingRuleService frameworkRules,
+        Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(frameworkRules);
+        var registers = await frameworkRules.ListSourceRegistersAsync(companyId, ct);
+        var matching = registers.Where(register => register.Status == "Published" &&
+            register.Draft.Kind == "income-tax" &&
+            register.Draft.Start.Date == periodStart.Date &&
+            register.Draft.End.Date == periodEnd.Date).ToArray();
+        if (matching.Length != 1)
+            throw new InvalidOperationException(matching.Length == 0
+                ? "One independently published income-tax source register for the exact reporting period is required."
+                : "Multiple published income-tax source registers cover the exact reporting period.");
+
+        var register = matching[0];
+        var draft = register.Draft;
+        var policies = await frameworkRules.ListAsync(
+            companyId, draft.Jurisdiction, draft.Framework, draft.Topic, ct);
+        var policy = policies.SingleOrDefault(item => item.RuleId == draft.PolicyId &&
+            item.Status == "Published" && item.EffectiveFrom.Date <= periodStart.Date &&
+            (!item.EffectiveTo.HasValue || item.EffectiveTo.Value.Date >= periodEnd.Date));
+        if (policy == null)
+            throw new InvalidOperationException("The published income-tax source register has no matching effective published accounting policy.");
+
+        var executed = FrameworkAccountingRuleService.ExecutePublishedRegister(
+            register, policy, companyId, periodStart, periodEnd);
+        if (executed is not TaxScheduleResult taxResult ||
+            !taxResult.CurrentTaxReconciled || !taxResult.CurrentTaxReceivableReconciled)
+            throw new InvalidOperationException("The published income-tax schedule must reconcile both current-tax payable and current-tax receivable roll-forwards.");
+
+        var input = draft.Payload.Deserialize<TaxScheduleInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ?? throw new InvalidOperationException("The published income-tax schedule payload is invalid.");
+        var basis = input.Basis;
+        var functionalCurrency = await db.Companies.Where(company => company.Id == companyId)
+            .Select(company => company.FunctionalCurrency).SingleOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+            !basis.Currency.Equals(functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The published income-tax source register currency must match the company's functional currency.");
+
+        await RequireScheduleMovementLedgerBalancesAsync(
+            db, companyId, periodStart, periodEnd, "income-tax", draft.Payload, basis, ct);
+        var movements = await ResolveIncomeTaxCashFlowMovementsAsync(
+            db, companyId, periodStart, periodEnd, draft.Payload, basis, ct);
+        var taxControlAccountIds = (basis.LedgerMappings ?? Array.Empty<ScheduleLedgerMapping>())
+            .SelectMany(mapping => mapping.AccountIds)
+            .Concat((basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>())
+                .SelectMany(mapping => mapping.AccountIds))
+            .ToHashSet();
+        return new IncomeTaxCashFlowEvidence(movements, taxControlAccountIds);
     }
 
     internal static void RequireScheduleMovementRateEvidence(string kind, JsonElement payload,
