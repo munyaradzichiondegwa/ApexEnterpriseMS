@@ -458,8 +458,9 @@ public sealed class InventoryReconciliationIntegrationTests
         var userId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 15);
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId, Name = "ZWL inventory valuation company",
@@ -493,7 +494,7 @@ public sealed class InventoryReconciliationIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var context = db.NewContext(companyId, userId);
+        await using var context = db.NewContext(companyId, userId, companyId);
         var audit = new AuditService(context);
         var settings = new SettingsService(context);
         var governance = new GovernanceService(context, audit, settings);
