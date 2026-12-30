@@ -1162,18 +1162,22 @@ public sealed class SupplyChainIntegrationTests
 
         // A posted pointer is not sufficient: procurement reconciliation must reject
         // an altered compensating journal even when its status and ReversalOfId remain valid.
-        var alteredReversalLine = await ctx.JournalLines.FirstAsync(x =>
-            x.JournalEntryId == compensatingJournal.Id);
-        if (alteredReversalLine.Debit > 0m)
-            alteredReversalLine.Debit += 1m;
-        else
-            alteredReversalLine.Credit += 1m;
-        await ctx.SaveChangesAsync();
-        var alteredReversalReconciliation = await supplyChain.GetProcurementLifecycleReconciliationAsync(
+        await using (var tamperContext = db.NewContext(companyId, managerId, tenantId))
+        {
+            var alteredReversalLine = await tamperContext.JournalLines.FirstAsync(x =>
+                x.JournalEntryId == compensatingJournal.Id);
+            if (alteredReversalLine.Debit > 0m)
+                alteredReversalLine.Debit += 1m;
+            else
+                alteredReversalLine.Credit += 1m;
+            var immutabilityError = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => tamperContext.SaveChangesAsync());
+            Assert.Contains("immutable", immutabilityError.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        var protectedReversalReconciliation = await supplyChain.GetProcurementLifecycleReconciliationAsync(
             companyId, poId);
-        Assert.False(alteredReversalReconciliation.Reconciled);
-        Assert.Contains(alteredReversalReconciliation.Exceptions,
-            x => x.Contains("compensating journal", StringComparison.OrdinalIgnoreCase));
+        Assert.True(protectedReversalReconciliation.Reconciled,
+            string.Join("; ", protectedReversalReconciliation.Exceptions));
 
         // Existing supplier-payment allocations block reversal without changing the posted invoice.
         var paymentId = Guid.NewGuid();
