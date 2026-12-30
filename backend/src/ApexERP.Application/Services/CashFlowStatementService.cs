@@ -634,12 +634,19 @@ namespace ApexERP.Application.Services
             var specialGroups = accounts.Where(account => IsSpecialNature(account.CashFlowCategory))
                 .GroupBy(account => account.CashFlowCategory);
 
-            var segment = presentation == null
-                ? null
+            var applicableSegments = presentation == null
+                ? Array.Empty<Ifrs18ProfitOrLossPresentation>()
                 : presentation.Segments.Count == 0
-                    ? presentation
-                    : presentation.Segments.SingleOrDefault(item =>
-                        asOfDate.Date >= item.PeriodStart.Date && asOfDate.Date <= item.PeriodEnd.Date);
+                    ? (asOfDate.Date >= presentation.PeriodStart.Date &&
+                       asOfDate.Date <= presentation.PeriodEnd.Date
+                        ? new[] { presentation }
+                        : Array.Empty<Ifrs18ProfitOrLossPresentation>())
+                    : presentation.Segments.Where(item =>
+                        asOfDate.Date >= item.PeriodStart.Date &&
+                        asOfDate.Date <= item.PeriodEnd.Date).ToArray();
+            // An uncovered or overlapping profile period is an accounting exception, not
+            // an invitation to throw from SingleOrDefault or silently use an unrelated profile.
+            var segment = applicableSegments.Length == 1 ? applicableSegments[0] : null;
 
             foreach (var group in specialGroups)
             {
@@ -688,17 +695,21 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                var accountLines = segment.AccountLines
+                var accountLineGroups = segment.AccountLines
                     .Where(line => groupAccounts.Any(account => account.Id == line.AccountId))
-                    .ToDictionary(line => line.AccountId, line => line.Category);
-                var missingAccounts = groupAccounts.Where(account => !accountLines.ContainsKey(account.Id)).ToList();
+                    .GroupBy(line => line.AccountId)
+                    .ToDictionary(group => group.Key, group => group.ToList());
+                var missingAccounts = groupAccounts.Where(account =>
+                    !accountLineGroups.TryGetValue(account.Id, out var mappings) || mappings.Count != 1).ToList();
                 if (missingAccounts.Count > 0)
                 {
                     AddException(missingAccounts,
-                        "has no approved IFRS 18 profit-or-loss category for the related interest/dividend income or expense");
+                        "has missing or ambiguous approved IFRS 18 profit-or-loss categories for the related interest/dividend income or expense");
                     continue;
                 }
 
+                var accountLines = groupAccounts.ToDictionary(account => account.Id,
+                    account => accountLineGroups[account.Id][0].Category);
                 var relatedCategories = groupAccounts.Select(account => accountLines[account.Id])
                     .Distinct(StringComparer.Ordinal).ToArray();
                 var policyChoice = PolicyChoice(profile, nature);
