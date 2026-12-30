@@ -24,11 +24,12 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         var incomeId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 20);
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Financial source configuration-lock company",
+                Id = companyId, TenantId = companyId, Name = "Financial source configuration-lock company",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
             seed.Customers.Add(new Customer
@@ -46,13 +47,13 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var blocker = db.NewContext(companyId, userId);
+        await using var blocker = db.NewContext(companyId, userId, companyId);
         await using var held = await blocker.Database.BeginTransactionAsync();
         await blocker.AcquireCompanyAccountingConfigurationLockAsync(companyId);
 
         async Task<AccrualSchedule> CreateAccrual()
         {
-            await using var context = db.NewContext(companyId, userId);
+            await using var context = db.NewContext(companyId, userId, companyId);
             var audit = new AuditService(context);
             var settings = new SettingsService(context);
             var gl = new GlPostingService(context, audit, new JournalControlOptions());
@@ -64,7 +65,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
 
         async Task<PrepaymentSchedule> CreatePrepayment()
         {
-            await using var context = db.NewContext(companyId, userId);
+            await using var context = db.NewContext(companyId, userId, companyId);
             var audit = new AuditService(context);
             var settings = new SettingsService(context);
             var gl = new GlPostingService(context, audit, new JournalControlOptions());
@@ -76,7 +77,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
 
         async Task<RevenueContract> CreateRevenue()
         {
-            await using var context = db.NewContext(companyId, userId);
+            await using var context = db.NewContext(companyId, userId, companyId);
             var audit = new AuditService(context);
             var settings = new SettingsService(context);
             var gl = new GlPostingService(context, audit, new JournalControlOptions());
@@ -98,7 +99,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         Assert.False(prepayment.IsCompleted);
         Assert.False(revenue.IsCompleted);
 
-        await using (var changeMasterData = db.NewContext(companyId, userId))
+        await using (var changeMasterData = db.NewContext(companyId, userId, companyId))
         {
             var accounts = await changeMasterData.GlAccounts
                 .Where(x => x.CompanyId == companyId && (x.Id == expenseId || x.Id == incomeId))
@@ -115,7 +116,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         Assert.Contains("active", prepaymentError.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("active", revenueError.Message, StringComparison.OrdinalIgnoreCase);
 
-        await using var verify = db.NewContext(companyId, userId);
+        await using var verify = db.NewContext(companyId, userId, companyId);
         Assert.Empty(await verify.AccrualSchedules.Where(x => x.CompanyId == companyId).ToListAsync());
         Assert.Empty(await verify.PrepaymentSchedules.Where(x => x.CompanyId == companyId).ToListAsync());
         Assert.Empty(await verify.RevenueContracts.Where(x => x.CompanyId == companyId).ToListAsync());
@@ -135,11 +136,12 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         var incomeId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 20);
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Functional-currency schedule defaults",
+                Id = companyId, TenantId = companyId, Name = "Functional-currency schedule defaults",
                 BaseCurrency = "ZWG", FunctionalCurrency = "ZWG"
             });
             seed.Customers.Add(new Customer
@@ -163,7 +165,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var context = db.NewContext(companyId, userId);
+        await using var context = db.NewContext(companyId, userId, companyId);
         var audit = new AuditService(context);
         var settings = new SettingsService(context);
         var gl = new GlPostingService(context, audit, new JournalControlOptions());
@@ -212,11 +214,12 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         var incomeId = Guid.NewGuid();
         var date = new DateTime(2026, 12, 20);
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(companyId, tenantId: companyId))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, TenantId = companyId, Name = "Test tenant" });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Foreign-currency schedules company",
+                Id = companyId, TenantId = companyId, Name = "Foreign-currency schedules company",
                 BaseCurrency = "ZWG", FunctionalCurrency = "ZWG"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
@@ -246,7 +249,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var context = db.NewContext(companyId, userId);
+        await using var context = db.NewContext(companyId, userId, companyId);
         var audit = new AuditService(context);
         var settings = new SettingsService(context);
         var gl = new GlPostingService(context, audit, new JournalControlOptions());
