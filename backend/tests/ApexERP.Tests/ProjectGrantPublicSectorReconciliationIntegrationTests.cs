@@ -314,18 +314,11 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     public async Task Project_bridge_accepts_exact_project_cost_journal_as_alternative_to_reversed_payroll_wip_allocation()
     {
         await using var db = await TestDb.CreateAsync();
-        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Payroll, duplicate: false);
+        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Payroll, duplicate: false, attributePayrollExpense: true);
         await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
         var original = await context.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.CompanyId == scenario.CompanyId &&
                 x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-"));
-        // The reconciliation compares the complete GL balance of each affected account.
-        // Attribute the originating salary expense to this single-project fixture too;
-        // otherwise the shared, unallocated payroll debit is correctly reported as a difference.
-        var payroll = await context.PayrollRuns.SingleAsync(x => x.CompanyId == scenario.CompanyId);
-        var payrollJournal = await context.JournalEntries.Include(x => x.Lines)
-            .SingleAsync(x => x.Id == payroll.JournalEntryId);
-        payrollJournal.Lines.Single(x => x.Debit > 0m).ProjectId = original.Lines.Single(x => x.Debit > 0m).ProjectId;
         original.Status = JournalStatus.Reversed;
         var periodId = original.PeriodId;
         var timesheet = await context.Timesheets.SingleAsync(x => x.CompanyId == scenario.CompanyId);
@@ -729,7 +722,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
 
     private static async Task<(Guid TenantId, Guid CompanyId, Guid ActorId)> SeedProjectPayrollAllocationAsync(
         TestDb db, JournalSource source, bool duplicate, bool missingWipConfiguration = false,
-        bool missingAllocationAuditEvidence = false)
+        bool missingAllocationAuditEvidence = false, bool attributePayrollExpense = false)
     {
         var tenantId = Guid.NewGuid(); var companyId = Guid.NewGuid(); var actorId = Guid.NewGuid();
         var roleId = Guid.NewGuid(); var projectId = Guid.NewGuid(); var employeeId = Guid.NewGuid();
@@ -776,7 +769,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             Lines = new List<JournalLine>
             {
                 new JournalLine { GlAccountId = salaryId, Debit = 100m, Currency = "USD",
-                    ExchangeRate = 1m, BaseDebit = 100m, Narrative = "Gross salaries expense" },
+                    ExchangeRate = 1m, BaseDebit = 100m, ProjectId = attributePayrollExpense ? projectId : null, Narrative = "Gross salaries expense" },
                 new JournalLine { GlAccountId = payrollLiabilityId, Credit = 100m, Currency = "USD",
                     ExchangeRate = 1m, BaseCredit = 100m, Narrative = "Net salaries payable to employees" }
             }
