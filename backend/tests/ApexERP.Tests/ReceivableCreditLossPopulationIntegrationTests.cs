@@ -146,7 +146,9 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             var reversal = await tamper.JournalEntries.Include(x => x.Lines)
                 .SingleAsync(x => x.Id == reversedReceiptReversalJournalId);
             reversal.Lines.First().Credit = 1m;
-            await tamper.SaveChangesAsync();
+            var immutabilityError = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => tamper.SaveChangesAsync());
+            Assert.Contains("immutable", immutabilityError.Message, StringComparison.OrdinalIgnoreCase);
         }
 
         await using var verificationContext = db.NewContext(companyId, tenantId: tenantId);
@@ -155,11 +157,13 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
                 new GlPostingService(verificationContext, new AuditService(verificationContext), new JournalControlOptions())),
             new ApService(verificationContext,
                 new GlPostingService(verificationContext, new AuditService(verificationContext), new JournalControlOptions())));
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            verificationNotes.GetReceivableCreditLossPopulationAsync(companyId, Guid.NewGuid(), asOf));
+        var protectedEcl = await verificationNotes.GetReceivableCreditLossPopulationAsync(
+            companyId, Guid.NewGuid(), asOf);
+        Assert.Equal(5, protectedEcl.Exposures.Count);
+        Assert.Equal(340m, protectedEcl.Exposures.Sum(x => x.Exposure));
         var verificationAr = new ArService(verificationContext,
             new GlPostingService(verificationContext, new AuditService(verificationContext), new JournalControlOptions()));
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            verificationAr.GetAgeingAsync(companyId, asOf));
+        var protectedAgeing = await verificationAr.GetAgeingAsync(companyId, asOf);
+        Assert.Equal(340m, protectedAgeing.Sum(x => x.Total));
     }
 }
