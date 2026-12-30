@@ -1211,7 +1211,7 @@ namespace ApexERP.Application.Services
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     paymentJournalIds.Contains(x.ReversalOfId.Value))
                 .ToListAsync(ct);
-            var paymentReversalsByOriginal = paymentReversals.GroupBy(x => x.OriginalId)
+            var paymentReversalsByOriginal = paymentReversals.GroupBy(x => x.ReversalOfId!.Value)
                 .ToDictionary(x => x.Key, x => x.ToList());
             if (paymentReversalsByOriginal.Any(x => x.Value.Count != 1) ||
                 rawAllocationRows.Any(x =>
