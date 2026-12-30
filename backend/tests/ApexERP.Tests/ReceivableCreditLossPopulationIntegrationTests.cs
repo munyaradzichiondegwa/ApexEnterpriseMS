@@ -157,5 +157,9 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
                 new GlPostingService(verificationContext, new AuditService(verificationContext), new JournalControlOptions())));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             verificationNotes.GetReceivableCreditLossPopulationAsync(companyId, Guid.NewGuid(), asOf));
+        var verificationAr = new ArService(verificationContext,
+            new GlPostingService(verificationContext, new AuditService(verificationContext), new JournalControlOptions()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            verificationAr.GetAgeingAsync(companyId, asOf));
     }
 }
