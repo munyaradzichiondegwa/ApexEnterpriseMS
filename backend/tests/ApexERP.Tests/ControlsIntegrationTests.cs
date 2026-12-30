@@ -30,7 +30,8 @@ namespace ApexERP.Tests
         {
             var company = Guid.NewGuid();
             await using var ctx = db.NewContext(company);
-            ctx.Companies.Add(new Company { Id = company, Name = "Test Co", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            ctx.CustomerOrganisations.Add(new CustomerOrganisation { Id = company, Name = "Controls test tenant" });
+            ctx.Companies.Add(new Company { Id = company, TenantId = company, Name = "Test Co", BaseCurrency = "USD", FunctionalCurrency = "USD" });
             var asset = new GlAccount { CompanyId = company, Code = "1300", Name = "Prepayments", Type = GlAccountType.Asset };
             var expense = new GlAccount { CompanyId = company, Code = "6000", Name = "Insurance expense", Type = GlAccountType.Expense };
             var liability = new GlAccount { CompanyId = company, Code = "2300", Name = "Accrued expenses", Type = GlAccountType.Liability };
@@ -48,14 +49,14 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             var (company, asset, expense, _, _) = await SeedAsync(db);
             Guid scheduleId;
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var svc = new PrepaymentService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
                 var p = await svc.CreateAsync(company, "Annual insurance", 1200m, "USD", new DateTime(2026, 1, 1), 12, asset, expense, null, null, Preparer);
                 await svc.ApproveAsync(company, p.Id, Approver);
                 scheduleId = p.Id;
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var svc = new PrepaymentService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
                 var first = await svc.RunDueAsync(company, new DateTime(2026, 3, 15), null);
@@ -63,7 +64,7 @@ namespace ApexERP.Tests
                 var again = await svc.RunDueAsync(company, new DateTime(2026, 3, 15), null);
                 Assert.Equal(0, again.Posted);                       // a re-run changes nothing
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var balance = await new PrepaymentService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx)).BalanceAsync(company, scheduleId);
                 Assert.Equal(900m, (decimal)balance.GetType().GetProperty("Remaining")!.GetValue(balance)!);
@@ -77,7 +78,7 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var (company, asset, expense, _, _) = await SeedAsync(db);
-            await using var ctx = db.NewContext(company);
+            await using var ctx = db.NewContext(company, tenantId: company);
             var svc = new PrepaymentService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
             var p = await svc.CreateAsync(company, "Rent", 600m, "USD", new DateTime(2026, 1, 1), 6, asset, expense, null, null, Preparer);
             await Assert.ThrowsAsync<InvalidOperationException>(() => svc.ApproveAsync(company, p.Id, Preparer));
@@ -91,7 +92,7 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             var (company, _, expense, liability, _) = await SeedAsync(db);
             Guid id;
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var svc = new AccrualService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
                 var a = await svc.CreateAsync(company, "October electricity", 450m, "USD", new DateTime(2026, 10, 31), expense, liability, null, true, null, Preparer);
@@ -99,14 +100,14 @@ namespace ApexERP.Tests
                 await svc.PostAsync(company, a.Id, Approver);
                 id = a.Id;
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var svc = new AccrualService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
                 Assert.Equal(0, (await svc.ReverseDueAsync(company, new DateTime(2026, 10, 31), null)).Posted);   // not yet due
                 Assert.Equal(1, (await svc.ReverseDueAsync(company, new DateTime(2026, 11, 2), null)).Posted);
                 Assert.Equal(0, (await svc.ReverseDueAsync(company, new DateTime(2026, 11, 2), null)).Posted);   // idempotent
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var a = await ctx.AccrualSchedules.FirstAsync(x => x.Id == id);
                 Assert.Equal("Reversed", a.Status);
@@ -125,7 +126,7 @@ namespace ApexERP.Tests
             var preparedBy = Guid.NewGuid();
             var approver = Guid.NewGuid();
 
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 ctx.Suppliers.Add(new Supplier
                 {
@@ -174,7 +175,7 @@ namespace ApexERP.Tests
                 Assert.Equal("Released", released.Status);
             }
 
-            await using (var verify = db.NewContext(company))
+            await using (var verify = db.NewContext(company, tenantId: company))
             {
                 var payment = await verify.ApPayments.SingleAsync(x => x.PaymentRunId == runId);
                 Assert.Equal(250m, payment.Amount);
@@ -189,7 +190,7 @@ namespace ApexERP.Tests
                 Assert.Equal(JournalStatus.Posted, paymentJournal.Status);
             }
 
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var controls = new ApControlsService(ctx, new ApService(ctx, Gl(ctx)), Gov(ctx), new SettingsService(ctx), new AuditService(ctx));
                 await Assert.ThrowsAsync<InvalidOperationException>(() => controls.CancelRunAsync(company, runId, preparedBy));
@@ -727,7 +728,7 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var (company, _, _, _, _) = await SeedAsync(db);
-            await using var ctx = db.NewContext(company);
+            await using var ctx = db.NewContext(company, tenantId: company);
             ctx.CompanySettings.AddRange(
                 new CompanySetting { CompanyId = company, Key = "controls.example", Value = "visible" },
                 new CompanySetting { CompanyId = company, Key = "ipsas24.statement.issue:11111111111111111111111111111111", Value = "{\"status\":\"Issued\"}" });
@@ -750,7 +751,7 @@ namespace ApexERP.Tests
             var customerId = Guid.NewGuid();
             var invoiceId = Guid.NewGuid();
             Guid creditId;
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 ctx.Customers.Add(new Customer { Id = customerId, CompanyId = company, Code = "C-CN", Name = "Credit customer", IsActive = true });
                 ctx.ArInvoices.Add(new ArInvoice { Id = invoiceId, CompanyId = company, CustomerId = customerId,
@@ -764,12 +765,12 @@ namespace ApexERP.Tests
                     svc.ApproveCreditNoteAsync(company, credit.Id, Approver));
                 creditId = credit.Id;
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var svc = new ReceivablesControlService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
                 await svc.PostCreditNoteAsync(company, creditId, Preparer);
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: company))
             {
                 var svc = new ReceivablesControlService(ctx, Gl(ctx), Gov(ctx), new AuditService(ctx));
                 await Assert.ThrowsAsync<InvalidOperationException>(() => svc.PostCreditNoteAsync(company, creditId, Preparer));
@@ -785,7 +786,7 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var (company, asset, revenue, vat, _) = await SeedAsync(db);
-            await using var ctx = db.NewContext(company);
+            await using var ctx = db.NewContext(company, tenantId: company);
             var customer = new Customer { CompanyId = company, Code = "C-VAT", Name = "VAT customer", IsActive = true };
             ctx.Customers.Add(customer);
             var invoice = new ArInvoice { CompanyId = company, CustomerId = customer.Id, InvoiceNo = "INV-VAT",
