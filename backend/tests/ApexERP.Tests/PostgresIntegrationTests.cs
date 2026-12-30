@@ -2646,6 +2646,21 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             var repeat = await fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
             Assert.True(repeat.AlreadyClosed);
             Assert.Equal(result.ClosingJournal.Id, repeat.ClosingJournal!.Id);
+
+            var draftCloseReversal = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = result.ClosingJournal.PeriodId,
+                EntryNo = "FY-CLOSE-DRAFT-REV", EntryDate = new DateTime(2027, 3, 31),
+                Source = JournalSource.YearEnd, Reference = result.ClosingJournal.Reference,
+                Status = JournalStatus.Draft, ReversalOfId = result.ClosingJournal.Id
+            };
+            context.JournalEntries.Add(draftCloseReversal);
+            await context.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fiscal.CloseFiscalYearAsync(
+                companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc)));
+            context.JournalEntries.Remove(draftCloseReversal);
+            await context.SaveChangesAsync();
+
             await Assert.ThrowsAsync<InvalidOperationException>(() => gl.PostAsync(companyId,
                 new DateTime(2027, 3, 30, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Late year-end posting", "AFTER-FY-CLOSE",
                 new[] { new GlLineRequest(cashId, 1m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 1m, "USD", 1m) }, postedBy: userId));
