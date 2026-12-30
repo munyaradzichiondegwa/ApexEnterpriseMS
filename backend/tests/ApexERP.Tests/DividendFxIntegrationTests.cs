@@ -62,7 +62,7 @@ public class DividendFxIntegrationTests
         var foreign = await dividends.DeclareAsync(companyId, declarationDate, 100m, "USD",
             retainedEarningsId, dividendsPayableId);
         var foreignJournal = await context.JournalEntries.Include(x => x.Lines)
-            .SingleAsync(x => x.Id == foreign.DeclarationJournalEntryId);
+            .SingleAsync(x => x.Id == foreign.DeclarationJournalEntryId!.Value);
         Assert.Equal("USD", foreign.Currency);
         Assert.Equal(2, foreignJournal.Lines.Count);
         Assert.All(foreignJournal.Lines, line =>
@@ -76,7 +76,7 @@ public class DividendFxIntegrationTests
         var functional = await dividends.DeclareAsync(companyId, declarationDate, 50m, null,
             retainedEarningsId, dividendsPayableId);
         var functionalJournal = await context.JournalEntries.Include(x => x.Lines)
-            .SingleAsync(x => x.Id == functional.DeclarationJournalEntryId);
+            .SingleAsync(x => x.Id == functional.DeclarationJournalEntryId!.Value);
         Assert.Equal("ZWG", functional.Currency);
         Assert.All(functionalJournal.Lines, line =>
         {
