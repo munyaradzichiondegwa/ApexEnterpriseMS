@@ -175,31 +175,9 @@ namespace ApexERP.Application.Services
             var groupCompanyIds = group.Select(c => c.Id).ToList();
 
             // Consolidated balances include both original reversed journals and their compensating
-            // entries. Do not translate or eliminate either side until every reversal in the group
-            // has a unique, exact, same-company posted source/reversal pair.
-            var reversedGroupJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Include(j => j.Lines)
-                .Where(j => groupCompanyIds.Contains(j.CompanyId) && j.Status == JournalStatus.Reversed)
-                .ToListAsync(ct);
-            var groupReversalJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Include(j => j.Lines)
-                .Where(j => groupCompanyIds.Contains(j.CompanyId) && j.ReversalOfId.HasValue)
-                .ToListAsync(ct);
-            var reversedGroupById = reversedGroupJournals.ToDictionary(j => j.Id);
-            var reversalsByGroupOriginal = groupReversalJournals
-                .GroupBy(j => j.ReversalOfId!.Value)
-                .ToDictionary(g => g.Key, g => g.ToList());
-            var invalidGroupOriginal = reversedGroupJournals.Any(original =>
-                !reversalsByGroupOriginal.TryGetValue(original.Id, out var matches) ||
-                matches.Count != 1 ||
-                !ReconciliationService.JournalReversesExactly(original, matches[0]));
-            var invalidGroupReversal = groupReversalJournals.Any(reversal =>
-                !reversal.ReversalOfId.HasValue ||
-                !reversedGroupById.TryGetValue(reversal.ReversalOfId.Value, out var original) ||
-                !ReconciliationService.JournalReversesExactly(original, reversal));
-            if (invalidGroupOriginal || invalidGroupReversal)
-                throw new InvalidOperationException(
-                    "Group consolidation is blocked by a missing, duplicate, cross-company or non-exact journal reversal.");
+            // entries. Validate every group entity's complete reversal lifecycle before translation.
+            await ReconciliationService.EnsureExactJournalReversalEvidenceAsync(
+                _db.JournalEntries.IgnoreQueryFilters(), groupCompanyIds, ct, "Group consolidation");
 
             var periodsCoveringReportDate = await _db.AccountingPeriods.IgnoreQueryFilters()
                 .Where(p => groupCompanyIds.Contains(p.CompanyId) &&
