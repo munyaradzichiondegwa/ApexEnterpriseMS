@@ -328,9 +328,9 @@ public sealed class ApAgeingWithholdingTaxIntegrationTests
 
         var strayDraftReversal = new JournalEntry
         {
-            CompanyId = companyId, PeriodId = decemberPeriodId,
+            CompanyId = companyId, PeriodId = januaryPeriodId,
             EntryNo = "AP-REV-AGE-INV-2-DRAFT-REV",
-            EntryDate = new DateTime(2027, 2, 1), Source = JournalSource.AP,
+            EntryDate = afterReversal, Source = JournalSource.AP,
             Reference = "AP-REV-AGE-002", Status = JournalStatus.Draft,
             ReversalOfId = activeInvoiceJournalId
         };
