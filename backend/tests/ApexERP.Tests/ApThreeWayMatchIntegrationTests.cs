@@ -505,5 +505,39 @@ namespace ApexERP.Tests
                 x.CompanyId == f.CompanyId && x.SupplierId == f.SupplierId).ToListAsync());
         }
 
+        [PostgresFact]
+        public async Task AP_posting_rechecks_supplier_activity_after_draft_capture()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            Guid invoiceId;
+
+            await using (var capture = db.NewContext(f.CompanyId))
+            {
+                var (ap, _) = Services(capture);
+                var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 25m, null, f.ExpenseAccountId) });
+                invoiceId = invoice.Id;
+            }
+
+            await using (var deactivate = db.NewContext(f.CompanyId))
+            {
+                var supplier = await deactivate.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+                supplier.IsActive = false;
+                await deactivate.SaveChangesAsync();
+            }
+
+            await using var posting = db.NewContext(f.CompanyId);
+            var (postingService, _) = Services(posting);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                postingService.PostInvoiceAsync(f.CompanyId, invoiceId,
+                    f.ApControlAccountId, f.VatAccountId, f.WhtAccountId));
+            Assert.Contains("supplier is inactive", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(await posting.JournalEntries.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+            Assert.Equal(InvoiceStatus.Draft,
+                (await posting.ApInvoices.SingleAsync(x => x.Id == invoiceId)).Status);
+        }
+
     }
 }
