@@ -423,4 +423,101 @@ public sealed class CashFlowStatementIntegrationTests
             Array.Empty<Ifrs18AccountMapping>(), true, "Complete",
             profile, profile == null ? "No approved profile" : "Approved profile covers the period", "test-fingerprint");
 
+    [PostgresFact]
+    public async Task Cash_flow_statement_applies_default_IAS7_interest_and_dividend_classifications()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var priorPeriodId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var interestPaidId = Guid.NewGuid();
+        var interestReceivedId = Guid.NewGuid();
+        var dividendsPaidId = Guid.NewGuid();
+        var dividendsReceivedId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "IAS 7 cash-flow classification entity",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod
+                {
+                    Id = priorPeriodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                    StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+                },
+                new AccountingPeriod
+                {
+                    Id = periodId, CompanyId = companyId, Year = 2027, PeriodNo = 1,
+                    StartDate = new DateTime(2027, 1, 1), EndDate = new DateTime(2027, 1, 31)
+                });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = interestPaidId, CompanyId = companyId, Code = "6101", Name = "Interest paid", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid },
+                new GlAccount { Id = interestReceivedId, CompanyId = companyId, Code = "4101", Name = "Interest received", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived },
+                new GlAccount { Id = dividendsPaidId, CompanyId = companyId, Code = "3101", Name = "Dividends paid", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.DividendsPaid },
+                new GlAccount { Id = dividendsReceivedId, CompanyId = companyId, Code = "4102", Name = "Dividends received", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived));
+            seed.BankAccounts.Add(new BankAccount
+            {
+                CompanyId = companyId, Name = "Operating Bank", AccountNo = "IAS7-001",
+                BankName = "Test Bank", Currency = "USD", GlAccountId = cashId, CurrentBalance = 1010m
+            });
+
+            var opening = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = priorPeriodId, EntryNo = "OPEN-2026",
+                EntryDate = new DateTime(2026, 12, 31), Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var interestPaid = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "INT-P-001",
+                EntryDate = new DateTime(2027, 1, 5), Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var interestReceived = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "INT-R-001",
+                EntryDate = new DateTime(2027, 1, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var dividendsPaid = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "DIV-P-001",
+                EntryDate = new DateTime(2027, 1, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var dividendsReceived = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "DIV-R-001",
+                EntryDate = new DateTime(2027, 1, 20), Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.AddRange(opening, interestPaid, interestReceived, dividendsPaid, dividendsReceived);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = opening.Id, GlAccountId = cashId, Debit = 1000m, BaseDebit = 1000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = opening.Id, GlAccountId = dividendsPaidId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = interestPaid.Id, GlAccountId = interestPaidId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = interestPaid.Id, GlAccountId = cashId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = interestReceived.Id, GlAccountId = cashId, Debit = 15m, BaseDebit = 15m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = interestReceived.Id, GlAccountId = interestReceivedId, Credit = 15m, BaseCredit = 15m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = dividendsPaid.Id, GlAccountId = dividendsPaidId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = dividendsPaid.Id, GlAccountId = cashId, Credit = 20m, BaseCredit = 20m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = dividendsReceived.Id, GlAccountId = cashId, Debit = 25m, BaseDebit = 25m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = dividendsReceived.Id, GlAccountId = dividendsReceivedId, Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new CashFlowStatementService(context, new ReportingService(context));
+        var result = await service.GetStatementAsync(companyId, new DateTime(2027, 1, 1), new DateTime(2027, 1, 31));
+
+        Assert.Equal(0m, result.NetCashFromOperating);
+        Assert.Equal(40m, result.NetCashFromInvesting);
+        Assert.Equal(-30m, result.NetCashFromFinancing);
+        Assert.Equal(10m, result.NetIncreaseInCash);
+        Assert.Equal(1000m, result.CashAtStart);
+        Assert.Equal(1010m, result.CashAtEnd);
+        Assert.Equal(0m, result.ReconciliationDifference);
+        Assert.Empty(result.ClassificationExceptions);
+    }
+
 }
