@@ -690,8 +690,7 @@ namespace ApexERP.Application.Services
                 GroupPresentationCurrency = parentCurrency.Trim().ToUpperInvariant(),
                 ForeignCurrencyTranslationReserveByCompany = translationReserveByCompany,
                 ConsolidatedCashAndCashEquivalents = accountsById.Values
-                    .Where(account => account.IsBankAccount ||
-                        account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                    .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
                     .Sum(account => translatedBalancesByAccount.GetValueOrDefault(account.Id))
             };
         }
