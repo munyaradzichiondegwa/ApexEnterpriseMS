@@ -195,4 +195,114 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         Assert.Equal("USD", foreignRevenue.Currency);
     }
 
+    [PostgresFact]
+    public async Task Foreign_currency_accrual_prepayment_and_revenue_postings_use_dated_functional_rates()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var liabilityId = Guid.NewGuid();
+        var prepaidAssetId = Guid.NewGuid();
+        var receivableId = Guid.NewGuid();
+        var contractLiabilityId = Guid.NewGuid();
+        var incomeId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 20);
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Foreign-currency schedules company",
+                BaseCurrency = "ZWG", FunctionalCurrency = "ZWG"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "FX-SCHEDULE-CUSTOMER",
+                Name = "Foreign currency schedule customer", Currency = "USD", IsActive = true
+            });
+            seed.ExchangeRates.Add(new ExchangeRate
+            {
+                CompanyId = companyId, FromCurrency = "USD", ToCurrency = "ZWG",
+                RateDate = date, Rate = 26m, RateSource = "Approved transaction-date spot rate",
+                SourceReference = "FX-SCHEDULE-2026-12-20"
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = liabilityId, CompanyId = companyId, Code = "2200", Name = "Accrued liability", Type = GlAccountType.Liability, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = prepaidAssetId, CompanyId = companyId, Code = "1500", Name = "Prepaid asset", Type = GlAccountType.Asset, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = receivableId, CompanyId = companyId, Code = "1100", Name = "Receivable", Type = GlAccountType.Asset, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = contractLiabilityId, CompanyId = companyId, Code = "2300", Name = "Contract liability", Type = GlAccountType.Liability, Currency = "ZWG", IsActive = true, IsPostable = true },
+                new GlAccount { Id = incomeId, CompanyId = companyId, Code = "4100", Name = "Revenue", Type = GlAccountType.Income, Currency = "ZWG", IsActive = true, IsPostable = true });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, userId);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var governance = new GovernanceService(context, audit, settings);
+        var accruals = new AccrualService(context, gl, governance, audit);
+        var prepayments = new PrepaymentService(context, gl, governance, audit);
+        var revenue = new RevenueService(context, gl, governance, audit);
+
+        var accrual = await accruals.CreateAsync(companyId, "USD accrual", 100m, "USD",
+            date, expenseId, liabilityId, null, false, null, userId);
+        accrual.Status = "Approved";
+        accrual.ApprovedBy = Guid.NewGuid();
+        await context.SaveChangesAsync();
+        var postedAccrual = await accruals.PostAsync(companyId, accrual.Id, userId);
+
+        var prepayment = await prepayments.CreateAsync(companyId, "USD prepayment", 120m, "USD",
+            date, 1, prepaidAssetId, expenseId, null, null, userId);
+        prepayment.Status = "Active";
+        prepayment.ApprovedBy = Guid.NewGuid();
+        await context.SaveChangesAsync();
+        var prepaymentResult = await prepayments.RunDueAsync(companyId, new DateTime(2026, 12, 31), userId);
+        Assert.Equal(1, prepaymentResult.Posted);
+
+        var contract = await revenue.CreateContractAsync(companyId, "FX-REVENUE-001", customerId,
+            date, null, 100m, "USD", receivableId, contractLiabilityId, null,
+            new[] { new ObligationRequest("Delivered service", 100m, "PointInTime", date, null, incomeId) }, userId);
+        contract.Status = "Active";
+        contract.ApprovedBy = Guid.NewGuid();
+        await context.SaveChangesAsync();
+        await revenue.BillAsync(companyId, contract.Id, 100m, date, userId);
+        await revenue.SatisfyPointInTimeAsync(companyId, contract.Id,
+            contract.Obligations.Single().Id, date, userId);
+
+        var journalIds = new[]
+        {
+            postedAccrual.JournalEntryId!.Value,
+            (await context.PrepaymentScheduleLines.Where(x => x.PrepaymentScheduleId == prepayment.Id)
+                .Select(x => x.JournalEntryId).SingleAsync())!.Value,
+            contract.BillingJournalEntryId!.Value,
+            contract.Obligations.Single().SatisfactionJournalEntryId!.Value
+        };
+        var journals = await context.JournalEntries.Include(x => x.Lines)
+            .Where(x => journalIds.Contains(x.Id)).ToListAsync();
+        Assert.Equal(4, journals.Count);
+        foreach (var journal in journals)
+        {
+            Assert.Equal(2, journal.Lines.Count);
+            Assert.All(journal.Lines, line =>
+            {
+                Assert.Equal("USD", line.Currency);
+                Assert.Equal(26m, line.ExchangeRate);
+            });
+            Assert.Equal(journal.Lines.Sum(x => x.Debit) * 26m,
+                journal.Lines.Sum(x => x.BaseDebit));
+            Assert.Equal(journal.Lines.Sum(x => x.Credit) * 26m,
+                journal.Lines.Sum(x => x.BaseCredit));
+        }
+    }
+
 }
