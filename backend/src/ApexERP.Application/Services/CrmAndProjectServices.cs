@@ -53,11 +53,16 @@ namespace ApexERP.Application.Services
         public Task<SalesOrder> CreateSalesOrderAsync(Guid companyId, Guid customerId, DateTime orderDate,
             IEnumerable<SalesOrderLineRequest> lines, CancellationToken ct = default)
         {
+            var requestedLines = lines?.ToList();
+            if (requestedLines == null || requestedLines.Count == 0 ||
+                requestedLines.Any(l => l.InventoryItemId == Guid.Empty || l.Quantity <= 0m || l.UnitPrice < 0m))
+                throw new InvalidOperationException("A sales order requires at least one valid item line with positive quantity and non-negative unit price.");
+
             return _db.InTransactionAsync(async token =>
             {
                 // Sales orders are currency-bearing records in the company-configuration guard.
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
-                return await CreateSalesOrderCoreAsync(companyId, customerId, orderDate, lines, token);
+                return await CreateSalesOrderCoreAsync(companyId, customerId, orderDate, requestedLines, token);
             }, ct);
         }
 
