@@ -225,6 +225,19 @@ public sealed class JournalReversalEvidenceTests
     }
 
     [Fact]
+    public void Selected_original_rejects_a_cross_company_reversal_sibling()
+    {
+        var (original, reversal) = Pair(false);
+        original.Status = JournalStatus.Posted;
+        reversal.CompanyId = Guid.NewGuid();
+        reversal.Status = JournalStatus.Draft;
+        reversal.ReversalOfId = original.Id;
+
+        Assert.Contains(original.Id, ReconciliationService.FindInvalidSelectedJournalReversalEvidence(
+            new[] { original, reversal }, new[] { original.Id }));
+    }
+
+    [Fact]
     public void Selected_reversed_journal_requires_one_exact_direct_posted_reversal()
     {
         var (original, reversal) = Pair(false);
