@@ -682,7 +682,6 @@ namespace ApexERP.Application.Services
                     x.ReversalOfId == null, token))
                     throw new InvalidOperationException("The linked milestone invoice does not have a valid posted AR journal.");
                 if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                    x.Status == JournalStatus.Posted &&
                     (x.ReversalOfId == invoice.JournalEntryId || x.ReversalOfId == creditNote.JournalEntryId), token))
                     throw new InvalidOperationException("A reversed invoice or credit journal cannot support milestone credit linkage.");
                 var creditJournalId = creditNote.JournalEntryId ??
@@ -834,8 +833,8 @@ namespace ApexERP.Application.Services
                     var original = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                         .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == prior.JournalEntryId.Value, token);
                     var reversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
-                        .Where(x => x.CompanyId == companyId && x.ReversalOfId == prior.JournalEntryId.Value &&
-                            x.Status == JournalStatus.Posted).ToListAsync(token);
+                        .Where(x => x.CompanyId == companyId && x.ReversalOfId == prior.JournalEntryId.Value)
+                        .ToListAsync(token);
                     if (original == null ||
                         !ReconciliationService.IsExactProjectCostJournalSource(prior, original, JournalStatus.Reversed) ||
                         reversals.Count != 1 || reversals[0].Id != prior.ReversalJournalEntryId.Value ||
@@ -1282,7 +1281,7 @@ namespace ApexERP.Application.Services
                 x.CompanyId == companyId && billingJournalIds.Contains(x.Id) &&
                 x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
                 !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
-                    reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
+                    reversal.ReversalOfId == x.Id))
                 .Select(x => new { x.Id, x.Reference }).ToListAsync(ct)).ToDictionary(x => x.Id);
             var invalidBillings = milestoneBillings.Where(b =>
             {
@@ -1315,7 +1314,7 @@ namespace ApexERP.Application.Services
                 x.CompanyId == companyId && creditJournalIds.Contains(x.Id) &&
                 x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
                 !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
-                    reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
+                    reversal.ReversalOfId == x.Id))
                 .ToListAsync(ct)).ToDictionary(x => x.Id);
             var invalidCredits = milestoneCredits.Where(c =>
             {
@@ -1377,8 +1376,7 @@ namespace ApexERP.Application.Services
                 : (await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
                     linkedJournalIds.Contains(x.Id) && x.Status == JournalStatus.Posted &&
                     x.ReversalOfId == null && !_db.JournalEntries.Any(reversal =>
-                        reversal.CompanyId == x.CompanyId && reversal.ReversalOfId == x.Id &&
-                        reversal.Status == JournalStatus.Posted))
+                        reversal.CompanyId == x.CompanyId && reversal.ReversalOfId == x.Id))
                     .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
             var reversalIds = projectCostJournals.Where(x => x.ReversalJournalEntryId.HasValue)
                 .Select(x => x.ReversalJournalEntryId!.Value).Distinct().ToList();
@@ -1404,8 +1402,8 @@ namespace ApexERP.Application.Services
             var originals = costRecords.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
             var postedReversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
-                .Where(x => x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
-                    x.ReversalOfId.HasValue && originals.Contains(x.ReversalOfId.Value))
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    originals.Contains(x.ReversalOfId.Value))
                 .ToListAsync(ct);
             foreach (var record in costRecords)
             {
