@@ -97,10 +97,10 @@ namespace ApexERP.Tests
         {
             Assert.Equal(ValuationRules.NormaliseInvoiceNo("INV-001"), ValuationRules.NormaliseInvoiceNo("inv 001"));
             var d = new DateTime(2026, 11, 5);
-            Assert.True(ValuationRules.LikelyDuplicate("INV-001", 100m, d, "inv001", 105m, d.AddDays(3)));
-            Assert.True(ValuationRules.LikelyDuplicate("A1", 100m, d, "B2", 100m, d));
-            Assert.False(ValuationRules.LikelyDuplicate("A1", 100m, d, "B2", 101m, d));
-            Assert.False(ValuationRules.LikelyDuplicate(null, 100m, d, "", 101m, d.AddDays(1)));
+            Assert.True(ValuationRules.LikelyDuplicate("INV-001", 100m, "USD", d, "inv001", 105m, "USD", d.AddDays(3)));
+            Assert.True(ValuationRules.LikelyDuplicate("A1", 100m, "USD", d, "B2", 100m, "USD", d));
+            Assert.False(ValuationRules.LikelyDuplicate("A1", 100m, "USD", d, "B2", 101m, "USD", d));
+            Assert.False(ValuationRules.LikelyDuplicate(null, 100m, "USD", d, "", 101m, "USD", d.AddDays(1)));
         }
 
         [Fact] public void Withholding_is_a_percentage_of_the_vat_exclusive_amount()
