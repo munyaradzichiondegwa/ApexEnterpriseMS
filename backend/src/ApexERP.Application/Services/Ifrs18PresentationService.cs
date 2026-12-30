@@ -44,7 +44,10 @@ public sealed record Ifrs18BusinessActivityProfileRecord(
     Guid PreparedBy,
     DateTime PreparedAt,
     Guid? ApprovedBy,
-    DateTime? ApprovedAt);
+    DateTime? ApprovedAt,
+    string? InterestPaidCashFlowCategory = null,
+    string? InterestReceivedCashFlowCategory = null,
+    string? DividendsReceivedCashFlowCategory = null);
 
 public sealed record Ifrs18PresentationLine(string Category, decimal Amount);
 public sealed record Ifrs18AccountPresentationLine(
@@ -136,7 +139,10 @@ public sealed class Ifrs18PresentationService
         bool providesFinancingToCustomersAsMainBusinessActivity,
         string investmentActivityRationale, IReadOnlyList<string>? investmentActivityEvidenceReferences,
         string financingActivityRationale, IReadOnlyList<string>? financingActivityEvidenceReferences,
-        DateTime effectiveFrom, DateTime? effectiveTo, CancellationToken ct = default)
+        DateTime effectiveFrom, DateTime? effectiveTo, CancellationToken ct = default,
+        string? interestPaidCashFlowCategory = null,
+        string? interestReceivedCashFlowCategory = null,
+        string? dividendsReceivedCashFlowCategory = null)
     {
         if (companyId == Guid.Empty || actorId == Guid.Empty)
             throw new InvalidOperationException("A company and preparer are required.");
@@ -146,6 +152,16 @@ public sealed class Ifrs18PresentationService
             investsInAssetsAsMainBusinessActivity, "investment");
         ValidateBusinessActivityEvidence(financingActivityRationale, financingActivityEvidenceReferences,
             providesFinancingToCustomersAsMainBusinessActivity, "customer financing");
+        var cashFlowPolicyChoices = new[]
+        {
+            interestPaidCashFlowCategory, interestReceivedCashFlowCategory, dividendsReceivedCashFlowCategory
+        };
+        if (cashFlowPolicyChoices.Any(value => !string.IsNullOrWhiteSpace(value) &&
+                value is not (Ifrs18PresentationCategories.Operating or Ifrs18PresentationCategories.Investing or Ifrs18PresentationCategories.Financing)))
+            throw new InvalidOperationException("IAS 7 cash-flow policy choices must be Operating, Investing or Financing.");
+        if (!investsInAssetsAsMainBusinessActivity && !providesFinancingToCustomersAsMainBusinessActivity &&
+            cashFlowPolicyChoices.Any(value => !string.IsNullOrWhiteSpace(value)))
+            throw new InvalidOperationException("Cash-flow policy choices are only applicable when the entity has a specified main business activity.");
 
         return await _db.InTransactionAsync(async token =>
         {
@@ -161,11 +177,16 @@ public sealed class Ifrs18PresentationService
                 Guid.NewGuid(), investsInAssetsAsMainBusinessActivity, providesFinancingToCustomersAsMainBusinessActivity,
                 investmentActivityRationale.Trim(), NormalizeEvidence(investmentActivityEvidenceReferences),
                 financingActivityRationale.Trim(), NormalizeEvidence(financingActivityEvidenceReferences),
-                effectiveFrom.Date, effectiveTo?.Date, "Draft", actorId, DateTime.UtcNow, null, null);
+                effectiveFrom.Date, effectiveTo?.Date, "Draft", actorId, DateTime.UtcNow, null, null,
+                NormalizeCashFlowPolicyCategory(interestPaidCashFlowCategory),
+                NormalizeCashFlowPolicyCategory(interestReceivedCashFlowCategory),
+                NormalizeCashFlowPolicyCategory(dividendsReceivedCashFlowCategory));
             records.Add(created);
             await SaveBusinessActivityProfiles(companyId, actorId, records,
                 "Reporting.IFRS18.BusinessActivityProfile.DraftCreated",
-                new { created.Id, created.InvestsInAssetsAsMainBusinessActivity, created.ProvidesFinancingToCustomersAsMainBusinessActivity, created.EffectiveFrom, created.EffectiveTo });
+                new { created.Id, created.InvestsInAssetsAsMainBusinessActivity, created.ProvidesFinancingToCustomersAsMainBusinessActivity,
+                    created.InterestPaidCashFlowCategory, created.InterestReceivedCashFlowCategory,
+                    created.DividendsReceivedCashFlowCategory, created.EffectiveFrom, created.EffectiveTo });
             return created;
         }, ct);
     }
@@ -704,6 +725,9 @@ public sealed class Ifrs18PresentationService
         _audit.Record(companyId, actorId, eventName, "Reporting", nameof(CompanySetting), Guid.Empty, null, details);
         await _db.SaveChangesAsync();
     }
+
+    private static string? NormalizeCashFlowPolicyCategory(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static void ValidateBusinessActivityEvidence(
         string rationale, IReadOnlyList<string>? evidenceReferences, bool affirmative, string activityName)
