@@ -707,13 +707,15 @@ namespace ApexERP.Application.Services
                     Math.Abs(line.BaseCredit - Math.Round(line.Credit * exchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
         }
 
-        internal static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false)
+        internal static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal, bool requireFxAllocationNarrative = false, bool requireGrantDimension = false)
         {
             if (original.CompanyId != reversal.CompanyId || original.Status != JournalStatus.Reversed ||
                 reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
                 original.Source != reversal.Source || original.Reference != reversal.Reference ||
                 reversal.EntryDate.Date < original.EntryDate.Date ||
-                original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count)
+                original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count ||
+                (requireGrantDimension && (!original.Lines.Any(line => line.GrantId.HasValue) ||
+                    string.IsNullOrWhiteSpace(original.Reference))))
                 return false;
             var remaining = reversal.Lines.ToList();
             foreach (var source in original.Lines)
@@ -770,49 +772,8 @@ namespace ApexERP.Application.Services
                 Math.Abs(tagged.Sum(line => line.BaseDebit) - expectedBaseAmount) <= Tolerance;
         }
 
-        private static bool GrantJournalReversesExactly(JournalEntry original, JournalEntry reversal)
-        {
-            if (reversal.CompanyId != original.CompanyId ||
-                reversal.ReversalOfId != original.Id ||
-                reversal.Status != JournalStatus.Posted ||
-                original.Status != JournalStatus.Reversed ||
-                reversal.Source != original.Source ||
-                string.IsNullOrWhiteSpace(original.Reference) ||
-                !string.Equals(reversal.Reference, original.Reference, StringComparison.Ordinal))
-                return false;
-
-            if (original.Lines.Count < 2 || original.Lines.Count != reversal.Lines.Count ||
-                !original.Lines.Any(line => line.GrantId.HasValue) ||
-                !IsBalancedPostedSourceJournal(original) ||
-                !IsBalancedPostedSourceJournal(reversal))
-                return false;
-
-            // A grant reversal must reverse the complete source journal, not merely its
-            // grant-tagged subset. Otherwise balanced, untagged additions could be hidden
-            // inside an otherwise matching grant reversal.
-            var remaining = reversal.Lines.ToList();
-            foreach (var source in original.Lines)
-            {
-                var matches = remaining.Where(candidate =>
-                    candidate.GlAccountId == source.GlAccountId &&
-                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
-                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
-                    string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
-                    candidate.ExchangeRate == source.ExchangeRate &&
-                    candidate.CostCentreId == source.CostCentreId &&
-                    candidate.FundCentreId == source.FundCentreId &&
-                    candidate.GrantId == source.GrantId &&
-                    candidate.TaxCodeId == source.TaxCodeId &&
-                    candidate.ProjectId == source.ProjectId).ToList();
-                if (matches.Count != 1)
-                    return false;
-                remaining.Remove(matches[0]);
-            }
-
-            return remaining.Count == 0 &&
-                Math.Abs(reversal.Lines.Sum(line => line.Debit) - original.Lines.Sum(line => line.Credit)) <= Tolerance &&
-                Math.Abs(reversal.Lines.Sum(line => line.Credit) - original.Lines.Sum(line => line.Debit)) <= Tolerance;
-        }
+        private static bool GrantJournalReversesExactly(JournalEntry original, JournalEntry reversal) =>
+            JournalReversesExactly(original, reversal, requireGrantDimension: true);
 
         private async Task<string?> ValidatePayrollStatutoryFilingEvidenceAsync(
             Guid companyId, DateTime asOf, CancellationToken ct)
