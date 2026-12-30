@@ -1204,20 +1204,14 @@ namespace ApexERP.Application.Services
                 .ToListAsync(ct);
             var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && candidateJournalIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Status, x.EntryDate, x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var invoiceJournalById = invoiceJournals.ToDictionary(x => x.Id);
-            var cancelledInvoiceJournalIds = invoiceCandidates.Where(x => x.Status == InvoiceStatus.Cancelled)
-                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
-            var cancelledInvoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Include(x => x.Lines)
-                .Where(x => x.CompanyId == companyId && cancelledInvoiceJournalIds.Contains(x.Id))
-                .ToDictionaryAsync(x => x.Id, ct);
             var invoiceReversalJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
-                    cancelledInvoiceJournalIds.Contains(x.ReversalOfId.Value))
+                    candidateJournalIds.Contains(x.ReversalOfId.Value))
                 .ToListAsync(ct);
             var invoiceReversalsByOriginal = invoiceReversalJournals
                 .GroupBy(x => x.ReversalOfId!.Value).ToDictionary(x => x.Key, x => x.ToList());
@@ -1231,27 +1225,23 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("AP ageing requires the exact same-company AP source journal, invoice reference and invoice date.");
                 if (sourceJournal.EntryDate >= endExclusive)
                     continue; // The invoice had not yet posted at the requested reporting date.
+                var directInvoiceReversals = invoiceReversalsByOriginal.GetValueOrDefault(sourceJournal.Id) ??
+                    new List<JournalEntry>();
+                var exactInvoiceReversalLifecycle = ReconciliationService.HasExactJournalReversalLifecycle(
+                    sourceJournal, directInvoiceReversals, invoice.ReversalJournalEntryId);
                 if (invoice.Status == InvoiceStatus.Cancelled)
                 {
-                    if (!invoice.ReversalJournalEntryId.HasValue ||
-                        !invoiceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var linkedInvoiceReversals) ||
-                        linkedInvoiceReversals.Count != 1 ||
-                        linkedInvoiceReversals[0].Id != invoice.ReversalJournalEntryId.Value ||
-                        sourceJournal.Status != JournalStatus.Reversed ||
-                        linkedInvoiceReversals[0].Status != JournalStatus.Posted ||
-                        linkedInvoiceReversals[0].Source != JournalSource.AP ||
-                        linkedInvoiceReversals[0].ReversalOfId != sourceJournal.Id ||
-                        linkedInvoiceReversals[0].Reference != sourceJournal.Reference ||
-                        linkedInvoiceReversals[0].EntryDate < sourceJournal.EntryDate ||
-                        !cancelledInvoiceJournals.TryGetValue(sourceJournal.Id, out var cancelledSourceJournal) ||
-                        !ReconciliationService.JournalReversesExactly(cancelledSourceJournal, linkedInvoiceReversals[0]))
-                        throw new InvalidOperationException("A cancelled AP invoice requires its original reversed journal and exact same-company posted AP reversal journal.");
-                    if (linkedInvoiceReversals[0].EntryDate < endExclusive)
+                    if (!exactInvoiceReversalLifecycle || !invoice.ReversedAtUtc.HasValue ||
+                        directInvoiceReversals.Count != 1 ||
+                        directInvoiceReversals[0].EntryDate.Date != invoice.ReversedAtUtc.Value.Date)
+                        throw new InvalidOperationException("A cancelled AP invoice requires its original reversed journal, exact linked same-company posted reversal journal and matching effective reversal date.");
+                    if (directInvoiceReversals[0].EntryDate < endExclusive)
                         continue; // Its liability had already been reversed at the reporting date.
                 }
-                else if (sourceJournal.Status != JournalStatus.Posted)
+                else if (sourceJournal.Status != JournalStatus.Posted ||
+                    !exactInvoiceReversalLifecycle || invoice.ReversedAtUtc.HasValue)
                 {
-                    throw new InvalidOperationException("AP ageing requires an unreversed source invoice journal at the reporting date.");
+                    throw new InvalidOperationException("AP ageing requires a posted invoice journal with no reversal sibling, stale reversal pointer or reversal timestamp.");
                 }
                 invoices.Add(invoice);
             }
