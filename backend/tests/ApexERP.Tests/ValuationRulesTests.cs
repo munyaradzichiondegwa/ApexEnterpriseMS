@@ -24,4 +24,17 @@ public sealed class ValuationRulesTests
             ValuationRules.NormaliseInvoiceNo("AB"));
         Assert.Equal(string.Empty, ValuationRules.NormaliseInvoiceNo("000"));
     }
+    [Fact]
+    public void Amount_date_duplicate_heuristic_does_not_compare_raw_amounts_across_currencies()
+    {
+        var date = new DateTime(2026, 12, 20);
+
+        Assert.True(ValuationRules.LikelyDuplicate(
+            "SUP-100", 100m, "USD", date, "SUP-101", 100m, "usd", date));
+        Assert.False(ValuationRules.LikelyDuplicate(
+            "SUP-100", 100m, "USD", date, "SUP-101", 100m, "ZWG", date));
+        Assert.True(ValuationRules.LikelyDuplicate(
+            "SUP-100", 100m, "USD", date, "sup100", 900m, "ZWG", date));
+    }
+
 }
