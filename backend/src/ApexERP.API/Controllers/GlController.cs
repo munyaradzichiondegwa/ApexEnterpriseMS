@@ -156,7 +156,8 @@ namespace ApexERP.API.Controllers
                     var before = account.CashFlowCategory;
                     account.CashFlowCategory = category;
                     _audit.Record(CompanyId, UserId, "GlAccount.CashFlowCategoryChanged", "GlAccount",
-                        account.Id, new { CashFlowCategory = before }, new { CashFlowCategory = category });
+                        nameof(GlAccount), account.Id,
+                        new { CashFlowCategory = before }, new { CashFlowCategory = category });
                     await _db.SaveChangesAsync(token);
                     return Ok(account);
                 }, ct);
