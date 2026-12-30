@@ -10,8 +10,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record CreateGlAccountRequest(string Code, string Name, GlAccountType Type, string? SubType, Guid? ParentId, string? Currency, bool IsBankAccount, bool IsControlAccount, bool IsMonetary = false);
+    public record CreateGlAccountRequest(string Code, string Name, GlAccountType Type, string? SubType, Guid? ParentId, string? Currency, bool IsBankAccount, bool IsControlAccount, bool IsMonetary = false, CashFlowCategory CashFlowCategory = CashFlowCategory.NotApplicable);
     public record SetAccountMonetaryRequest(bool IsMonetary);
+    public record SetAccountCashFlowCategoryRequest(CashFlowCategory CashFlowCategory);
     public record SetAccountActiveRequest(bool IsActive);
     public record SetPostingRulesRequest(bool IsPostable, string? AllowedSources);
     public record CreateJournalLineRequest(Guid GlAccountId, decimal Debit, decimal Credit, string Currency, decimal ExchangeRate, Guid? CostCentreId, string? Narrative,
@@ -61,6 +62,20 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "An account code and name are required." });
             if (!Enum.IsDefined(typeof(GlAccountType), req.Type))
                 return BadRequest(new { error = "Select a valid chart-of-accounts type." });
+            if (!Enum.IsDefined(typeof(CashFlowCategory), req.CashFlowCategory))
+                return BadRequest(new { error = "Select a valid cash-flow classification." });
+            if (req.IsBankAccount && req.CashFlowCategory is not (CashFlowCategory.NotApplicable or CashFlowCategory.CashAndCashEquivalents))
+                return BadRequest(new { error = "Bank accounts must be classified as cash and cash equivalents." });
+            if (req.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents && req.Type != GlAccountType.Asset)
+                return BadRequest(new { error = "Cash and cash-equivalent accounts must be assets." });
+            if (req.CashFlowCategory == CashFlowCategory.InterestPaid && req.Type != GlAccountType.Expense)
+                return BadRequest(new { error = "Interest paid must be mapped to an expense account." });
+            if (req.CashFlowCategory == CashFlowCategory.InterestReceived && req.Type != GlAccountType.Income)
+                return BadRequest(new { error = "Interest received must be mapped to an income account." });
+            if (req.CashFlowCategory == CashFlowCategory.DividendsReceived && req.Type != GlAccountType.Income)
+                return BadRequest(new { error = "Dividends received must be mapped to an income account." });
+            if (req.CashFlowCategory == CashFlowCategory.DividendsPaid && req.Type is not (GlAccountType.Equity or GlAccountType.Expense))
+                return BadRequest(new { error = "Dividends paid must be mapped to an equity or expense account." });
 
             var code = req.Code.Trim();
             return await _db.InTransactionAsync<IActionResult>(async token =>
@@ -90,7 +105,8 @@ namespace ApexERP.API.Controllers
                     CompanyId = CompanyId, Code = code, Name = req.Name.Trim(), Type = req.Type,
                     SubType = req.SubType, ParentId = req.ParentId, Currency = currency,
                     IsBankAccount = req.IsBankAccount, IsControlAccount = req.IsControlAccount,
-                    IsMonetary = req.IsMonetary
+                    IsMonetary = req.IsMonetary,
+                    CashFlowCategory = req.IsBankAccount ? CashFlowCategory.CashAndCashEquivalents : req.CashFlowCategory
                 };
                 _db.GlAccounts.Add(account);
                 await _db.SaveChangesAsync(token);
@@ -100,6 +116,58 @@ namespace ApexERP.API.Controllers
 
         /// <summary>Deactivate (or reactivate) an account. A deactivated account accepts no NEW postings, but its
         /// historical activity still appears in the trial balance and statements.</summary>
+        [HttpPut("accounts/{id}/cash-flow-category")]
+        [HasPermission(Permissions.GlAccountsManage)]
+        public async Task<IActionResult> SetAccountCashFlowCategory(Guid id, SetAccountCashFlowCategoryRequest req, CancellationToken ct)
+        {
+            if (!Enum.IsDefined(typeof(CashFlowCategory), req.CashFlowCategory))
+                return BadRequest(new { error = "Select a valid cash-flow classification." });
+
+            try
+            {
+                return await _db.InTransactionAsync<IActionResult>(async token =>
+                {
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                    await _db.AcquireTransactionLockAsync($"gl-account-cash-flow:{CompanyId:N}:{id:N}", token);
+                    var account = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                        a.Id == id && a.CompanyId == CompanyId, token);
+                    if (account == null) return NotFound();
+
+                    var category = account.IsBankAccount
+                        ? CashFlowCategory.CashAndCashEquivalents : req.CashFlowCategory;
+                    if (category == CashFlowCategory.CashAndCashEquivalents && account.Type != GlAccountType.Asset)
+                        return BadRequest(new { error = "Cash and cash-equivalent accounts must be assets." });
+                    if (category == CashFlowCategory.InterestPaid && account.Type != GlAccountType.Expense)
+                        return BadRequest(new { error = "Interest paid must be mapped to an expense account." });
+                    if (category == CashFlowCategory.InterestReceived && account.Type != GlAccountType.Income)
+                        return BadRequest(new { error = "Interest received must be mapped to an income account." });
+                    if (category == CashFlowCategory.DividendsReceived && account.Type != GlAccountType.Income)
+                        return BadRequest(new { error = "Dividends received must be mapped to an income account." });
+                    if (category == CashFlowCategory.DividendsPaid && account.Type is not (GlAccountType.Equity or GlAccountType.Expense))
+                        return BadRequest(new { error = "Dividends paid must be mapped to an equity or expense account." });
+
+                    var hasPostedHistory = await (from line in _db.JournalLines
+                        join entry in _db.JournalEntries on line.JournalEntryId equals entry.Id
+                        where line.GlAccountId == id && entry.CompanyId == CompanyId &&
+                            (entry.Status == JournalStatus.Posted || entry.Status == JournalStatus.Reversed)
+                        select line.Id).AnyAsync(token);
+                    if (hasPostedHistory)
+                        return Conflict(new { error = "Cash-flow classification is immutable after posted activity; use an approved effective-dated classification change to preserve historical reporting." });
+
+                    var before = account.CashFlowCategory;
+                    account.CashFlowCategory = category;
+                    _audit.Record(CompanyId, UserId, "GlAccount.CashFlowCategoryChanged", "GlAccount",
+                        account.Id, new { CashFlowCategory = before }, new { CashFlowCategory = category });
+                    await _db.SaveChangesAsync(token);
+                    return Ok(account);
+                }, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { error = ex.Message });
+            }
+        }
+
         [HttpPut("accounts/{id}/monetary")]
         [HasPermission(Permissions.GlAccountsManage)]
         public async Task<IActionResult> SetAccountMonetary(Guid id, SetAccountMonetaryRequest req)
