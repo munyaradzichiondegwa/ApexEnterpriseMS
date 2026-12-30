@@ -450,7 +450,7 @@ public sealed class GroupFinancialStatementPackService
                 lines = selected.Select(x => (x.JournalEntryId, x.BaseDebit, x.BaseCredit)).ToList();
             }
             await ReconciliationService.EnsureSelectedJournalReversalEvidenceAsync(
-                _db.JournalEntries.IgnoreQueryFilters(), companyId,
+                _db.JournalEntries, companyId,
                 lines.Select(line => line.JournalEntryId).Distinct().ToArray(), ct,
                 $"Framework source schedule movement '{mapping.Caption}'");
             var ledgerBalance = lines.Sum(line => mapping.CreditBalance
