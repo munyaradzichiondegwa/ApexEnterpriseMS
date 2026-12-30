@@ -161,6 +161,38 @@ public sealed class JournalReversalEvidenceTests
     }
 
     [Fact]
+    public void Linked_subledger_reversal_must_match_the_only_exact_direct_reversal()
+    {
+        var (original, reversal) = Pair(false);
+        Assert.True(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, new[] { reversal }, reversal.Id));
+        Assert.False(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, new[] { reversal }, Guid.NewGuid()));
+        Assert.False(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, new[] { reversal }, null));
+
+        var extraSibling = new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = original.CompanyId, Source = original.Source,
+            Reference = original.Reference, EntryDate = original.EntryDate.AddDays(2),
+            Status = JournalStatus.Draft, ReversalOfId = original.Id
+        };
+        Assert.False(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, new[] { reversal, extraSibling }, reversal.Id));
+
+        (original, reversal) = Pair(false);
+        original.Status = JournalStatus.Posted;
+        reversal.Status = JournalStatus.Draft;
+        reversal.ReversalOfId = original.Id;
+        Assert.True(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, Array.Empty<JournalEntry>(), null));
+        Assert.False(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, Array.Empty<JournalEntry>(), Guid.NewGuid()));
+        Assert.False(ReconciliationService.HasExactJournalReversalLifecycle(
+            original, new[] { reversal }, null));
+    }
+
+    [Fact]
     public void Reversed_project_source_rejects_extra_nonposted_reversal_siblings()
     {
         var (original, reversal) = Pair(false);
