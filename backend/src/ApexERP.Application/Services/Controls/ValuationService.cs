@@ -344,7 +344,7 @@ namespace ApexERP.Application.Services
                 var item = await Db.InventoryItems.FirstAsync(i => i.Id == a.InventoryItemId && i.CompanyId == companyId, token);
                 if (a.WriteDownAmount <= 0) { a.Status = "Posted"; await Db.SaveChangesAsync(token); return a; }
                 if (item.QuantityOnHand < a.Quantity) throw new InvalidOperationException("Stock on hand has fallen below the assessed quantity; reassess.");
-                var functionalCurrency = await Db.Companies.Where(c => c.Id == companyId)
+                var functionalCurrency = await Db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId && Db.CurrentCompanyId == companyId)
                     .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency) ||
                     functionalCurrency.Trim().Length != 3 ||
