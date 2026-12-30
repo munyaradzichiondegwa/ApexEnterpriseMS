@@ -53,7 +53,7 @@ export default function GlPage() {
   const [reason, setReason] = useState("");
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [newAccount, setNewAccount] = useState({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false });
+  const [newAccount, setNewAccount] = useState({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false, cashFlowCategory: "0" });
   const [draft, setDraft] = useState({ entryDate: new Date().toISOString().slice(0, 10), description: "", reference: "", lines: [emptyLine(), emptyLine()] });
 
   function load() {
@@ -99,8 +99,8 @@ export default function GlPage() {
     e.preventDefault();
     setError(null);
     try {
-      await api.post("/gl/accounts", newAccount);
-      setNewAccount({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false });
+      await api.post("/gl/accounts", { ...newAccount, cashFlowCategory: Number(newAccount.cashFlowCategory) });
+      setNewAccount({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false, cashFlowCategory: "0" });
       load();
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -236,7 +236,7 @@ export default function GlPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 card overflow-x-auto">
             <table className="table-base">
-              <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Currency</th><th>Balance</th><th></th></tr></thead>
+              <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Currency</th><th>Cash flow class</th><th>Balance</th><th></th></tr></thead>
               <tbody>
                 {accounts.map((a) => (
                   <tr key={a.id} className={a.isActive === false ? "text-slate-400" : ""}>
@@ -244,6 +244,7 @@ export default function GlPage() {
                     <td>{a.name}{a.isActive === false && <span className="ml-2 text-xs rounded bg-slate-200 px-1.5 py-0.5">Inactive</span>}</td>
                     <td>{a.type}</td>
                     <td>{a.currency}</td>
+                    <td>{(["Not applicable", "Operating", "Investing", "Financing", "Cash and cash equivalents", "Interest paid", "Interest received", "Dividends paid", "Dividends received"] as string[])[Number(a.cashFlowCategory) || 0] || "Not applicable"}</td>
                     <td className="text-right">{Number(a.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                     <td className="text-right">
                       {can("gl.accounts.manage") && (
@@ -268,7 +269,24 @@ export default function GlPage() {
                   {["Asset", "Liability", "Equity", "Income", "Expense"].map((t) => <option key={t}>{t}</option>)}
                 </select>
               </div>
-              <div><label className="label">Currency</label><input className="input" value={newAccount.currency} onChange={(e) => setNewAccount({ ...newAccount, currency: e.target.value })} /></div>
+              <div><label className="label">Currency</label><input className="input" maxLength={3} placeholder="Company functional currency" value={newAccount.currency} onChange={(e) => setNewAccount({ ...newAccount, currency: e.target.value.toUpperCase() })} /></div>
+              <div>
+                <label className="label">Cash flow classification</label>
+                <select className="input" value={newAccount.cashFlowCategory} onChange={(e) => setNewAccount({ ...newAccount, cashFlowCategory: e.target.value })}>
+                  <option value="0">Not applicable / unclassified</option>
+                  <option value="1">Operating</option>
+                  <option value="2">Investing</option>
+                  <option value="3">Financing</option>
+                  <option value="4">Cash and cash equivalents</option>
+                  <option value="5">Interest paid</option>
+                  <option value="6">Interest received</option>
+                  <option value="7">Dividends paid</option>
+                  <option value="8">Dividends received</option>
+                </select>
+                <p className="text-xs text-slate-500 mt-1">Interest and dividend natures are classified under IAS 7 using the approved IFRS 18 business-activity policy where applicable.</p>
+              </div>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newAccount.isBankAccount} onChange={(e) => setNewAccount({ ...newAccount, isBankAccount: e.target.checked })} /> Bank / cash account</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newAccount.isControlAccount} onChange={(e) => setNewAccount({ ...newAccount, isControlAccount: e.target.checked })} /> Control account</label>
               <button className="btn-primary w-full">Add Account</button>
             </form>
           )}
