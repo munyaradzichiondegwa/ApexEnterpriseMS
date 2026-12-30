@@ -33,7 +33,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_SupplierFinanceArrangements", x => x.Id);
-                    table.ForeignKey("FK_SupplierFinanceArrangements_Companies_CompanyId", x => x.CompanyId, "Companies", "Id", onDelete: ReferentialAction.Restrict);
+                    
                 });
 
             migrationBuilder.CreateTable(
@@ -55,9 +55,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_SupplierFinanceLiabilities", x => x.Id);
-                    table.ForeignKey("FK_SupplierFinanceLiabilities_Arrangements", x => x.ArrangementId, "SupplierFinanceArrangements", "Id", onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey("FK_SupplierFinanceLiabilities_ApInvoices", x => x.ApInvoiceId, "ApInvoices", "Id", onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey("FK_SupplierFinanceLiabilities_Companies", x => x.CompanyId, "Companies", "Id", onDelete: ReferentialAction.Restrict);
+                    
                 });
 
             migrationBuilder.CreateTable(
@@ -79,9 +77,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_SupplierFinanceProviderPayments", x => x.Id);
-                    table.ForeignKey("FK_SupplierFinanceProviderPayments_Liabilities", x => x.SupplierFinanceLiabilityId, "SupplierFinanceLiabilities", "Id", onDelete: ReferentialAction.Restrict);
-                    table.ForeignKey("FK_SupplierFinanceProviderPayments_Companies", x => x.CompanyId, "Companies", "Id", onDelete: ReferentialAction.Restrict);
-                    table.CheckConstraint("CK_SupplierFinanceProviderPayments_Amount", "\"Amount\" > 0");
+                    
                 });
 
             migrationBuilder.CreateIndex("IX_SupplierFinanceArrangements_CompanyId", "SupplierFinanceArrangements", "CompanyId");

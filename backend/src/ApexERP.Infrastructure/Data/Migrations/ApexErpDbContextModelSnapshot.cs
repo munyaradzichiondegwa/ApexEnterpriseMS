@@ -8526,7 +8526,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
-                    b.Property<string?>("SecurityAndGuarantees")
+                    b.Property<string>("SecurityAndGuarantees")
                         .HasColumnType("text");
 
                     b.Property<string>("TermsAndConditions")
@@ -8558,7 +8558,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime>("EntityPaymentDueDate")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<string?>("EvidenceReference")
+                    b.Property<string>("EvidenceReference")
                         .HasColumnType("text");
 
                     b.Property<string>("StatementOfFinancialPositionLineItem")
@@ -8570,8 +8570,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
+                    b.HasIndex("ArrangementId");
+                    b.HasIndex("ApInvoiceId");
                     b.HasIndex("CompanyId", "ApInvoiceId").IsUnique();
-                    b.HasIndex("CompanyId", "ArrangementId").IsUnique();
+                    b.HasIndex("CompanyId", "ArrangementId");
                     b.ToTable("SupplierFinanceLiabilities");
                 });
 
@@ -8585,7 +8587,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("uuid");
 
-                    b.Property<string?>("EvidenceReference")
+                    b.Property<string>("EvidenceReference")
                         .HasColumnType("text");
 
                     b.Property<DateTime>("PaymentDate")
@@ -8603,8 +8605,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
+                    b.HasIndex("SupplierFinanceLiabilityId");
                     b.HasIndex("CompanyId", "SupplierFinanceLiabilityId", "ProviderReference").IsUnique();
-                    b.ToTable("SupplierFinanceProviderPayments");
+                    b.ToTable("SupplierFinanceProviderPayments", t => t.HasCheckConstraint("CK_SupplierFinanceProviderPayments_Amount", "\"Amount\" > 0"));
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.Supplier", b =>
