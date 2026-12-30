@@ -85,12 +85,18 @@ public static class CompanyAccountingConfigurationGuard
                 db.FixedAssetComponentAllocations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.Projects.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id && x.Budget != 0m) ||
                 db.ProjectResourcePlans.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                // Timesheet bill rates are monetary project actuals with no independent
+                // currency field; they use the company's functional-currency basis.
+                db.Timesheets.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id && x.BillRate.HasValue) ||
                 db.ProjectMilestones.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ProjectMilestoneBillings.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ProjectMilestoneCredits.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ProjectCloseouts.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.SalesQuotes.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.SalesOrders.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                // Tender bid prices have no separate currency column and therefore retain
+                // the company's functional-currency basis used when the bid was submitted.
+                db.TenderBids.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.CustomerReturns.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.WorkOrders.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ManufacturingWorkCentres.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
