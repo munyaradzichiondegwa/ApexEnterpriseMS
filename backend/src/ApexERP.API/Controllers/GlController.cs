@@ -151,7 +151,7 @@ namespace ApexERP.API.Controllers
                             (entry.Status == JournalStatus.Posted || entry.Status == JournalStatus.Reversed)
                         select line.Id).AnyAsync(token);
                     if (hasPostedHistory)
-                        return Conflict(new { error = "Cash-flow classification is immutable after posted activity; use an approved effective-dated classification change to preserve historical reporting." });
+                        return Conflict(new { error = "Cash-flow classification is immutable after posted activity; this endpoint cannot overwrite historical classification." });
 
                     var before = account.CashFlowCategory;
                     account.CashFlowCategory = category;
