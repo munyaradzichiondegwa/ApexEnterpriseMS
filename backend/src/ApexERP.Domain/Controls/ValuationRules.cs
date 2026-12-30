@@ -47,8 +47,46 @@ namespace ApexERP.Domain.Controls
             limit <= 0m /* 0 = no limit configured */ || openBalance + newAmount <= Math.Max(limit, activeOverride ?? 0m);
 
         /// <summary>Normalises a supplier invoice number so INV-001, inv 001 and "INV001" collide (spec 16 duplicate detection).</summary>
-        public static string NormaliseInvoiceNo(string? no) =>
-            new string((no ?? "").Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray()).TrimStart('0');
+        public static string NormaliseInvoiceNo(string? no)
+        {
+            var compact = new string((no ?? string.Empty)
+                .Where(char.IsLetterOrDigit)
+                .Select(char.ToUpperInvariant)
+                .ToArray());
+            if (compact.Length == 0 || compact.All(character => character == '0'))
+                return string.Empty;
+
+            // Remove leading zeroes from each numeric segment, not just from the
+            // beginning of the whole identifier: INV-0007 and INV7 are the same
+            // supplier document, while A000B remains distinct from AB.
+            var normalized = new System.Text.StringBuilder(compact.Length);
+            for (var index = 0; index < compact.Length;)
+            {
+                if (!char.IsDigit(compact[index]))
+                {
+                    normalized.Append(compact[index]);
+                    index++;
+                    continue;
+                }
+
+                var end = index;
+                while (end < compact.Length && char.IsDigit(compact[end]))
+                    end++;
+
+                var significantStart = index;
+                while (significantStart < end && compact[significantStart] == '0')
+                    significantStart++;
+
+                if (significantStart < end)
+                    normalized.Append(compact, significantStart, end - significantStart);
+                else if (index > 0)
+                    normalized.Append('0');
+
+                index = end;
+            }
+
+            return normalized.ToString();
+        }
 
         public static bool LikelyDuplicate(string? noA, decimal amountA, DateTime dateA, string? noB, decimal amountB, DateTime dateB)
         {
