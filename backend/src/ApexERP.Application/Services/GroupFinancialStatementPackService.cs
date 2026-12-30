@@ -1188,7 +1188,9 @@ public sealed class GroupFinancialStatementPackService
             ("INCOME-TAX", "Current and deferred income tax", false, "Assess under the entity's applicable tax framework"),
             ("EMPLOYEE-BENEFITS", "Employee benefit obligations", false, "Assess defined benefit and other employee obligations"),
             ("SEGMENTS", "Operating or service segments", false, "Assess the applicable framework's segment disclosure requirements"),
-            ("CASH-RESTRICTIONS", "Restricted and unavailable cash", false, "Assess restrictions, pledges and access limitations"),
+            ("CASH-COMPONENTS", "Cash and cash-equivalent components, eligibility and statement reconciliation", true, "Required: assess cash-equivalent eligibility, reconcile cash components to the statement of financial position and cash-flow statement, and retain the supporting account/instrument schedule"),
+            ("CASH-RESTRICTIONS", "Restricted and unavailable cash", true, "IAS 7 requires disclosure of significant cash and cash-equivalent balances unavailable for use by the group; record the amounts and reasons or an evidenced confirmation that none exist"),
+            ("IAS-7-SUPPLIER-FINANCE", "Supplier-finance arrangements, carrying amounts, provider payments and non-cash movements", true, "IFRS entities: assess IAS 7.44F–44H terms, opening/closing carrying amounts, provider-settled supplier amounts, due-date ranges and non-cash changes"),
             ("INVENTORY", "Inventory valuation and write-downs", false, "Assess inventory balances and net realisable value"),
             ("PPE", "Property, plant and equipment movements", false, "Assess material asset classes and measurement bases"),
             ("PAAB-ADOPTION-REGISTER", "Zimbabwe PAAB adoption and local pronouncement precedence", false, "Required for Zimbabwe entities; record the effective local instrument and any applicable Gazette pronouncements"),
@@ -1365,6 +1367,12 @@ public sealed class GroupFinancialStatementPackService
                 return (ControlledCount("employee-benefits"), ControlledStatus("employee-benefits"));
             case "FAIR-VALUE":
                 return (ControlledCount("fair-value"), ControlledStatus("fair-value"));
+            case "CASH-COMPONENTS":
+                return (0, "No approved, effective-dated cash-equivalent eligibility and cash-component reconciliation register is linked to this note. Assess maturity, convertibility, value risk and the statement-of-financial-position reconciliation.");
+            case "CASH-RESTRICTIONS":
+                return (0, "No structured restriction register is linked to this note. Management must disclose significant unavailable balances and reasons, or record an evidenced confirmation that none exist.");
+            case "IAS-7-SUPPLIER-FINANCE":
+                return (notes.SupplierFinanceArrangements.Count, notes.SupplierFinanceDisclosureStatus);
             case "PPE":
             case "IPSAS-45-PPE":
                 return (notes.PropertyPlantEquipment.Count,
