@@ -255,12 +255,15 @@ namespace ApexERP.API.Controllers
                     (x.Liability.EntityPaymentDueDate.Date - x.Invoice.InvoiceDate.Date).Days).ToArray();
                 var openingCarrying = group.Sum(x => opening.GetValueOrDefault(x.Invoice.InvoiceNo));
                 var closingCarrying = group.Sum(x => closing.GetValueOrDefault(x.Invoice.InvoiceNo));
-                var paidAtOpening = group.Where(x => providerPayments.Any(p =>
-                        p.SupplierFinanceLiabilityId == x.Liability.Id && p.PaymentDate.Date <= openingDate))
-                    .Sum(x => opening.GetValueOrDefault(x.Invoice.InvoiceNo));
-                var paidAtClosing = group.Where(x => providerPayments.Any(p =>
-                        p.SupplierFinanceLiabilityId == x.Liability.Id && p.PaymentDate.Date <= periodEnd.Date))
-                    .Sum(x => closing.GetValueOrDefault(x.Invoice.InvoiceNo));
+                // A provider may pay only part of an invoice. Never report the entire
+                // outstanding invoice as provider-paid merely because one payment exists.
+                decimal ProviderPaidAt(DateTime date, Dictionary<string, decimal> balances) =>
+                    group.Sum(x => Math.Min(
+                        Math.Max(0m, balances.GetValueOrDefault(x.Invoice.InvoiceNo)),
+                        providerPayments.Where(p => p.SupplierFinanceLiabilityId == x.Liability.Id &&
+                            p.PaymentDate.Date <= date.Date).Sum(p => p.Amount)));
+                var paidAtOpening = ProviderPaidAt(openingDate, opening);
+                var paidAtClosing = ProviderPaidAt(periodEnd.Date, closing);
                 return new
                 {
                     first.Arrangement.Id, first.Arrangement.ArrangementReference, first.Arrangement.FinanceProviderName,
