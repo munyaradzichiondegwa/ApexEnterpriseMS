@@ -169,7 +169,7 @@ public sealed class CashFlowStatementIntegrationTests
         var journals = new Dictionary<Guid, CashFlowStatementService.DepreciationJournalEvidence>
         {
             [postedId] = new(date, JournalSource.Assets, JournalStatus.Posted, null, false),
-            [reversedId] = new(date, JournalSource.Assets, JournalStatus.Reversed, date, true),
+            [reversedId] = new(date, JournalSource.Assets, JournalStatus.Reversed, date, true, true),
             [wrongSourceId] = new(date, JournalSource.Manual, JournalStatus.Posted, null, false)
         };
 
