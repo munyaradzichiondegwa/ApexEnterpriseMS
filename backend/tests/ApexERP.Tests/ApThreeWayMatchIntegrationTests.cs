@@ -416,5 +416,43 @@ namespace ApexERP.Tests
             Assert.Empty(await settlement.ApPayments.ToListAsync());
         }
 
+        [PostgresFact]
+        public async Task AP_supplier_invoice_duplicate_identity_is_serialized_across_concurrent_requests()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            var invoiceDate = new DateTime(2026, 12, 20);
+
+            async Task<(ApInvoice? Invoice, string? Error)> Create(string supplierInvoiceNo)
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                try
+                {
+                    var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                        invoiceDate, "USD", 1m,
+                        new[] { new ApInvoiceLineRequest("Consulting", 1m, 25m, null, f.ExpenseAccountId) },
+                        supplierInvoiceNo: supplierInvoiceNo);
+                    return (invoice, null);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return (null, ex.Message);
+                }
+            }
+
+            // These identifiers normalize to the same supplier-document identity.
+            var results = await Task.WhenAll(Create("SUP-001/2026"), Create("sup0012026"));
+            Assert.Single(results.Where(x => x.Invoice != null));
+            var rejected = Assert.Single(results.Where(x => x.Error != null));
+            Assert.Contains("already been captured", rejected.Error!, StringComparison.OrdinalIgnoreCase);
+
+            await using var verify = db.NewContext(f.CompanyId);
+            var persisted = await verify.ApInvoices.Where(x =>
+                x.CompanyId == f.CompanyId && x.SupplierId == f.SupplierId &&
+                x.SupplierInvoiceNo != null).ToListAsync();
+            Assert.Single(persisted);
+        }
+
     }
 }
