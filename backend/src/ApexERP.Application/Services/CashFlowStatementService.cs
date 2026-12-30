@@ -673,8 +673,7 @@ namespace ApexERP.Application.Services
 
                 var profile = segment?.BusinessActivityProfile;
                 if (segment == null || profile == null ||
-                    !string.Equals(profile.Status, "Approved", StringComparison.OrdinalIgnoreCase) ||
-                    !string.Equals(segment.BusinessActivityProfileStatus, "Approved", StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(profile.Status, "Approved", StringComparison.OrdinalIgnoreCase))
                 {
                     AddException(groupAccounts,
                         "requires an independently approved IFRS 18 main-business-activity profile covering the cash-flow date");
