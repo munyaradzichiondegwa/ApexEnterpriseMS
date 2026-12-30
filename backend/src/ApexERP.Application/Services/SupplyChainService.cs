@@ -713,10 +713,10 @@ namespace ApexERP.Application.Services
             bool HasPostedReversal(Guid? originalId) =>
                 originalId.HasValue &&
                 journalById.TryGetValue(originalId.Value, out var original) &&
-                original.Status == JournalStatus.Reversed &&
+                original.Status == ApexERP.Domain.Common.JournalStatus.Reversed &&
                 reversalsByOriginal.TryGetValue(originalId.Value, out var reversals) &&
                 reversals.Count == 1 &&
-                reversals[0].Status == JournalStatus.Posted &&
+                reversals[0].Status == ApexERP.Domain.Common.JournalStatus.Posted &&
                 ReconciliationService.JournalReversesExactly(original, reversals[0]);
 
             var purchaseOrderLineAmount = po.Lines.Sum(x => x.LineTotal);
