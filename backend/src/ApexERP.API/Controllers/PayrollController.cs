@@ -176,8 +176,9 @@ namespace ApexERP.API.Controllers
                 var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
                     .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
                 var currency = JournalValidator.NormaliseCurrency(
-                    string.IsNullOrWhiteSpace(e.Currency) ? companyCurrency : e.Currency)
-                    ?? throw new InvalidOperationException("A valid employee or company functional currency is required.");
+                    string.IsNullOrWhiteSpace(e.Currency) ? companyCurrency : e.Currency);
+                if (currency == null)
+                    return BadRequest(new { error = "A valid employee or company functional currency is required." });
                 var employeeNo = e.EmployeeNo.Trim();
                 if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeNo == employeeNo, token))
                     return Conflict(new { error = "The employee number already exists in this company." });
