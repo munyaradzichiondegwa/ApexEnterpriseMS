@@ -4517,6 +4517,9 @@ namespace ApexERP.Application.Services
                 // allocation is being added to the same cash source.
                 await _db.AcquireTransactionLockAsync(
                     $"public-sector-budget-actual-source:{companyId:N}:{sourceKind}:{sourceRecordId:N}", token);
+                if (sourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+                    await _db.AcquireTransactionLockAsync(
+                        $"ipsas24-cashbook-transfer-row:{companyId:N}:{sourceRecordId:N}", token);
 
             var version = await _db.PublicSectorBudgetVersions.FirstOrDefaultAsync(x =>
                 x.Id == budgetVersionId && x.CompanyId == companyId &&
