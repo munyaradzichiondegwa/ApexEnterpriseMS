@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
 export default function GrantsPage() {
+  const { user } = useAuth();
   const [tab, setTab] = useState<"grants" | "beneficiaries" | "oversight">("grants");
   const [grants, setGrants] = useState<any[]>([]);
   const [beneficiaries, setBeneficiaries] = useState<any[]>([]);
@@ -28,7 +30,7 @@ export default function GrantsPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [newGrant, setNewGrant] = useState({
-    grantNo: "", title: "", donorCustomerId: "", awardAmount: 0, currency: "",
+    grantNo: "", title: "", donorCustomerId: "", awardAmount: 0, currency: user?.functionalCurrency ?? "",
     startDate: "", endDate: "", indirectCostRatePct: 10, restrictionsJson: "{}", enforceRestriction: true,
   });
   const [newBeneficiary, setNewBeneficiary] = useState({ name: "", idNo: "", location: "", gender: "", vulnerabilityCategory: "" });
@@ -40,6 +42,10 @@ export default function GrantsPage() {
     api.get("/gl/cost-centres").then((r) => setCostCentres(r.data.filter((x:any)=>x.isActive))).catch(() => setCostCentres([]));
   }
   useEffect(load, []);
+  useEffect(() => {
+    if (!newGrant.currency && user?.functionalCurrency)
+      setNewGrant(current => ({ ...current, currency: user.functionalCurrency! }));
+  }, [newGrant.currency, user?.functionalCurrency]);
 
   async function createGrant(e: React.FormEvent) {
     e.preventDefault();
