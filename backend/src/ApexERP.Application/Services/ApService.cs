@@ -233,8 +233,8 @@ namespace ApexERP.Application.Services
                     i.Status != InvoiceStatus.Cancelled).ToListAsync(token);
                 var concurrentDuplicate = supplierInvoices.FirstOrDefault(i =>
                     ApexERP.Domain.Controls.ValuationRules.LikelyDuplicate(
-                        i.SupplierInvoiceNo, i.Total, i.InvoiceDate,
-                        supplierInvoiceNo, total, invoiceDate));
+                        i.SupplierInvoiceNo, i.Total, i.Currency, i.InvoiceDate,
+                        supplierInvoiceNo, total, currency, invoiceDate));
                 if (concurrentDuplicate != null)
                 {
                     var duplicateNumber = normalizedSupplierInvoiceNo != null &&
