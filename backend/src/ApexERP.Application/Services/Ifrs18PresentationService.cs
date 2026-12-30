@@ -786,7 +786,12 @@ public sealed class Ifrs18PresentationService
 
     private async Task<List<Ias7CashFlowPolicyRecord>> ReadIas7CashFlowPolicies(Guid companyId, CancellationToken ct)
     {
-        var setting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
+        // Group reporting reads each member's independently approved policy while
+        // retaining the explicit company predicate and the caller's RLS scope.
+        var settings = _db.AllowCrossTenant
+            ? _db.CompanySettings.IgnoreQueryFilters()
+            : _db.CompanySettings.AsQueryable();
+        var setting = await settings.AsNoTracking().FirstOrDefaultAsync(
             x => x.CompanyId == companyId && x.Key == Ias7CashFlowPolicySettingsKey, ct);
         if (setting == null) return new List<Ias7CashFlowPolicyRecord>();
         return JsonSerializer.Deserialize<List<Ias7CashFlowPolicyRecord>>(setting.Value, JsonOptions)
