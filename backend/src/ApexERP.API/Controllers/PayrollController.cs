@@ -555,13 +555,16 @@ namespace ApexERP.API.Controllers
                     batch.AuthenticatedBy.HasValue && batch.AuthenticatedAt.HasValue &&
                     batch.AuthenticationEvidenceReference != null && batch.AuthenticationEvidenceReference != "" &&
                     journal.Status == JournalStatus.Posted && !journal.ReversalOfId.HasValue &&
+                    !_db.JournalEntries.Any(reversal =>
+                        reversal.CompanyId == CompanyId && reversal.ReversalOfId == journal.Id) &&
                     (journal.Source == JournalSource.Bank || journal.Source == JournalSource.Manual) &&
                     journal.Reference == expectedJournalReference &&
                     journal.EntryDate.Date == transaction.TransactionDate.Date &&
                     statementLine.TransactionDate.Date == transaction.TransactionDate.Date &&
                     statementLine.Debit == transaction.Debit && statementLine.Credit == transaction.Credit &&
-                    statementLine.Reference != null && transaction.Reference != null &&
-                    statementLine.Reference.Trim() == transaction.Reference.Trim() &&
+                    statementLine.Reference is { } statementReference &&
+                    transaction.Reference is { } transactionReference &&
+                    string.Equals(statementReference.Trim(), transactionReference.Trim(), StringComparison.Ordinal) &&
                     statementLine.Currency == account.Currency &&
                     account.Currency == snapshot.Currency &&
                     transaction.TransactionDate >= batch.PeriodStart &&
@@ -572,7 +575,7 @@ namespace ApexERP.API.Controllers
                 select new
                 {
                     transaction.Id, transaction.BankAccountId, BankAccountName = account.Name,
-                    account.Currency, transaction.TransactionDate, Amount = transaction.Credit,
+                    account.Currency, transaction.TransactionDate, Amount = transaction.Debit,
                     transaction.Reference
                 }).ToListAsync(ct);
 
