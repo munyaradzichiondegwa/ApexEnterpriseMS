@@ -1042,6 +1042,31 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
     }
 
     [PostgresFact]
+    public async Task AP_invoice_reversal_cannot_be_backdated_before_a_linked_supplier_credit_note_reversal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db, InvoiceStatus.Posted);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var ap = Ap(ctx);
+
+        var note = Assert.Single(await ap.CreateSupplierCreditNotesFromReturnAsync(
+            f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 10)));
+        await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
+        await ap.ReverseSupplierCreditNoteAsync(f.CompanyId, note.Id,
+            new DateTime(2026, 12, 13), Guid.NewGuid(), "Reverse supplier credit note before invoice correction");
+
+        var chronologyError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ap.ReverseInvoiceAsync(f.CompanyId, f.ApInvoiceId, new DateTime(2026, 12, 12),
+                "Backdated source invoice reversal", Guid.NewGuid()));
+        Assert.Contains("cannot precede the reversal date", chronologyError.Message, StringComparison.OrdinalIgnoreCase);
+
+        var reversedInvoice = await ap.ReverseInvoiceAsync(f.CompanyId, f.ApInvoiceId,
+            new DateTime(2026, 12, 14), "Reverse source invoice after credit note reversal", Guid.NewGuid());
+        Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
+        Assert.Equal(new DateTime(2026, 12, 14), reversedInvoice.ReversedAtUtc!.Value.Date);
+    }
+
+    [PostgresFact]
     public async Task Supplier_credit_creation_accepts_partially_settled_source_invoice()
     {
         await using var db = await TestDb.CreateAsync();
