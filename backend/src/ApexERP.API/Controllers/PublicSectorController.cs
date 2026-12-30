@@ -2468,7 +2468,7 @@ namespace ApexERP.API.Controllers
                 !string.IsNullOrWhiteSpace(selectedJurisdiction?.CountryCode) && _frameworkProfiles != null)
             {
                 var effectiveStandards = await _frameworkProfiles.GetEffectiveStandardsAsync(
-                    CompanyId, selectedJurisdiction.CountryCode, "IFRS", version.PeriodStart.Date, ct);
+                    CompanyId, selectedJurisdiction!.CountryCode!, "IFRS", version.PeriodStart.Date, ct);
                 requiresIfrs18 = effectiveStandards.Any(x =>
                     string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase));
             }
@@ -2477,7 +2477,7 @@ namespace ApexERP.API.Controllers
                     CompanyId, version.PeriodStart.Date, version.PeriodEnd.AddTicks(-1), ct)
                 : null;
             var ias7Policies = _ifrs18Presentation != null && !requiresIfrs18 &&
-                reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL"
+                (reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL")
                 ? await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct)
                 : Array.Empty<Ias7CashFlowPolicyRecord>();
             // CashFlowStatementService uses an inclusive period end; pass the final
