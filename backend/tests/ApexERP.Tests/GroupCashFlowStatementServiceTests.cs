@@ -135,7 +135,7 @@ public sealed class GroupCashFlowStatementServiceTests
         Assert.Contains(original.Id, valid);
         Assert.Contains(reversal.Id, valid);
 
-        reversal.Lines[0].BaseCredit = 99m;
+        reversal.Lines.First().BaseCredit = 99m;
         var forged = GroupCashFlowStatementService.ResolveKnownDepreciationJournalIds(
             new[] { original, reversal }, new[] { original.Id },
             new DateTime(2026, 4, 1), new DateTime(2026, 5, 1));
