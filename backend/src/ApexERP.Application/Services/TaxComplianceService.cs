@@ -452,6 +452,7 @@ namespace ApexERP.Application.Services
                 var validReversal = ReconciliationService.HasExactJournalReversalLifecycle(
                     original, invoiceReversalRows, invoice.ReversalJournalEntryId) &&
                     original.Status == JournalStatus.Reversed &&
+                    invoice.Status == InvoiceStatus.Cancelled &&
                     invoice.ReversedAtUtc.HasValue && invoiceReversalRows.Count == 1 &&
                     invoiceReversalRows[0].EntryDate.Date == invoice.ReversedAtUtc.Value.Date;
                 var hasAnyReversalEvidence = invoice.ReversalJournalEntryId.HasValue ||
