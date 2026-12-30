@@ -48,6 +48,8 @@ public static class CompanyAccountingConfigurationGuard
                 // Project budgets are denominated in the company's functional-currency measurement basis.
                 db.Projects.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id && x.Budget > 0m) ||
                 db.MaterialityConfigurations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ApprovalDelegations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id && x.MaxAmount.HasValue) ||
+                db.ApprovalMatrixTiers.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.PrepaymentSchedules.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.RevenueContracts.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ImpairmentAssessments.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
