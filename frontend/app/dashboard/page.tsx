@@ -22,7 +22,7 @@ function isPermissionDenied(result: PromiseSettledResult<unknown>): boolean {
 }
 
 function DashboardContent() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const canReadFinancial = can("reports.financial.read");
   const [balanceSheet, setBalanceSheet] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
@@ -83,7 +83,7 @@ function DashboardContent() {
     return () => { active = false; };
   }, [canReadFinancial]);
 
-  const fmt = (n: number | undefined) => (n ?? 0).toLocaleString(undefined, { style: "currency", currency: "USD" });
+  const fmt = (n: number | undefined) => fmtMoney(n ?? 0, user?.functionalCurrency);
 
   return (
     <>
@@ -201,10 +201,10 @@ function ExecutiveDashboard({ exec, error, controlsOnly, can }: { exec: any; err
 
       <h3 className="font-semibold mb-2">Financial position</h3>
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4">
-        <Stat label="Cash at bank" value={fmtMoney(f.cash)} /><Stat label="Receivables" value={fmtMoney(f.receivables)} hint={f.daysSalesOutstanding != null ? `${f.daysSalesOutstanding} days sales outstanding` : undefined} />
-        <Stat label="Payables" value={fmtMoney(f.payables)} hint={f.daysPayablesOutstanding != null ? `${f.daysPayablesOutstanding} days payables outstanding` : undefined} />
-        <Stat label="Net working capital" value={fmtMoney(f.netWorkingCapital)} tone={f.netWorkingCapital < 0 ? "bad" : "good"} />
-        <Stat label="VAT payable this month" value={fmtMoney(k.vatOutputThisMonth - k.vatInputThisMonth)} hint={`Withholding tax this month ${fmtMoney(k.withholdingThisMonth)}`} />
+        <Stat label="Cash at bank" value={fmtMoney(f.cash, user?.functionalCurrency)} /><Stat label="Receivables" value={fmtMoney(f.receivables, user?.functionalCurrency)} hint={f.daysSalesOutstanding != null ? `${f.daysSalesOutstanding} days sales outstanding` : undefined} />
+        <Stat label="Payables" value={fmtMoney(f.payables, user?.functionalCurrency)} hint={f.daysPayablesOutstanding != null ? `${f.daysPayablesOutstanding} days payables outstanding` : undefined} />
+        <Stat label="Net working capital" value={fmtMoney(f.netWorkingCapital, user?.functionalCurrency)} tone={f.netWorkingCapital < 0 ? "bad" : "good"} />
+        <Stat label="VAT payable this month" value={fmtMoney(k.vatOutputThisMonth - k.vatInputThisMonth, user?.functionalCurrency)} hint={`Withholding tax this month ${fmtMoney(k.withholdingThisMonth, user?.functionalCurrency)}`} />
       </div>
       <DashboardCharts financial={f} />
 
@@ -212,8 +212,8 @@ function ExecutiveDashboard({ exec, error, controlsOnly, can }: { exec: any; err
         {([...(can("ar.read") ? [["Receivables ageing", f.receivablesAgeing, "/ar"] as const] : []), ...(can("ap.read") ? [["Payables ageing", f.payablesAgeing, "/ap"] as const] : [])]).map(([title, a, href]) => (
           <Section key={title} title={title}>
             <DataTable caption={title} rowKey={(r) => r.label} rows={ageingRows("Outstanding", a as Ageing)} columns={[
-              { header: "Current", align: "right", cell: (r) => fmtMoney(r.current) }, { header: "1-30", align: "right", cell: (r) => fmtMoney(r.days1to30) }, { header: "31-60", align: "right", cell: (r) => fmtMoney(r.days31to60) },
-              { header: "61-90", align: "right", cell: (r) => fmtMoney(r.days61to90) }, { header: "Over 90", align: "right", cell: (r) => fmtMoney(r.over90) }]} />
+              { header: "Current", align: "right", cell: (r) => fmtMoney(r.current, user?.functionalCurrency) }, { header: "1-30", align: "right", cell: (r) => fmtMoney(r.days1to30, user?.functionalCurrency) }, { header: "31-60", align: "right", cell: (r) => fmtMoney(r.days31to60, user?.functionalCurrency) },
+              { header: "61-90", align: "right", cell: (r) => fmtMoney(r.days61to90, user?.functionalCurrency) }, { header: "Over 90", align: "right", cell: (r) => fmtMoney(r.over90, user?.functionalCurrency) }]} />
             <Link className="text-sm text-brand-700 underline" href={href}>Open controls</Link>
           </Section>))}
       </div>
