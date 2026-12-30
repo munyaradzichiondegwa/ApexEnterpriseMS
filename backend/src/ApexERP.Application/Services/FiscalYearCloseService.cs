@@ -354,6 +354,15 @@ public sealed class FiscalYearCloseService
         if (asOfDate.Date != fiscalStart.Date)
             throw new InvalidOperationException($"Opening-balance verification requires the first day of the fiscal year ({fiscalStart:yyyy-MM-dd}).");
 
+        var openingJournalIds = await _db.JournalEntries
+            .Where(journal => journal.CompanyId == companyId && journal.EntryDate < fiscalStart &&
+                (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed))
+            .Select(journal => journal.Id).ToListAsync(ct);
+        using var crossTenant = _db.CrossTenantScope();
+        await ReconciliationService.EnsureSelectedJournalReversalEvidenceAsync(
+            _db.JournalEntries, companyId, openingJournalIds, ct,
+            "Fiscal-year opening-balance continuity");
+
         var rows = await (from line in _db.JournalLines
                           join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                           join account in _db.GlAccounts on line.GlAccountId equals account.Id
