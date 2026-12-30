@@ -233,7 +233,8 @@ namespace ApexERP.Application.Services
                     try
                     {
                         var evidence = await GroupFinancialStatementPackService.ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
-                            _db, _frameworkRules, companyId, periodStart.Date, periodEnd.Date, ct);
+                            _db, _frameworkRules, companyId, periodStart.Date, periodEnd.Date, ct,
+                            expectedFrameworkCode: reportingFrameworkCode);
                         incomeTaxCashMovements.AddRange(evidence.Movements);
                         taxControlAccountIds.UnionWith(evidence.TaxControlAccountIds);
                         incomeTaxCashControlLineIds.UnionWith(evidence.Movements.Select(x => x.TaxControlLineId));
