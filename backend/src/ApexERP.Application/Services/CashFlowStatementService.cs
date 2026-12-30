@@ -239,7 +239,8 @@ namespace ApexERP.Application.Services
                         incomeTaxCashMovements.AddRange(evidence.Movements);
                         taxControlAccountIds.UnionWith(evidence.TaxControlAccountIds);
                         foreach (var movement in evidence.Movements)
-                            incomeTaxCashControlCategories.Add(movement.TaxControlLineId, movement.ActivityCategory);
+                            if (!incomeTaxCashControlCategories.TryAdd(movement.TaxControlLineId, movement.ActivityCategory))
+                                throw new InvalidOperationException("A tax-control journal line is mapped to more than one cash-flow activity.");
                     }
                     catch (InvalidOperationException ex)
                     {

@@ -192,7 +192,9 @@ public sealed class GroupCashFlowStatementService
                         if (!incomeTaxMovementsByJournal.TryGetValue(key, out var items))
                             incomeTaxMovementsByJournal[key] = items = new List<IncomeTaxCashFlowMovement>();
                         items.Add(movement);
-                        incomeTaxControlLineCategories.Add((movement.CompanyId, movement.TaxControlLineId), movement.ActivityCategory);
+                        if (!incomeTaxControlLineCategories.TryAdd(
+                                (movement.CompanyId, movement.TaxControlLineId), movement.ActivityCategory))
+                            throw new InvalidOperationException("A group tax-control journal line is mapped to more than one cash-flow activity.");
                     }
                 }
                 catch (InvalidOperationException ex)
