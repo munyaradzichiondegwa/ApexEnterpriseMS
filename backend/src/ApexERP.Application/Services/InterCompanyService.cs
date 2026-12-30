@@ -79,6 +79,8 @@ namespace ApexERP.Application.Services
                 var mirrorSupplier = await _db.Suppliers.IgnoreQueryFilters()
                     .FirstOrDefaultAsync(s => s.CompanyId == toCompanyId && s.LinkedCompanyId == fromCompanyId, token)
                     ?? throw new InvalidOperationException("Target company has no Supplier record linked back to the sending company. Create one first.");
+                if (!mirrorSupplier.IsActive)
+                    throw new InvalidOperationException("The linked inter-company supplier is inactive.");
                 if (!mirrorSupplier.ApAccountId.HasValue)
                     throw new InvalidOperationException("The linked inter-company supplier must have an explicit AP control account; the expense account cannot be reused as the payable control.");
 
@@ -128,10 +130,10 @@ namespace ApexERP.Application.Services
                     new(receiverExpenseAccount.Id, mirrorInvoice.Subtotal, 0m, mirrorInvoice.Currency,
                         mirrorExchangeRate, null, "Inter-company mirror expense/clearing"),
                     new(supplierApAccount.Id, 0m, mirrorInvoice.Subtotal, mirrorInvoice.Currency,
-                        mirrorExchangeRate, null, $"Inter-company: {mirrorInvoice.InvoiceNo}")
+                        mirrorExchangeRate, null, $"AP: {mirrorInvoice.InvoiceNo}")
                 };
                 var je = await _gl.PostAsync(toCompanyId, invoice.InvoiceDate, JournalSource.AP,
-                    $"Inter-company mirror of {invoice.InvoiceNo}", invoice.InvoiceNo, glLines, token);
+                    $"Inter-company mirror of {invoice.InvoiceNo}", mirrorInvoice.InvoiceNo, glLines, token);
                 mirrorInvoice.JournalEntryId = je.Id;
                 mirrorInvoice.Status = InvoiceStatus.Posted;
 
