@@ -110,6 +110,8 @@ namespace ApexERP.Application.Services
         {
             return await _db.InTransactionAsync(async token =>
             {
+                // Global lock order: company accounting configuration before module/document locks.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // Serialize the existence check and version-number allocation. Two concurrent
                 // submissions must not both create the original version or allocate the same revision.
                 await _db.AcquireTransactionLockAsync(
@@ -3663,6 +3665,9 @@ namespace ApexERP.Application.Services
 
             return await _db.InTransactionAsync(async token =>
             {
+                // Company currency configuration must not change while a functional-currency
+                // commitment is being measured and added to the encumbrance ledger.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{fundCentreId:N}", token);
                 // Serialise commitment creation with PO cancellation and commitment adjustments.
                 await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
