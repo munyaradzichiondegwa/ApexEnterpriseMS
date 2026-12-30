@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record CreateGlAccountRequest(string Code, string Name, GlAccountType Type, string? SubType, Guid? ParentId, string Currency, bool IsBankAccount, bool IsControlAccount, bool IsMonetary = false);
+    public record CreateGlAccountRequest(string Code, string Name, GlAccountType Type, string? SubType, Guid? ParentId, string? Currency, bool IsBankAccount, bool IsControlAccount, bool IsMonetary = false);
     public record SetAccountMonetaryRequest(bool IsMonetary);
     public record SetAccountActiveRequest(bool IsActive);
     public record SetPostingRulesRequest(bool IsPostable, string? AllowedSources);
@@ -55,42 +55,47 @@ namespace ApexERP.API.Controllers
 
         [HttpPost("accounts")]
         [HasPermission(Permissions.GlAccountsManage)]
-        public async Task<IActionResult> CreateAccount(CreateGlAccountRequest req)
+        public async Task<IActionResult> CreateAccount(CreateGlAccountRequest req, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(req.Code) || string.IsNullOrWhiteSpace(req.Name))
                 return BadRequest(new { error = "An account code and name are required." });
             if (!Enum.IsDefined(typeof(GlAccountType), req.Type))
                 return BadRequest(new { error = "Select a valid chart-of-accounts type." });
-            var currency = JournalValidator.NormaliseCurrency(req.Currency);
-            if (currency == null) return BadRequest(new { error = "Account currency must be a valid three-letter currency code." });
 
             var code = req.Code.Trim();
-            if (await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.Code == code))
-                return Conflict(new { error = $"Account code {code} already exists." });
-            if (req.ParentId.HasValue)
+            return await _db.InTransactionAsync<IActionResult>(async token =>
             {
-                var parent = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == req.ParentId.Value && a.CompanyId == CompanyId);
-                if (parent == null) return BadRequest(new { error = "The parent account must belong to the selected company." });
-                if (parent.Type != req.Type) return BadRequest(new { error = "A child account must use the same account type as its parent." });
-                if (!parent.IsActive || parent.IsPostable) return BadRequest(new { error = "A child account must be grouped beneath an active, non-postable header account." });
-            }
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync($"gl-account-code:{CompanyId:N}:{code.ToUpperInvariant()}", token);
+                var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
+                    .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var currency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(req.Currency) ? companyCurrency : req.Currency);
+                if (currency == null)
+                    return BadRequest(new { error = "Account currency must be a valid three-letter company-functional or explicitly selected currency code." });
 
-            var account = new GlAccount
-            {
-                CompanyId = CompanyId,
-                Code = code,
-                Name = req.Name.Trim(),
-                Type = req.Type,
-                SubType = req.SubType,
-                ParentId = req.ParentId,
-                Currency = currency,
-                IsBankAccount = req.IsBankAccount,
-                IsControlAccount = req.IsControlAccount,
-                IsMonetary = req.IsMonetary
-            };
-            _db.GlAccounts.Add(account);
-            await _db.SaveChangesAsync();
-            return CreatedAtAction(nameof(GetAccounts), new { id = account.Id }, account);
+                if (await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.Code == code, token))
+                    return Conflict(new { error = $"Account code {code} already exists." });
+                if (req.ParentId.HasValue)
+                {
+                    var parent = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                        a.Id == req.ParentId.Value && a.CompanyId == CompanyId, token);
+                    if (parent == null) return BadRequest(new { error = "The parent account must belong to the selected company." });
+                    if (parent.Type != req.Type) return BadRequest(new { error = "A child account must use the same account type as its parent." });
+                    if (!parent.IsActive || parent.IsPostable) return BadRequest(new { error = "A child account must be grouped beneath an active, non-postable header account." });
+                }
+
+                var account = new GlAccount
+                {
+                    CompanyId = CompanyId, Code = code, Name = req.Name.Trim(), Type = req.Type,
+                    SubType = req.SubType, ParentId = req.ParentId, Currency = currency,
+                    IsBankAccount = req.IsBankAccount, IsControlAccount = req.IsControlAccount,
+                    IsMonetary = req.IsMonetary
+                };
+                _db.GlAccounts.Add(account);
+                await _db.SaveChangesAsync(token);
+                return CreatedAtAction(nameof(GetAccounts), new { id = account.Id }, account);
+            }, ct);
         }
 
         /// <summary>Deactivate (or reactivate) an account. A deactivated account accepts no NEW postings, but its
