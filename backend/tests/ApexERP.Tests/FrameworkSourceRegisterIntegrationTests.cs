@@ -188,9 +188,8 @@ public sealed class FrameworkSourceRegisterIntegrationTests
             new[] { new LeaseMaturityBucket("year 1", 10m) });
         var payload = System.Text.Json.JsonSerializer.SerializeToElement(schedule,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
-        var service = new GroupFinancialStatementPackService(context, null!, null!, null!);
         var validator = typeof(GroupFinancialStatementPackService).GetMethod(
-            "RequireScheduleMovementLedgerBalancesAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            "RequireScheduleMovementLedgerBalancesAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
         Assert.NotNull(validator);
 
         var rateValidator = typeof(GroupFinancialStatementPackService).GetMethod(
@@ -198,8 +197,8 @@ public sealed class FrameworkSourceRegisterIntegrationTests
         Assert.NotNull(rateValidator);
         rateValidator!.Invoke(null, new object[] { "leases", payload, basis, start, end });
 
-        var validTask = Assert.IsAssignableFrom<Task>(validator!.Invoke(service,
-            new object[] { company, start, end, "leases", payload, basis, CancellationToken.None }));
+        var validTask = Assert.IsAssignableFrom<Task>(validator!.Invoke(null,
+            new object[] { context, company, start, end, "leases", payload, basis, CancellationToken.None }));
         await validTask;
 
         var foreignBasis = basis with
@@ -209,8 +208,8 @@ public sealed class FrameworkSourceRegisterIntegrationTests
                     ? mapping with { AccountIds = new[] { otherLiabilityId } }
                     : mapping).ToArray()
         };
-        var foreignTask = Assert.IsAssignableFrom<Task>(validator.Invoke(service,
-            new object[] { company, start, end, "leases", payload, foreignBasis, CancellationToken.None }));
+        var foreignTask = Assert.IsAssignableFrom<Task>(validator.Invoke(null,
+            new object[] { context, company, start, end, "leases", payload, foreignBasis, CancellationToken.None }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => foreignTask);
 
         var missingLineBasis = basis with
@@ -220,8 +219,8 @@ public sealed class FrameworkSourceRegisterIntegrationTests
                     ? mapping with { JournalLineIds = new[] { Guid.NewGuid() } }
                     : mapping).ToArray()
         };
-        var missingLineTask = Assert.IsAssignableFrom<Task>(validator.Invoke(service,
-            new object[] { company, start, end, "leases", payload, missingLineBasis, CancellationToken.None }));
+        var missingLineTask = Assert.IsAssignableFrom<Task>(validator.Invoke(null,
+            new object[] { context, company, start, end, "leases", payload, missingLineBasis, CancellationToken.None }));
         await Assert.ThrowsAsync<InvalidOperationException>(() => missingLineTask);
     }
 
