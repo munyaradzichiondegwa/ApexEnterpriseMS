@@ -447,11 +447,52 @@ public sealed class GroupFinancialStatementPackService
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
                         line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
-                    .Select(line => new { line.Id, line.JournalEntryId, line.BaseDebit, line.BaseCredit })
                     .ToListAsync(ct);
                 if (selected.Count != lineIds.Length || selected.Select(x => x.Id).Distinct().Count() != lineIds.Length)
                     throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' references a missing, foreign-company, unposted or out-of-period journal line.");
-                lines = selected.Select(x => (x.JournalEntryId, x.BaseDebit, x.BaseCredit)).ToList();
+                var selectedJournalIds = selected.Select(line => line.JournalEntryId).Distinct().ToArray();
+                var roots = await db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(journal => selectedJournalIds.Contains(journal.Id))
+                    .Select(journal => journal.ReversalOfId ?? journal.Id)
+                    .Distinct().ToArrayAsync(ct);
+                var lifecycle = await db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Include(journal => journal.Lines)
+                    .Where(journal => journal.CompanyId == companyId &&
+                        (roots.Contains(journal.Id) ||
+                         (journal.ReversalOfId.HasValue && roots.Contains(journal.ReversalOfId.Value))))
+                    .ToListAsync(ct);
+                var expanded = selected.ToDictionary(line => line.Id);
+                foreach (var selectedLine in selected)
+                {
+                    var selectedJournal = lifecycle.SingleOrDefault(journal => journal.Id == selectedLine.JournalEntryId)
+                        ?? throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' has no resolved journal lifecycle.");
+                    var rootId = selectedJournal.ReversalOfId ?? selectedJournal.Id;
+                    var original = lifecycle.SingleOrDefault(journal => journal.Id == rootId)
+                        ?? throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' has no original journal for its reversal.");
+                    var reversal = lifecycle.SingleOrDefault(journal => journal.ReversalOfId == rootId);
+                    if (reversal == null) continue;
+                    var counterpartJournal = selectedJournal.Id == original.Id ? reversal : original;
+                    var counterparts = counterpartJournal.Lines.Where(line =>
+                        line.GlAccountId == selectedLine.GlAccountId &&
+                        line.Debit == (selectedJournal.Id == original.Id ? selectedLine.Credit : selectedLine.Debit) &&
+                        line.Credit == (selectedJournal.Id == original.Id ? selectedLine.Debit : selectedLine.Credit) &&
+                        line.BaseDebit == (selectedJournal.Id == original.Id ? selectedLine.BaseCredit : selectedLine.BaseDebit) &&
+                        line.BaseCredit == (selectedJournal.Id == original.Id ? selectedLine.BaseDebit : selectedLine.BaseCredit) &&
+                        string.Equals(line.Currency, selectedLine.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        line.ExchangeRate == selectedLine.ExchangeRate &&
+                        line.CostCentreId == selectedLine.CostCentreId &&
+                        line.FundCentreId == selectedLine.FundCentreId &&
+                        line.GrantId == selectedLine.GrantId &&
+                        line.TaxCodeId == selectedLine.TaxCodeId &&
+                        line.ProjectId == selectedLine.ProjectId).ToArray();
+                    if (counterparts.Length != 1)
+                        throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' cannot resolve one exact reversal counterpart for journal line {selectedLine.Id}.");
+                    var counterpart = counterparts[0];
+                    if (counterpartJournal.EntryDate >= start && counterpartJournal.EntryDate < endExclusive)
+                        expanded.TryAdd(counterpart.Id, counterpart);
+                }
+                lines = expanded.Values.Select(line =>
+                    (line.JournalEntryId, line.BaseDebit, line.BaseCredit)).ToList();
             }
             await ReconciliationService.EnsureSelectedJournalReversalEvidenceAsync(
                 db.JournalEntries, companyId,
