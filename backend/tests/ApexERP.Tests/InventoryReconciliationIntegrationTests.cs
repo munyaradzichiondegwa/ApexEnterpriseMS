@@ -503,7 +503,7 @@ public sealed class InventoryReconciliationIntegrationTests
         var assessment = await service.AssessAsync(companyId, itemId, date,
             estimatedSellingPrice: 4m, costsToSell: 0m, kind: "NrvWriteDown",
             writeOffQuantity: null, reason: "NRV is below cost",
-            writeDownExpenseAccountId: expenseAccountId, userId);
+            writeDownExpenseAccountId: expenseAccountId, userId: userId);
         assessment.Status = "Approved";
         assessment.ApprovedBy = Guid.NewGuid();
         await context.SaveChangesAsync();
