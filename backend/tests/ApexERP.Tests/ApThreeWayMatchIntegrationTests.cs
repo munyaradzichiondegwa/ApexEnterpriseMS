@@ -480,28 +480,37 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
-        public async Task AP_invoice_creation_flags_same_supplier_amount_and_date_as_a_likely_duplicate()
+        public async Task AP_invoice_creation_serializes_same_supplier_amount_date_duplicates_with_different_invoice_numbers()
         {
             await using var db = await TestDb.CreateAsync();
             var f = await SeedAsync(db, duplicateItemLines: false);
             var invoiceDate = new DateTime(2026, 12, 20);
 
-            await using (var firstContext = db.NewContext(f.CompanyId))
+            async Task<(ApInvoice? Invoice, string? Error)> Create(string supplierInvoiceNo, decimal unitCost)
             {
-                var (ap, _) = Services(firstContext);
-                await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId, invoiceDate, "USD", 1m,
-                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 45m, null, f.ExpenseAccountId) },
-                    supplierInvoiceNo: "SUP-100");
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                try
+                {
+                    var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId, invoiceDate, "USD", 1m,
+                        new[] { new ApInvoiceLineRequest("Consulting", 1m, unitCost, null, f.ExpenseAccountId) },
+                        supplierInvoiceNo: supplierInvoiceNo);
+                    return (invoice, null);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return (null, ex.Message);
+                }
             }
 
-            await using var secondContext = db.NewContext(f.CompanyId);
-            var (secondAp, _) = Services(secondContext);
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                secondAp.CreateInvoiceAsync(f.CompanyId, f.SupplierId, invoiceDate, "USD", 1m,
-                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 45m, null, f.ExpenseAccountId) },
-                    supplierInvoiceNo: "SUP-101"));
-            Assert.Contains("appears to duplicate", error.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.Single(await secondContext.ApInvoices.Where(x =>
+            // Numerically equal decimal values with different scales must share the same lock key.
+            var results = await Task.WhenAll(Create("SUP-100", 45m), Create("SUP-101", 45.00m));
+            Assert.Single(results.Where(x => x.Invoice != null));
+            var rejected = Assert.Single(results.Where(x => x.Error != null));
+            Assert.Contains("appears to duplicate", rejected.Error!, StringComparison.OrdinalIgnoreCase);
+
+            await using var verify = db.NewContext(f.CompanyId);
+            Assert.Single(await verify.ApInvoices.Where(x =>
                 x.CompanyId == f.CompanyId && x.SupplierId == f.SupplierId).ToListAsync());
         }
 
