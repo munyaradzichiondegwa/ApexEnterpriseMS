@@ -327,7 +327,7 @@ namespace ApexERP.Tests
 
             var targetCompany = new Company
             {
-                TenantId = tenantId, Name = "Subsidiary", BaseCurrency = "USD", FunctionalCurrency = "USD"
+                TenantId = tenantId, Name = "Subsidiary", BaseCurrency = "USD", FunctionalCurrency = "ZWG"
             };
             var targetRole = new Role
             {
@@ -345,6 +345,7 @@ namespace ApexERP.Tests
             await ctx.SaveChangesAsync();
 
             var switched = await auth.IssueTokensForCompanyAsync(user.Id, targetCompany.Id, "127.0.0.1");
+            Assert.Equal("ZWG", switched.FunctionalCurrency);
             var jwt = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(switched.AccessToken);
             Assert.Equal(targetCompany.Id.ToString(), jwt.Claims.Single(x => x.Type == "company_id").Value);
             Assert.Equal(targetRole.Id.ToString(), jwt.Claims.Single(x => x.Type == "role_id").Value);
