@@ -59,6 +59,13 @@ namespace ApexERP.Tests
                 new GlAccount { Id = apId, CompanyId = companyId, Code = "2100", Name = "AP Control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = vatId, CompanyId = companyId, Code = "1400", Name = "VAT Input", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = whtId, CompanyId = companyId, Code = "2200", Name = "WHT Payable", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            ctx.TaxAccountMappings.Add(new TaxAccountMapping
+            {
+                CompanyId = companyId, TaxType = TaxType.WHT, Purpose = "AP-WHT-PAYABLE",
+                GlAccountId = whtId, VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1),
+                Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
+                SubmittedAt = new DateTime(2026, 1, 1), ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1)
+            });
             ctx.InventoryItems.Add(new InventoryItem
             {
                 Id = itemId, CompanyId = companyId, Sku = "MATCH-ITEM",
