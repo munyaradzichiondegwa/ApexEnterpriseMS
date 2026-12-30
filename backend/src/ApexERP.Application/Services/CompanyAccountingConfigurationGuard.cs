@@ -24,6 +24,7 @@ public static class CompanyAccountingConfigurationGuard
         return await db.Companies.IgnoreQueryFilters().AnyAsync(company =>
             company.Id == companyId && (
                 db.JournalEntries.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.GlAccounts.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id && x.CurrentBalance != 0m) ||
                 db.ApInvoices.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ArInvoices.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
                 db.ApPayments.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
