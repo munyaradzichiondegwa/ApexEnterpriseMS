@@ -156,7 +156,11 @@ namespace ApexERP.Application.Services
             var payrollJournal = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                 .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
                     x.Id == payrollRun.JournalEntryId.Value, ct);
-            if (payrollJournal == null || payrollJournal.Source != JournalSource.Payroll ||
+            var hasPayrollReversalSibling = payrollJournal != null &&
+                await _db.JournalEntries.AsNoTracking().AnyAsync(x =>
+                    x.CompanyId == companyId && x.ReversalOfId == payrollJournal.Id, ct);
+            if (payrollJournal == null || hasPayrollReversalSibling ||
+                payrollJournal.Source != JournalSource.Payroll ||
                 payrollJournal.Status != JournalStatus.Posted || payrollJournal.ReversalOfId.HasValue ||
                 payrollJournal.EntryDate.Year != payrollRun.PeriodYear ||
                 payrollJournal.EntryDate.Month != payrollRun.PeriodMonth ||
