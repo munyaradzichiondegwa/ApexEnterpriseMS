@@ -62,12 +62,15 @@ namespace ApexERP.Application.Services
             {
                 var previous = orderedBands[index - 1];
                 if (!previous.UpperBound.HasValue ||
-                    orderedBands[index].LowerBound != previous.UpperBound.Value + 0.01m)
+                    orderedBands[index].LowerBound <= previous.UpperBound.Value)
                     throw new InvalidOperationException(
-                        $"The active {currency} PAYE band schedule has a gap or overlap between {previous.LowerBound} and {orderedBands[index].LowerBound}.");
+                        $"The active {currency} PAYE band schedule contains overlapping or unbounded intermediate bands.");
             }
 
             var band = orderedBands.LastOrDefault(b => monthlyGross >= b.LowerBound) ?? orderedBands.First();
+            if (band.UpperBound.HasValue && monthlyGross > band.UpperBound.Value)
+                throw new InvalidOperationException(
+                    $"The active {currency} PAYE band schedule has no bracket covering gross pay of {monthlyGross}. Correct the tax table before calculating payroll.");
             var paye = (monthlyGross * band.Rate) - band.Deduct;
             return Math.Max(0m, Math.Round(paye, 6));
         }
