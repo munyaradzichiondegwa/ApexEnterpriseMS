@@ -120,7 +120,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         Assert.Empty(await verify.RevenueContracts.Where(x => x.CompanyId == companyId).ToListAsync());
     }
     [PostgresFact]
-    public async Task Accrual_prepayment_and_revenue_contract_default_to_functional_currency_and_reject_unmeasured_foreign_currency()
+    public async Task Accrual_prepayment_and_revenue_contract_default_to_functional_currency_and_accept_foreign_currency_with_dated_rates()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
@@ -145,6 +145,12 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
             {
                 Id = customerId, CompanyId = companyId, Code = "SCHEDULE-CUSTOMER",
                 Name = "Schedule customer", Currency = "ZWG", IsActive = true
+            });
+            seed.ExchangeRates.Add(new ExchangeRate
+            {
+                CompanyId = companyId, FromCurrency = "USD", ToCurrency = "ZWG",
+                RateDate = date, Rate = 26m, RateSource = "Schedule transaction-date rate",
+                SourceReference = "SCHEDULE-FX-2026-12-20"
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "ZWG", IsActive = true, IsPostable = true },
@@ -177,19 +183,16 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
         Assert.Equal("ZWG", prepayment.Currency);
         Assert.Equal("ZWG", contract.Currency);
 
-        var foreignAccrual = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            accruals.CreateAsync(companyId, "Unsupported USD accrual", 100m, "USD",
-                date, expenseId, liabilityId, null, false, null, userId));
-        var foreignPrepayment = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            prepayments.CreateAsync(companyId, "Unsupported USD prepayment", 100m, "USD",
-                date, 12, prepaidAssetId, expenseId, null, null, userId));
-        var foreignRevenue = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            revenue.CreateContractAsync(companyId, "SCHEDULE-USD-001", customerId, date, null,
-                100m, "USD", receivableId, contractLiabilityId, null,
-                new[] { new ObligationRequest("Support", 100m, "PointInTime", date, null, incomeId) }, userId));
-        Assert.Contains("company functional currency", foreignAccrual.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("company functional currency", foreignPrepayment.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("company functional currency", foreignRevenue.Message, StringComparison.OrdinalIgnoreCase);
+        var foreignAccrual = await accruals.CreateAsync(companyId, "USD accrual with dated FX", 100m, "USD",
+            date, expenseId, liabilityId, null, false, null, userId);
+        var foreignPrepayment = await prepayments.CreateAsync(companyId, "USD prepayment with dated FX", 120m, "USD",
+            date, 12, prepaidAssetId, expenseId, null, null, userId);
+        var foreignRevenue = await revenue.CreateContractAsync(companyId, "SCHEDULE-USD-001", customerId, date, null,
+            100m, "USD", receivableId, contractLiabilityId, null,
+            new[] { new ObligationRequest("Support", 100m, "PointInTime", date, null, incomeId) }, userId);
+        Assert.Equal("USD", foreignAccrual.Currency);
+        Assert.Equal("USD", foreignPrepayment.Currency);
+        Assert.Equal("USD", foreignRevenue.Currency);
     }
 
 }
