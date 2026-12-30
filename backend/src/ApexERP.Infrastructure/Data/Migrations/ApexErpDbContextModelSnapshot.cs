@@ -7089,9 +7089,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.Property<string>("Currency")
                         .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("text")
-                        .HasDefaultValue("USD");
+                        .HasColumnType("text");
 
                     b.Property<int>("PeriodMonth")
                         .HasColumnType("integer");
