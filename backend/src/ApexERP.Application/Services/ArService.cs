@@ -509,11 +509,16 @@ namespace ApexERP.Application.Services
                 .Select(x => new { x.Id, x.Status, x.EntryDate, x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var invoiceJournalById = invoiceJournals.ToDictionary(x => x.Id);
+            var reversedInvoiceJournalIds = invoiceJournals
+                .Where(x => x.Status == JournalStatus.Reversed).Select(x => x.Id).ToArray();
+            var reversedInvoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && reversedInvoiceJournalIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
             var invoiceReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     candidateJournalIds.Contains(x.ReversalOfId.Value))
-                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Id, x.Status, x.EntryDate,
-                    x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var invoiceReversalsByOriginal = invoiceReversals.GroupBy(x => x.OriginalId)
                 .ToDictionary(x => x.Key, x => x.ToList());
@@ -537,7 +542,9 @@ namespace ApexERP.Application.Services
                         reversalRows[0].Source != JournalSource.AR ||
                         reversalRows[0].ReversalOfId != sourceJournal.Id ||
                         reversalRows[0].Reference != sourceJournal.Reference ||
-                        reversalRows[0].EntryDate < sourceJournal.EntryDate)
+                        reversalRows[0].EntryDate < sourceJournal.EntryDate ||
+                        !reversedInvoiceJournals.TryGetValue(sourceJournal.Id, out var reversedInvoiceJournal) ||
+                        !ReconciliationService.JournalReversesExactly(reversedInvoiceJournal, reversalRows[0]))
                         throw new InvalidOperationException("A reversed AR invoice requires its exact same-company posted reversal journal.");
                     if (reversalRows[0].EntryDate < endExclusive)
                         continue; // The receivable had already been reversed at the reporting date.
@@ -571,11 +578,16 @@ namespace ApexERP.Application.Services
             if (allocationCounts.Any(x => rawAllocationRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
                 throw new InvalidOperationException("AR ageing is blocked by receipt allocations without valid same-company receipt journals.");
             var receiptJournalIds = rawAllocationRows.Select(x => x.JournalId).Distinct().ToArray();
+            var reversedReceiptJournalIds = rawAllocationRows
+                .Where(x => x.JournalStatus == JournalStatus.Reversed).Select(x => x.JournalId).Distinct().ToArray();
+            var reversedReceiptJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && reversedReceiptJournalIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
             var receiptReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     receiptJournalIds.Contains(x.ReversalOfId.Value))
-                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Status, x.EntryDate,
-                    x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var receiptReversalsByOriginal = receiptReversals.GroupBy(x => x.OriginalId)
                 .ToDictionary(x => x.Key, x => x.ToList());
@@ -590,7 +602,9 @@ namespace ApexERP.Application.Services
                          reversal[0].Source != JournalSource.AR ||
                          reversal[0].ReversalOfId != x.JournalId ||
                          reversal[0].Reference != x.ReceiptNo ||
-                         reversal[0].EntryDate < x.EntryDate)) ||
+                         reversal[0].EntryDate < x.EntryDate ||
+                          !reversedReceiptJournals.TryGetValue(x.JournalId, out var reversedReceiptJournal) ||
+                          !ReconciliationService.JournalReversesExactly(reversedReceiptJournal, reversal[0]))) ||
                     (x.JournalStatus == JournalStatus.Posted && receiptReversalsByOriginal.ContainsKey(x.JournalId))))
                 throw new InvalidOperationException("AR ageing is blocked by receipt allocations with an invalid or incomplete receipt-reversal journal history.");
             var allocationRows = rawAllocationRows.Select(x => new
@@ -620,11 +634,16 @@ namespace ApexERP.Application.Services
             if (creditNoteCounts.Any(x => rawCreditNoteRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
                 throw new InvalidOperationException("Posted AR credit notes without valid same-company source journals prevent historical ageing.");
             var creditNoteJournalIds = rawCreditNoteRows.Select(x => x.JournalId).Distinct().ToArray();
+            var reversedCreditNoteJournalIds = rawCreditNoteRows
+                .Where(x => x.JournalStatus == JournalStatus.Reversed).Select(x => x.JournalId).Distinct().ToArray();
+            var reversedCreditNoteJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && reversedCreditNoteJournalIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
             var creditNoteReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     creditNoteJournalIds.Contains(x.ReversalOfId.Value))
-                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Status, x.EntryDate,
-                    x.Source, x.Reference, x.ReversalOfId })
                 .ToListAsync(ct);
             var creditNoteReversalsByOriginal = creditNoteReversals.GroupBy(x => x.OriginalId)
                 .ToDictionary(x => x.Key, x => x.ToList());
@@ -639,7 +658,9 @@ namespace ApexERP.Application.Services
                          reversal[0].Source != JournalSource.AR ||
                          reversal[0].ReversalOfId != x.JournalId ||
                          reversal[0].Reference != x.CreditNoteNo ||
-                         reversal[0].EntryDate < x.EntryDate)) ||
+                         reversal[0].EntryDate < x.EntryDate ||
+                          !reversedCreditNoteJournals.TryGetValue(x.JournalId, out var reversedCreditNoteJournal) ||
+                          !ReconciliationService.JournalReversesExactly(reversedCreditNoteJournal, reversal[0]))) ||
                     (x.JournalStatus == JournalStatus.Posted && creditNoteReversalsByOriginal.ContainsKey(x.JournalId))))
                 throw new InvalidOperationException("AR ageing is blocked by credit notes with an invalid or incomplete source-journal reversal history.");
             var creditNoteRows = rawCreditNoteRows.Select(x => new
