@@ -503,8 +503,8 @@ namespace ApexERP.Application.Services
             Guid preparedBy, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(name) || dueDate == default || amount <= 0m ||
-                string.IsNullOrWhiteSpace(currency) || exchangeRate <= 0m || preparedBy == Guid.Empty)
-                throw new InvalidOperationException("A milestone name, due date, positive amount, currency, exchange rate and preparer are required.");
+                exchangeRate <= 0m || preparedBy == Guid.Empty)
+                throw new InvalidOperationException("A milestone name, due date, positive amount, exchange rate and preparer are required; currency defaults to the company functional currency.");
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
