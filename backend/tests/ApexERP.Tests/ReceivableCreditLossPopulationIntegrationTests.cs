@@ -92,13 +92,14 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             var partialReceiptId = Guid.NewGuid(); var partialReceiptJournalId = Guid.NewGuid();
             var paidReceiptId = Guid.NewGuid(); var paidReceiptJournalId = Guid.NewGuid();
             var reversedReceiptId = Guid.NewGuid(); var reversedReceiptJournalId = Guid.NewGuid();
+            var reversedReceiptReversalJournalId = Guid.NewGuid();
             journals.Add(MakeJournal(partialReceiptJournalId, "ECL-R-01", "ECL-RCPT-PARTIAL", beforeCutoff,
                 JournalStatus.Posted, null, bankId, arControlId, 60m));
             journals.Add(MakeJournal(paidReceiptJournalId, "ECL-R-02", "ECL-RCPT-PAID", afterCutoff,
                 JournalStatus.Posted, null, bankId, arControlId, 80m));
             journals.Add(MakeJournal(reversedReceiptJournalId, "ECL-R-03", "ECL-RCPT-REVERSAL", beforeCutoff,
                 JournalStatus.Reversed, null, bankId, arControlId, 30m));
-            journals.Add(MakeJournal(Guid.NewGuid(), "ECL-R-03-R", "ECL-RCPT-REVERSAL", afterCutoff,
+            journals.Add(MakeJournal(reversedReceiptReversalJournalId, "ECL-R-03-R", "ECL-RCPT-REVERSAL", afterCutoff,
                 JournalStatus.Posted, reversedReceiptJournalId, arControlId, bankId, 30m));
 
             seed.ArReceipts.AddRange(
@@ -139,5 +140,22 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             ecl.Exposures.Select(x => x.Exposure).OrderBy(x => x).ToArray());
         Assert.Equal(340m, ecl.Exposures.Sum(x => x.Exposure));
         Assert.Equal(340m, ageing.Sum(x => x.Total));
+
+        await using (var tamper = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var reversal = await tamper.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == reversedReceiptReversalJournalId);
+            reversal.Lines.First().Credit = 1m;
+            await tamper.SaveChangesAsync();
+        }
+
+        await using var verificationContext = db.NewContext(companyId, tenantId: tenantId);
+        var verificationNotes = new NotesToFinancialStatementsService(
+            verificationContext, new ArService(verificationContext,
+                new GlPostingService(verificationContext, new AuditService(verificationContext), new JournalControlOptions())),
+            new ApService(verificationContext,
+                new GlPostingService(verificationContext, new AuditService(verificationContext), new JournalControlOptions())));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            verificationNotes.GetReceivableCreditLossPopulationAsync(companyId, Guid.NewGuid(), asOf));
     }
 }
