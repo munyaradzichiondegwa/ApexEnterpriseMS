@@ -459,7 +459,7 @@ public sealed class CashFlowStatementIntegrationTests
                 new GlAccount { Id = interestPaidId, CompanyId = companyId, Code = "6101", Name = "Interest paid", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.InterestPaid },
                 new GlAccount { Id = interestReceivedId, CompanyId = companyId, Code = "4101", Name = "Interest received", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.InterestReceived },
                 new GlAccount { Id = dividendsPaidId, CompanyId = companyId, Code = "3101", Name = "Dividends paid", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.DividendsPaid },
-                new GlAccount { Id = dividendsReceivedId, CompanyId = companyId, Code = "4102", Name = "Dividends received", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived));
+                new GlAccount { Id = dividendsReceivedId, CompanyId = companyId, Code = "4102", Name = "Dividends received", Type = GlAccountType.Income, CashFlowCategory = CashFlowCategory.DividendsReceived });
             seed.BankAccounts.Add(new BankAccount
             {
                 CompanyId = companyId, Name = "Operating Bank", AccountNo = "IAS7-001",
