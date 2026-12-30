@@ -1,7 +1,11 @@
+using System.Security.Claims;
+using ApexERP.API.Controllers;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -1116,6 +1120,85 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
 
         await using var verify = db.NewContext(companyId);
         Assert.Empty(await verify.SalesOrders.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Project_budget_capture_reads_manager_only_after_company_configuration_lock_is_acquired()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Project budget configuration-lock company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "project-lock-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project",
+                LastName = "Manager", IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var blocker = db.NewContext(companyId);
+        await using var held = await blocker.Database.BeginTransactionAsync();
+        await blocker.AcquireCompanyAccountingConfigurationLockAsync(companyId);
+
+        async Task<IActionResult> Create()
+        {
+            await using var context = db.NewContext(companyId, actorId);
+            var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+            var controller = new ProjectsController(context, new ProjectService(context, gl,
+                new ArService(context, gl)), new AuditService(context));
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("sub", actorId.ToString())
+                    }, "integration-test"))
+                }
+            };
+            return await controller.CreateProject(new Project
+            {
+                ProjectNo = "PRJ-CONFIG-LOCK-001",
+                Name = "Project budget lock test",
+                ManagerId = managerId,
+                StartDate = new DateTime(2026, 12, 20),
+                Budget = 1000m
+            }, CancellationToken.None);
+        }
+
+        var create = Create();
+        await Task.Delay(150);
+        Assert.False(create.IsCompleted,
+            "Project budget capture must wait for the shared company-accounting-configuration lock before reading its manager.");
+
+        await using (var deactivate = db.NewContext(companyId))
+        {
+            var manager = await deactivate.Users.SingleAsync(x => x.Id == managerId);
+            manager.IsActive = false;
+            await deactivate.SaveChangesAsync();
+        }
+
+        await held.CommitAsync();
+        var result = await create;
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Contains("manager must be an active user", badRequest.Value!.ToString(),
+            StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Empty(await verify.Projects.Where(x => x.CompanyId == companyId).ToListAsync());
     }
 
 }
