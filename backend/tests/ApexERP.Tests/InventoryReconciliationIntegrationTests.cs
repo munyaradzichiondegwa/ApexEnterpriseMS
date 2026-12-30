@@ -418,6 +418,12 @@ public sealed class InventoryReconciliationIntegrationTests
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var service = new ReconciliationService(ctx, gl, governance, settings, audit);
 
+        var beforeReversal = await service.RunAsync(companyId, "Inventory",
+            new DateTime(2026, 12, 20), Guid.NewGuid());
+        Assert.Equal(45m, beforeReversal.SubledgerTotal);
+        Assert.Equal(45m, beforeReversal.GlTotal);
+        Assert.Equal("Reconciled", beforeReversal.Status);
+
         var valid = await service.RunAsync(companyId, "Inventory", asOf, Guid.NewGuid());
         Assert.Equal(50m, valid.SubledgerTotal);
         Assert.Equal(50m, valid.GlTotal);
