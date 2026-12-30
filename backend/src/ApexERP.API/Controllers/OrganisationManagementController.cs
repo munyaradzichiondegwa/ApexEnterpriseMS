@@ -193,8 +193,8 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var company = new Company
         {
             TenantId = TenantId, Name = name, RegistrationNo = string.IsNullOrWhiteSpace(request.RegistrationNo) ? null : request.RegistrationNo.Trim(),
-            BaseCurrency = baseCurrency,
-            FunctionalCurrency = functionalCurrency,
+            BaseCurrency = baseCurrency!,
+            FunctionalCurrency = functionalCurrency!,
             FiscalYearStartMonth = request.FiscalYearStartMonth, Timezone = timezone,
             Sector = sector ?? tenantProfile?.Sector,
             ParentCompanyId = request.ParentCompanyId,
