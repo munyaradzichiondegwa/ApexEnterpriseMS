@@ -17,7 +17,7 @@ export default function CashBankPage() {
   const [eligibleJournals, setEligibleJournals] = useState<any[]>([]);
   const [registerForm, setRegisterForm] = useState({ journalEntryId: "", bankReference: "" });
   const [error, setError] = useState<string | null>(null);
-  const [newAccount, setNewAccount] = useState({ name: "", accountNo: "", bankName: "", currency: "USD", glAccountId: "" });
+  const [newAccount, setNewAccount] = useState({ name: "", accountNo: "", bankName: "", currency: "", glAccountId: "" });
 
   function load() {
     api.get("/cashbank/accounts").then((r) => setAccounts(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -48,7 +48,7 @@ export default function CashBankPage() {
     e.preventDefault();
     try {
       await api.post("/cashbank/accounts", newAccount);
-      setNewAccount({ name: "", accountNo: "", bankName: "", currency: "USD", glAccountId: "" });
+      setNewAccount({ name: "", accountNo: "", bankName: "", currency: "", glAccountId: "" });
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -147,7 +147,7 @@ export default function CashBankPage() {
           <div><label className="label">Name</label><input className="input" required value={newAccount.name} onChange={(e) => setNewAccount({ ...newAccount, name: e.target.value })} /></div>
           <div><label className="label">Bank Name</label><input className="input" required value={newAccount.bankName} onChange={(e) => setNewAccount({ ...newAccount, bankName: e.target.value })} /></div>
           <div><label className="label">Account No</label><input className="input" required value={newAccount.accountNo} onChange={(e) => setNewAccount({ ...newAccount, accountNo: e.target.value })} /></div>
-          <div><label className="label">Linked bank GL account</label><select className="input" required value={newAccount.glAccountId} onChange={(e) => { const account = glAccounts.find((a) => a.id === e.target.value); setNewAccount({ ...newAccount, glAccountId: e.target.value, currency: account?.currency || "USD" }); }}><option value="">Select bank-designated asset account</option>{glAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name} ({a.currency})</option>)}</select><p className="text-xs text-slate-500 mt-1">The linked GL account must be an active Asset marked as a bank account. Currency is inherited from that account.</p></div>
+          <div><label className="label">Linked bank GL account</label><select className="input" required value={newAccount.glAccountId} onChange={(e) => { const account = glAccounts.find((a) => a.id === e.target.value); setNewAccount({ ...newAccount, glAccountId: e.target.value, currency: account?.currency || "" }); }}><option value="">Select bank-designated asset account</option>{glAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name} ({a.currency})</option>)}</select><p className="text-xs text-slate-500 mt-1">The linked GL account must be an active Asset marked as a bank account. Currency is inherited from that account.</p></div>
           <button className="btn-primary w-full">Add Bank Account</button>
         </form>}
       </div>
