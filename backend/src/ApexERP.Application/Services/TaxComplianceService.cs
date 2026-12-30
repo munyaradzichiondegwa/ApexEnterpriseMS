@@ -129,7 +129,7 @@ namespace ApexERP.Application.Services
                 var reversalRows = reversalsByOriginal.GetValueOrDefault(journal.Id) ??
                     new List<JournalEntry>();
                 var validReversalLifecycle = ReconciliationService.HasExactJournalReversalLifecycle(
-                    journal, reversalRows, invoice.ReversalJournalEntryId);
+                    journal, reversalRows);
                 JournalEntry? reversal = null;
                 if (validReversalLifecycle && journal.Status == JournalStatus.Reversed &&
                     invoice.Status == InvoiceStatus.Cancelled)
@@ -274,7 +274,7 @@ namespace ApexERP.Application.Services
                 var invoiceReversals = reversalsByOriginal.GetValueOrDefault(originalInvoiceJournal.Id) ??
                     new List<JournalEntry>();
                 var invoiceReversalValid = ReconciliationService.HasExactJournalReversalLifecycle(
-                    originalInvoiceJournal, invoiceReversals, invoice.ReversalJournalEntryId) &&
+                    originalInvoiceJournal, invoiceReversals) &&
                     (originalInvoiceJournal.Status == JournalStatus.Posted
                         ? invoice.Status != InvoiceStatus.Cancelled
                         : invoice.Status == InvoiceStatus.Cancelled &&
@@ -286,7 +286,7 @@ namespace ApexERP.Application.Services
                 }
 
                 var reversalEvidenceConsistent = ReconciliationService.HasExactJournalReversalLifecycle(
-                    journal, noteReversals, note.ReversalJournalEntryId);
+                    journal, noteReversals);
                 var validNoteReversal = reversalEvidenceConsistent && journal.Status == JournalStatus.Reversed;
                 if (!reversalEvidenceConsistent)
                     exceptions.Add($"AR credit note {note.CreditNoteNo} has incomplete or ambiguous reversal evidence; its original dated VAT movement is retained and no reversal is recognised.");
