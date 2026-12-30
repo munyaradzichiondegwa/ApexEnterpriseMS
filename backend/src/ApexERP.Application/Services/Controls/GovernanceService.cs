@@ -240,7 +240,6 @@ namespace ApexERP.Application.Services
             var list = tiers.OrderBy(t => t.UpToAmount).ToList();
             if (list.Count == 0) throw new InvalidOperationException("At least one tier is required.");
             if (list.Any(t => string.IsNullOrWhiteSpace(t.RequiredRoleName))) throw new InvalidOperationException("Every tier needs a role.");
-            if (list.Any(t => t.UpToAmount <= 0m)) throw new InvalidOperationException("Approval tier limits must be positive amounts in the company's functional currency.");
             if (list.Select(t => t.UpToAmount).Distinct().Count() != list.Count) throw new InvalidOperationException("Tier limits must be distinct.");
             var roleNames = await _db.Roles.Where(r => r.CompanyId == companyId).Select(r => r.Name).ToListAsync(ct);
             var unknown = list.Select(t => t.RequiredRoleName).Where(n => !roleNames.Contains(n, StringComparer.OrdinalIgnoreCase)).Distinct().ToList();
@@ -348,14 +347,13 @@ namespace ApexERP.Application.Services
                 await _db.AcquireTransactionLockAsync($"materiality-config:{companyId:N}", token);
                 var cfg = await _db.MaterialityConfigurations.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Materiality configuration not found.");
-                if (cfg.IsActive) return cfg;
-                if (cfg.CreatedBy == approverId) throw new InvalidOperationException("Thresholds must be approved by someone other than the proposer.");
-
                 var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
                     .Where(x => x.Id == companyId).Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency) ||
                     !string.Equals(cfg.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The materiality proposal no longer uses the company's current functional currency.");
+                if (cfg.IsActive) return cfg;
+                if (cfg.CreatedBy == approverId) throw new InvalidOperationException("Thresholds must be approved by someone other than the proposer.");
 
                 foreach (var other in await _db.MaterialityConfigurations.Where(x => x.CompanyId == companyId && x.IsActive).ToListAsync(token))
                     other.IsActive = false;
