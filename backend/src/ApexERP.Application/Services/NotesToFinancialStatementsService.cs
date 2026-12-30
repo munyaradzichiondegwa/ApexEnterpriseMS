@@ -777,74 +777,234 @@ namespace ApexERP.Application.Services
             DateTime periodEnd, CancellationToken ct)
         {
             var categories = await _db.AssetCategories.IgnoreQueryFilters()
-                .Where(c => c.CompanyId == companyId).ToListAsync(ct);
-            var assets = await _db.FixedAssets.IgnoreQueryFilters()
-                .Where(a => a.CompanyId == companyId &&
-                    a.AcquisitionDate < ReportingDates.EndExclusive(periodEnd)).ToListAsync(ct);
-            var assetIds = assets.Select(x => x.Id).ToList();
-            var revaluations = assetIds.Count == 0 ? new List<AssetRevaluation>() :
-                await _db.AssetRevaluations.IgnoreQueryFilters().Where(x => x.CompanyId == companyId &&
-                    assetIds.Contains(x.FixedAssetId) && x.RevaluationDate < ReportingDates.EndExclusive(periodEnd))
-                    .OrderBy(x => x.RevaluationDate).ToListAsync(ct);
-            var depreciation = assetIds.Count == 0 ? new List<DepreciationEntry>() :
-                await _db.DepreciationEntries.IgnoreQueryFilters().Where(x => x.CompanyId == companyId &&
-                    assetIds.Contains(x.FixedAssetId) && x.PeriodDate < ReportingDates.EndExclusive(periodEnd))
-                    .ToListAsync(ct);
-            var result = new List<PpeMovementLine>();
+                .Where(x => x.CompanyId == companyId).ToListAsync(ct);
+            var allAssets = await _db.FixedAssets.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId).ToListAsync(ct);
+            var assets = allAssets.Where(x => x.AcquisitionDate < ReportingDates.EndExclusive(periodEnd)).ToList();
+            var assetById = allAssets.ToDictionary(x => x.Id);
+            var categoryById = categories.ToDictionary(x => x.Id);
+            var assetIds = allAssets.Select(x => x.Id).ToArray();
 
+            // The asset register stores current component balances. Reconstruct each reporting
+            // date by reversing later append-only transfers and later depreciation/revaluation.
+            var allocations = await _db.FixedAssetComponentAllocations.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.Status == "Posted")
+                .OrderBy(x => x.AllocationDate).ThenBy(x => x.BatchId).ThenBy(x => x.ComponentAssetId)
+                .ToListAsync(ct);
+            var journalIds = allocations.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var journals = journalIds.Length == 0 ? new List<JournalEntry>() :
+                await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && journalIds.Contains(x.Id)).ToListAsync(ct);
+            var journalById = journals.ToDictionary(x => x.Id);
+            var reversalRows = journalIds.Length == 0 ? new List<JournalEntry>() :
+                await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        journalIds.Contains(x.ReversalOfId.Value)).ToListAsync(ct);
+            var reversalCounts = reversalRows.GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => x.Count());
+            var validAllocations = new List<FixedAssetComponentAllocation>();
+            var transferExceptionsByCategory = new Dictionary<Guid, List<string>>();
+            void AddTransferException(Guid? categoryId, string message)
+            {
+                if (!categoryId.HasValue) return;
+                if (!transferExceptionsByCategory.TryGetValue(categoryId.Value, out var list))
+                    transferExceptionsByCategory[categoryId.Value] = list = new List<string>();
+                list.Add(message);
+            }
+            foreach (var batch in allocations.GroupBy(x => x.BatchId))
+            {
+                var rows = batch.ToList();
+                var parent = rows.Select(x => x.ParentAssetId).Distinct().Count() == 1 &&
+                    assetById.TryGetValue(rows[0].ParentAssetId, out var parentAsset) ? parentAsset : null;
+                var affectedCategories = rows.SelectMany(x => new[] { x.ParentAssetId, x.ComponentAssetId })
+                    .Where(assetById.ContainsKey).Select(id => assetById[id].CategoryId).Distinct().ToArray();
+                var ids = rows.Where(x => x.JournalEntryId.HasValue)
+                    .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+                string? failure = null;
+                if (rows.Any(x => x.AllocationDate == default) ||
+                    rows.Select(x => x.AllocationDate.Date).Distinct().Count() != 1)
+                    failure = "The component allocation batch has inconsistent or missing allocation dates.";
+                else if (parent == null || rows.Any(x => !assetById.ContainsKey(x.ComponentAssetId)) || ids.Length != 1)
+                    failure = "The component allocation batch has missing same-company asset or journal links.";
+                else if (!journalById.TryGetValue(ids[0], out var journal) ||
+                    journal.Source != JournalSource.Assets || journal.Status != JournalStatus.Posted ||
+                    journal.ReversalOfId.HasValue || reversalCounts.GetValueOrDefault(journal.Id) != 0 ||
+                    journal.Reference != "ASSET-COMPONENT-ALLOC-" + batch.Key.ToString("N") ||
+                    journal.EntryDate.Date != rows[0].AllocationDate.Date ||
+                    !ComponentAllocationJournalMatches(rows, parent!, assetById, categoryById, journal))
+                    failure = "The component allocation lacks one exact, posted, unreversed Assets journal with matching batch, date and account-level transfer amounts.";
+                if (failure != null)
+                {
+                    foreach (var categoryId in affectedCategories) AddTransferException(categoryId, failure);
+                    continue;
+                }
+                validAllocations.AddRange(rows);
+            }
+
+            var revaluations = assetIds.Length == 0 ? new List<AssetRevaluation>() :
+                await _db.AssetRevaluations.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                    .OrderBy(x => x.RevaluationDate).ToListAsync(ct);
+            var depreciation = assetIds.Length == 0 ? new List<DepreciationEntry>() :
+                await _db.DepreciationEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
+                    .OrderBy(x => x.PeriodDate).ToListAsync(ct);
+
+            decimal CostAt(FixedAsset asset, DateTime asOf)
+            {
+                var later = validAllocations.Where(x => x.AllocationDate.Date > asOf.Date);
+                return asset.AcquisitionCost +
+                    later.Where(x => x.ParentAssetId == asset.Id).Sum(x => x.AllocatedCost) -
+                    later.Where(x => x.ComponentAssetId == asset.Id).Sum(x => x.AllocatedCost);
+            }
+            decimal AccumulatedDepreciationAt(FixedAsset asset, DateTime asOf)
+            {
+                var later = validAllocations.Where(x => x.AllocationDate.Date > asOf.Date);
+                var laterDepreciation = depreciation.Where(x => x.FixedAssetId == asset.Id &&
+                    x.PeriodDate.Date > asOf.Date).Sum(x => x.Amount);
+                return asset.AccumulatedDepreciation +
+                    later.Where(x => x.ParentAssetId == asset.Id).Sum(x => x.AllocatedAccumulatedDepreciation) -
+                    later.Where(x => x.ComponentAssetId == asset.Id).Sum(x => x.AllocatedAccumulatedDepreciation) -
+                    laterDepreciation;
+            }
+            decimal RevaluationSurplusAt(FixedAsset asset, DateTime asOf)
+            {
+                var later = validAllocations.Where(x => x.AllocationDate.Date > asOf.Date);
+                var laterRevaluations = revaluations.Where(x => x.FixedAssetId == asset.Id &&
+                    x.RevaluationDate.Date > asOf.Date).Sum(x => x.SurplusAmount);
+                return asset.CumulativeRevaluationSurplus - laterRevaluations +
+                    later.Where(x => x.ParentAssetId == asset.Id).Sum(x => x.AllocatedRevaluationSurplus) -
+                    later.Where(x => x.ComponentAssetId == asset.Id).Sum(x => x.AllocatedRevaluationSurplus);
+            }
+
+            var result = new List<PpeMovementLine>();
             foreach (var category in categories)
             {
-                var inCategory = assets.Where(a => a.CategoryId == category.Id).ToList();
+                var inCategory = assets.Where(x => x.CategoryId == category.Id).ToList();
                 if (inCategory.Count == 0) continue;
                 var categoryIds = inCategory.Select(x => x.Id).ToHashSet();
-                var openingAssets = inCategory.Where(a => a.AcquisitionDate.Date < periodStart.Date &&
-                    (a.DisposalDate == null || a.DisposalDate.Value.Date >= periodStart.Date)).ToList();
-                var closingAssets = inCategory.Where(a => a.DisposalDate == null ||
-                    a.DisposalDate.Value.Date > periodEnd.Date).ToList();
-                var disposedInPeriod = inCategory.Where(a => a.DisposalDate.HasValue &&
-                    a.DisposalDate.Value.Date >= periodStart.Date && a.DisposalDate.Value.Date <= periodEnd.Date).ToList();
-                var openingIds = openingAssets.Select(x => x.Id).ToHashSet();
-                var closingIds = closingAssets.Select(x => x.Id).ToHashSet();
-                var disposedIds = disposedInPeriod.Select(x => x.Id).ToHashSet();
-
+                var openingAssets = inCategory.Where(x => x.AcquisitionDate.Date < periodStart.Date &&
+                    (x.DisposalDate == null || x.DisposalDate.Value.Date >= periodStart.Date)).ToList();
+                var closingAssets = inCategory.Where(x => x.DisposalDate == null ||
+                    x.DisposalDate.Value.Date > periodEnd.Date).ToList();
+                var disposed = inCategory.Where(x => x.DisposalDate.HasValue &&
+                    x.DisposalDate.Value.Date >= periodStart.Date && x.DisposalDate.Value.Date <= periodEnd.Date).ToList();
+                var periodTransfers = validAllocations.Where(x =>
+                    x.AllocationDate.Date >= periodStart.Date && x.AllocationDate.Date <= periodEnd.Date &&
+                    ((assetById.TryGetValue(x.ParentAssetId, out var parent) && parent.CategoryId == category.Id) ||
+                     (assetById.TryGetValue(x.ComponentAssetId, out var component) && component.CategoryId == category.Id)))
+                    .ToList();
                 var periodRevaluations = revaluations.Where(x => categoryIds.Contains(x.FixedAssetId) &&
                     x.RevaluationDate.Date >= periodStart.Date && x.RevaluationDate.Date <= periodEnd.Date).ToList();
-                var openingDepreciation = depreciation.Where(x => openingIds.Contains(x.FixedAssetId) &&
-                    x.PeriodDate.Date < periodStart.Date).Sum(x => x.Amount);
+                var openingCost = openingAssets.Sum(x => CostAt(x, periodStart.Date.AddDays(-1)));
+                var additions = inCategory.Where(x => x.AcquisitionDate.Date >= periodStart.Date &&
+                    x.AcquisitionDate.Date <= periodEnd.Date)
+                    .Sum(x => CostAt(x, x.AcquisitionDate.Date.AddDays(-1)));
+                var disposalsAtCost = disposed.Sum(x => CostAt(x, x.DisposalDate!.Value.Date));
+                var closingCost = closingAssets.Sum(x => CostAt(x, periodEnd.Date));
+                var openingDepreciation = openingAssets.Sum(x => AccumulatedDepreciationAt(x, periodStart.Date.AddDays(-1)));
                 var periodDepreciation = depreciation.Where(x => categoryIds.Contains(x.FixedAssetId) &&
                     x.PeriodDate.Date >= periodStart.Date && x.PeriodDate.Date <= periodEnd.Date &&
-                    (!disposedInPeriod.Any(a => a.Id == x.FixedAssetId) ||
-                     x.PeriodDate.Date <= disposedInPeriod.First(a => a.Id == x.FixedAssetId).DisposalDate!.Value.Date))
+                    (!disposed.Any(a => a.Id == x.FixedAssetId) ||
+                     x.PeriodDate.Date <= disposed.First(a => a.Id == x.FixedAssetId).DisposalDate!.Value.Date))
                     .Sum(x => x.Amount);
-                var depreciationOnDisposals = depreciation.Where(x => disposedIds.Contains(x.FixedAssetId) &&
-                    x.PeriodDate.Date <= disposedInPeriod.First(a => a.Id == x.FixedAssetId).DisposalDate!.Value.Date)
-                    .GroupBy(x => x.FixedAssetId).Sum(g => g.Sum(x => x.Amount));
-
-                var openingCost = openingAssets.Sum(x => x.AcquisitionCost);
-                var additions = inCategory.Where(x => x.AcquisitionDate.Date >= periodStart.Date &&
-                    x.AcquisitionDate.Date <= periodEnd.Date).Sum(x => x.AcquisitionCost);
-                var disposalsAtCost = disposedInPeriod.Sum(x => x.AcquisitionCost);
-                var revaluationMovement = periodRevaluations.Sum(x => x.SurplusAmount);
-                var closingCost = closingAssets.Sum(x => x.AcquisitionCost);
-                var closingAccDep = depreciation.Where(x => closingIds.Contains(x.FixedAssetId)).Sum(x => x.Amount);
+                var depreciationOnDisposals = disposed.Sum(x =>
+                    AccumulatedDepreciationAt(x, x.DisposalDate!.Value.Date));
+                var closingAccDep = closingAssets.Sum(x => AccumulatedDepreciationAt(x, periodEnd.Date));
+                var costIn = periodTransfers.Where(x =>
+                    assetById.TryGetValue(x.ComponentAssetId, out var component) && component.CategoryId == category.Id)
+                    .Sum(x => x.AllocatedCost);
+                var costOut = periodTransfers.Where(x =>
+                    assetById.TryGetValue(x.ParentAssetId, out var parent) && parent.CategoryId == category.Id)
+                    .Sum(x => x.AllocatedCost);
+                var depIn = periodTransfers.Where(x =>
+                    assetById.TryGetValue(x.ComponentAssetId, out var component) && component.CategoryId == category.Id)
+                    .Sum(x => x.AllocatedAccumulatedDepreciation);
+                var depOut = periodTransfers.Where(x =>
+                    assetById.TryGetValue(x.ParentAssetId, out var parent) && parent.CategoryId == category.Id)
+                    .Sum(x => x.AllocatedAccumulatedDepreciation);
+                var surplusIn = periodTransfers.Where(x =>
+                    assetById.TryGetValue(x.ComponentAssetId, out var component) && component.CategoryId == category.Id)
+                    .Sum(x => x.AllocatedRevaluationSurplus);
+                var surplusOut = periodTransfers.Where(x =>
+                    assetById.TryGetValue(x.ParentAssetId, out var parent) && parent.CategoryId == category.Id)
+                    .Sum(x => x.AllocatedRevaluationSurplus);
+                var references = periodTransfers.Where(x => x.JournalEntryId.HasValue)
+                    .Select(x => x.JournalEntryId!.Value).Distinct().Where(journalById.ContainsKey)
+                    .Select(id => journalById[id].EntryNo).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                var transferExceptions = transferExceptionsByCategory.GetValueOrDefault(category.Id) ?? new List<string>();
                 decimal closingNbv = 0m;
                 foreach (var asset in closingAssets)
-                {
-                    var latestRevaluation = revaluations.LastOrDefault(x =>
-                        x.FixedAssetId == asset.Id && x.RevaluationDate.Date <= periodEnd.Date);
-                    var basis = latestRevaluation?.FairValue ?? asset.AcquisitionCost;
-                    var depreciationAfterBasis = depreciation.Where(x => x.FixedAssetId == asset.Id &&
-                        x.PeriodDate.Date <= periodEnd.Date &&
-                        (latestRevaluation == null || x.PeriodDate.Date > latestRevaluation.RevaluationDate.Date))
-                        .Sum(x => x.Amount);
-                    closingNbv += Math.Max(asset.ResidualValue, basis - depreciationAfterBasis);
-                }
-
+                    closingNbv += Math.Max(asset.ResidualValue,
+                        CostAt(asset, periodEnd.Date) + RevaluationSurplusAt(asset, periodEnd.Date) -
+                        AccumulatedDepreciationAt(asset, periodEnd.Date));
+                var costDifference = Math.Round(openingCost + additions - disposalsAtCost + costIn - costOut - closingCost, 2);
+                var depDifference = Math.Round(openingDepreciation + periodDepreciation - depreciationOnDisposals +
+                    depIn - depOut - closingAccDep, 2);
                 result.Add(new PpeMovementLine(category.Name, openingCost, additions, disposalsAtCost,
-                    revaluationMovement, closingCost, Math.Max(openingDepreciation, 0m),
-                    periodDepreciation, depreciationOnDisposals, closingAccDep, closingNbv));
+                    periodRevaluations.Sum(x => x.SurplusAmount), closingCost, Math.Max(openingDepreciation, 0m),
+                    periodDepreciation, depreciationOnDisposals, closingAccDep, closingNbv)
+                {
+                    ComponentCostTransfersIn = costIn,
+                    ComponentCostTransfersOut = costOut,
+                    ComponentAccumulatedDepreciationTransfersIn = depIn,
+                    ComponentAccumulatedDepreciationTransfersOut = depOut,
+                    ComponentRevaluationSurplusTransfersIn = surplusIn,
+                    ComponentRevaluationSurplusTransfersOut = surplusOut,
+                    CostMovementReconciliationDifference = costDifference,
+                    AccumulatedDepreciationMovementReconciliationDifference = depDifference,
+                    ComponentTransferSourceReferences = references,
+                    ComponentTransferEvidenceExceptions = transferExceptions.Distinct(StringComparer.Ordinal).ToArray()
+                });
             }
             return result;
+
+            static bool ComponentAllocationJournalMatches(
+                IReadOnlyCollection<FixedAssetComponentAllocation> rows, FixedAsset parent,
+                IReadOnlyDictionary<Guid, FixedAsset> assetLookup,
+                IReadOnlyDictionary<Guid, AssetCategory> categoryLookup, JournalEntry journal)
+            {
+                if (!categoryLookup.TryGetValue(parent.CategoryId, out var parentCategory)) return false;
+                var totalCost = rows.Sum(x => x.AllocatedCost);
+                var totalDepreciation = rows.Sum(x => x.AllocatedAccumulatedDepreciation);
+                var totalSurplus = rows.Sum(x => x.AllocatedRevaluationSurplus);
+                var expected = new Dictionary<Guid, (decimal Debit, decimal Credit)>();
+                void Add(Guid accountId, decimal debit, decimal credit)
+                {
+                    var old = expected.GetValueOrDefault(accountId);
+                    expected[accountId] = (old.Debit + debit, old.Credit + credit);
+                }
+                Add(parentCategory.AssetAccountId, 0m, totalCost + totalSurplus);
+                if (totalDepreciation > 0m) Add(parentCategory.AccumulatedDepreciationAccountId, totalDepreciation, 0m);
+                if (totalSurplus > 0m)
+                {
+                    if (!parentCategory.RevaluationSurplusEquityAccountId.HasValue) return false;
+                    Add(parentCategory.RevaluationSurplusEquityAccountId.Value, totalSurplus, 0m);
+                }
+                foreach (var row in rows)
+                {
+                    if (!assetLookup.TryGetValue(row.ComponentAssetId, out var component) ||
+                        !categoryLookup.TryGetValue(component.CategoryId, out var componentCategory)) return false;
+                    Add(componentCategory.AssetAccountId, row.AllocatedCost + row.AllocatedRevaluationSurplus, 0m);
+                    if (row.AllocatedAccumulatedDepreciation > 0m)
+                        Add(componentCategory.AccumulatedDepreciationAccountId, 0m, row.AllocatedAccumulatedDepreciation);
+                    if (row.AllocatedRevaluationSurplus > 0m)
+                    {
+                        if (!componentCategory.RevaluationSurplusEquityAccountId.HasValue) return false;
+                        Add(componentCategory.RevaluationSurplusEquityAccountId.Value, 0m, row.AllocatedRevaluationSurplus);
+                    }
+                }
+                var actual = journal.Lines.GroupBy(x => x.GlAccountId).ToDictionary(x => x.Key,
+                    x => (Debit: x.Sum(line => line.BaseDebit), Credit: x.Sum(line => line.BaseCredit)));
+                return expected.Keys.Union(actual.Keys).All(id =>
+                {
+                    var expectedValue = expected.GetValueOrDefault(id);
+                    var actualValue = actual.GetValueOrDefault(id);
+                    return Math.Abs(expectedValue.Debit - actualValue.Debit) < 0.01m &&
+                        Math.Abs(expectedValue.Credit - actualValue.Credit) < 0.01m;
+                });
+            }
         }
 
         private async Task<List<ShareCapitalNoteLine>> BuildShareCapitalNoteAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
