@@ -509,8 +509,10 @@ namespace ApexERP.Application.Services
                             sourceInvoiceJournalEvidence, sourceInvoiceReversals,
                             sourceInvoiceEvidence!.ReversalJournalEntryId) &&
                         (sourceInvoiceJournalEvidence.Status == JournalStatus.Posted
-                            ? !sourceInvoiceEvidence.ReversedAtUtc.HasValue
-                            : sourceInvoiceEvidence.ReversedAtUtc.HasValue &&
+                            ? sourceInvoiceEvidence.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid &&
+                                !sourceInvoiceEvidence.ReversedAtUtc.HasValue
+                            : sourceInvoiceEvidence.Status == InvoiceStatus.Cancelled &&
+                                sourceInvoiceEvidence.ReversedAtUtc.HasValue &&
                                 sourceInvoiceReversals[0].EntryDate.Date == sourceInvoiceEvidence.ReversedAtUtc.Value.Date &&
                                 sourceInvoiceReversals[0].EntryDate.Date >= note.CreditNoteDate.Date);
                 }
