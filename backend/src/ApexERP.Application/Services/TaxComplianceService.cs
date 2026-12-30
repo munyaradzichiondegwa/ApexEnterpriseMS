@@ -515,9 +515,25 @@ namespace ApexERP.Application.Services
                     sourceInvoice.JournalEntryId.HasValue &&
                     journals.TryGetValue(sourceInvoice.JournalEntryId.Value, out var sourceInvoiceJournal) &&
                     sourceInvoiceJournal.Source == JournalSource.AP &&
+                    !sourceInvoiceJournal.ReversalOfId.HasValue &&
                     sourceInvoiceJournal.Reference == sourceInvoice.InvoiceNo &&
                     sourceInvoiceJournal.EntryDate.Date == sourceInvoice.InvoiceDate.Date &&
                     sourceInvoiceJournal.Status is JournalStatus.Posted or JournalStatus.Reversed;
+                if (sourceInvoiceValid)
+                {
+                    var sourceInvoiceReversals =
+                        directReversalsByOriginal.GetValueOrDefault(sourceInvoiceJournal!.Id) ??
+                        new List<JournalEntry>();
+                    sourceInvoiceValid = sourceInvoiceJournal.Status == JournalStatus.Posted
+                        ? sourceInvoiceReversals.Count == 0
+                        : sourceInvoiceReversals.Count == 1 &&
+                            sourceInvoiceReversals[0].Status == JournalStatus.Posted &&
+                            sourceInvoiceReversals[0].ReversalOfId == sourceInvoiceJournal.Id &&
+                            sourceInvoiceReversals[0].Reference == sourceInvoiceJournal.Reference &&
+                            sourceInvoiceReversals[0].EntryDate.Date >= note.CreditNoteDate.Date &&
+                            sourceInvoiceReversals[0].EntryDate.Date >= sourceInvoiceJournal.EntryDate.Date &&
+                            HasExactOppositeLines(sourceInvoiceJournal, sourceInvoiceReversals[0]);
+                }
                 if (!sourceInvoiceValid || !note.JournalEntryId.HasValue ||
                     !journals.TryGetValue(note.JournalEntryId.Value, out var original) ||
                     note.Status == ApSupplierCreditNoteStatus.Draft ||
