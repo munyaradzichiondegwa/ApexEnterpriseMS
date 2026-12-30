@@ -533,6 +533,7 @@ public sealed class GroupFinancialStatementPackService
         var start = ReportingDates.StartInclusive(periodStart);
         var endExclusive = ReportingDates.EndExclusive(periodEnd);
         using var crossTenant = db.CrossTenantScope();
+        var consumedCashLines = new HashSet<(Guid JournalId, Guid LineId)>();
 
         foreach (var (caption, amount) in cashCaptions.Where(x => x.Value != 0m))
         {
@@ -566,13 +567,13 @@ public sealed class GroupFinancialStatementPackService
             var accounts = await db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
                 .Where(account => account.CompanyId == companyId && accountIds.Contains(account.Id))
                 .ToDictionaryAsync(account => account.Id, ct);
-            var consumedCashLines = new HashSet<(Guid JournalId, Guid LineId)>();
 
             foreach (var selectedLine in selected)
             {
                 if (!accounts.TryGetValue(selectedLine.GlAccountId, out var taxAccount) ||
+                    taxAccount.Type is not (GlAccountType.Asset or GlAccountType.Liability) ||
                     CashFlowStatementService.Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(taxAccount))
-                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' must map to a same-company tax-control account, not a cash-equivalent account.");
+                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' must map to a same-company current-tax Asset or Liability control account, not a cash-equivalent account.");
 
                 var selectedJournal = lifecycle.SingleOrDefault(x => x.Id == selectedLine.JournalEntryId)
                     ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' has no resolved journal lifecycle.");
