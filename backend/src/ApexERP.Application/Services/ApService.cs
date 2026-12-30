@@ -1137,13 +1137,13 @@ namespace ApexERP.Application.Services
                 .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && cancelledInvoiceJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
-            var invoiceReversalIds = invoiceCandidates.Where(x => x.Status == InvoiceStatus.Cancelled &&
-                x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value).Distinct().ToArray();
             var invoiceReversalJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
-                .Where(x => x.CompanyId == companyId && invoiceReversalIds.Contains(x.Id))
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    cancelledInvoiceJournalIds.Contains(x.ReversalOfId.Value))
                 .ToListAsync(ct);
-            var invoiceReversalById = invoiceReversalJournals.ToDictionary(x => x.Id);
+            var invoiceReversalsByOriginal = invoiceReversalJournals
+                .GroupBy(x => x.ReversalOfId!.Value).ToDictionary(x => x.Key, x => x.ToList());
             var invoices = new List<ApInvoice>();
             foreach (var invoice in invoiceCandidates)
             {
@@ -1157,14 +1157,19 @@ namespace ApexERP.Application.Services
                 if (invoice.Status == InvoiceStatus.Cancelled)
                 {
                     if (!invoice.ReversalJournalEntryId.HasValue ||
-                        !invoiceReversalById.TryGetValue(invoice.ReversalJournalEntryId.Value, out var reversalJournal) ||
-                        sourceJournal.Status != JournalStatus.Reversed || reversalJournal.Status != JournalStatus.Posted ||
-                        reversalJournal.Source != JournalSource.AP || reversalJournal.ReversalOfId != sourceJournal.Id ||
-                        reversalJournal.Reference != sourceJournal.Reference || reversalJournal.EntryDate < sourceJournal.EntryDate ||
-                         !cancelledInvoiceJournals.TryGetValue(sourceJournal.Id, out var cancelledSourceJournal) ||
-                         !ReconciliationService.JournalReversesExactly(cancelledSourceJournal, reversalJournal))
+                        !invoiceReversalsByOriginal.TryGetValue(sourceJournal.Id, out var linkedInvoiceReversals) ||
+                        linkedInvoiceReversals.Count != 1 ||
+                        linkedInvoiceReversals[0].Id != invoice.ReversalJournalEntryId.Value ||
+                        sourceJournal.Status != JournalStatus.Reversed ||
+                        linkedInvoiceReversals[0].Status != JournalStatus.Posted ||
+                        linkedInvoiceReversals[0].Source != JournalSource.AP ||
+                        linkedInvoiceReversals[0].ReversalOfId != sourceJournal.Id ||
+                        linkedInvoiceReversals[0].Reference != sourceJournal.Reference ||
+                        linkedInvoiceReversals[0].EntryDate < sourceJournal.EntryDate ||
+                        !cancelledInvoiceJournals.TryGetValue(sourceJournal.Id, out var cancelledSourceJournal) ||
+                        !ReconciliationService.JournalReversesExactly(cancelledSourceJournal, linkedInvoiceReversals[0]))
                         throw new InvalidOperationException("A cancelled AP invoice requires its original reversed journal and exact same-company posted AP reversal journal.");
-                    if (reversalJournal.EntryDate < endExclusive)
+                    if (linkedInvoiceReversals[0].EntryDate < endExclusive)
                         continue; // Its liability had already been reversed at the reporting date.
                 }
                 else if (sourceJournal.Status != JournalStatus.Posted)
