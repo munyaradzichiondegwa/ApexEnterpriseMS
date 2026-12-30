@@ -22,6 +22,23 @@ namespace ApexERP.Application.Services
         public bool IsReconciled => Math.Abs(ReconciliationDifference) < 0.01m;
     }
 
+    /// <summary>IAS 7.44F–44H supplier-finance disclosure, with AP balances kept distinct from provider financing balances.</summary>
+    public record SupplierFinanceArrangementDisclosureLine(
+        string ArrangementReference, string FinanceProviderName, string TermsAndConditions,
+        string? SecurityAndGuarantees, string StatementOfFinancialPositionLineItem,
+        int LinkedLiabilityCount, decimal OpeningSupplierPayableBalance, decimal ClosingSupplierPayableBalance,
+        decimal OpeningAmountPaidByFinanceProviders, decimal ClosingAmountPaidByFinanceProviders,
+        DateTime? ArrangementOpeningDueDateFrom, DateTime? ArrangementOpeningDueDateTo,
+        DateTime? ArrangementClosingDueDateFrom, DateTime? ArrangementClosingDueDateTo,
+        DateTime? ComparableOpeningDueDateFrom, DateTime? ComparableOpeningDueDateTo,
+        DateTime? ComparableClosingDueDateFrom, DateTime? ComparableClosingDueDateTo,
+        int ProviderPaymentCount, IReadOnlyList<string> EvidenceExceptions)
+    {
+        public bool IsComplete => EvidenceExceptions.Count == 0;
+        public bool RequiresLedgerReconciliation =>
+            ClosingAmountPaidByFinanceProviders > 0m || OpeningAmountPaidByFinanceProviders > 0m;
+    }
+
     public record NotesToFinancialStatementsResult(
         string AccountingPoliciesNote,
         List<PpeMovementLine> PropertyPlantEquipment,
@@ -40,6 +57,10 @@ namespace ApexERP.Application.Services
         public List<FinancingLiabilityMovementLine> FinancingLiabilityMovements { get; init; } = new();
         public string FinancingLiabilityMovementStatus { get; init; } =
             "No financing-liability movement schedule has been generated.";
+        /// <summary>IAS 7.44F–44H supplier-finance arrangements, provider settlements and payment-date ranges.</summary>
+        public List<SupplierFinanceArrangementDisclosureLine> SupplierFinanceArrangements { get; init; } = new();
+        public string SupplierFinanceDisclosureStatus { get; init; } =
+            "No supplier-finance disclosure assessment has been generated.";
     }
 
     /// <summary>
@@ -158,6 +179,8 @@ namespace ApexERP.Application.Services
                 .ToListAsync(ct);
             var financingLiabilityMovements = await BuildFinancingLiabilityMovementsAsync(
                 companyId, periodStart, periodEnd, ct);
+            var supplierFinance = await BuildSupplierFinanceDisclosuresAsync(
+                companyId, periodStart, periodEnd, ct);
 
             return new NotesToFinancialStatementsResult(policies, ppe, inventory, arAgeing, apAgeing, shareCapital, relatedParty, segments, otherDisclosures)
             {
@@ -167,6 +190,8 @@ namespace ApexERP.Application.Services
                     : financingLiabilityMovements.Any(x => x.RequiresOtherChangeExplanation)
                         ? "Opening and closing balances reconcile to the general ledger. Other non-cash movements are sourced to posted journals but require preparer explanation and independent review before approval."
                         : "Opening and closing balances reconcile to the general ledger; no other movements were identified."
+                SupplierFinanceArrangements = supplierFinance.Lines,
+                SupplierFinanceDisclosureStatus = supplierFinance.Status
             };
         }
 
@@ -459,6 +484,174 @@ namespace ApexERP.Application.Services
                 }.Concat(fxRateEvidence).ToArray(),
                 "IFRS 9 simplified-approach lifetime ECL provision matrix; invoice, receipt, credit-note and reversal history effective at the reporting date, reconciled to current outstanding balances and translated at reporting-date closing rates.");
             return (basis, exposures);
+        }
+
+        private async Task<(List<SupplierFinanceArrangementDisclosureLine> Lines, string Status)>
+            BuildSupplierFinanceDisclosuresAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
+        {
+            var arrangements = await _db.SupplierFinanceArrangements.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.EffectiveFrom.Date <= periodEnd.Date &&
+                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= periodStart.Date))
+                .OrderBy(x => x.ArrangementReference).ToListAsync(ct);
+            if (arrangements.Count == 0)
+                return (new List<SupplierFinanceArrangementDisclosureLine>(),
+                    "No supplier-finance arrangements are registered for this period. Management must confirm whether any arrangements exist before financial-statement approval.");
+
+            var arrangementIds = arrangements.Select(x => x.Id).ToArray();
+            var liabilities = await _db.SupplierFinanceLiabilities.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && arrangementIds.Contains(x.ArrangementId))
+                .OrderBy(x => x.ArrangementId).ThenBy(x => x.ApInvoiceId).ToListAsync(ct);
+            var liabilityIds = liabilities.Select(x => x.Id).ToArray();
+            var invoiceIds = liabilities.Select(x => x.ApInvoiceId).Distinct().ToArray();
+            var invoices = invoiceIds.Length == 0 ? new List<ApInvoice>() :
+                await _db.ApInvoices.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.Id)).ToListAsync(ct);
+            var invoiceById = invoices.ToDictionary(x => x.Id);
+            var sourceJournalIds = invoices.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var sourceJournals = sourceJournalIds.Length == 0 ? new List<JournalEntry>() :
+                await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && sourceJournalIds.Contains(x.Id)).ToListAsync(ct);
+            var journalById = sourceJournals.ToDictionary(x => x.Id);
+            var reversalRows = sourceJournalIds.Length == 0 ? new List<JournalEntry>() :
+                await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        sourceJournalIds.Contains(x.ReversalOfId.Value)).ToListAsync(ct);
+            var reversalsByOriginal = reversalRows.GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => (IReadOnlyCollection<JournalEntry>)x.ToArray());
+            var providerPayments = liabilityIds.Length == 0 ? new List<SupplierFinanceProviderPayment>() :
+                await _db.SupplierFinanceProviderPayments.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && liabilityIds.Contains(x.SupplierFinanceLiabilityId) &&
+                        x.PaymentDate < ReportingDates.EndExclusive(periodEnd))
+                    .OrderBy(x => x.PaymentDate).ThenBy(x => x.Id).ToListAsync(ct);
+
+            // Reuse the AP subledger's dated allocation/credit/reversal reconstruction. Do not
+            // use the mutable ApInvoice.Outstanding field as a historical reporting balance.
+            var openingOutstanding = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            var closingOutstanding = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            await _ap.GetAgeingAsync(companyId, periodStart.Date.AddDays(-1), ct,
+                onDocument: (invoiceNo, _, amount) => openingOutstanding[invoiceNo] = amount);
+            await _ap.GetAgeingAsync(companyId, periodEnd.Date, ct,
+                onDocument: (invoiceNo, _, amount) => closingOutstanding[invoiceNo] = amount);
+
+            var allInvoiceDates = await _db.ApInvoices.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId)
+                .Select(x => new { x.Id, x.InvoiceNo, x.DueDate })
+                .ToListAsync(ct);
+            var invoiceByNumber = allInvoiceDates.ToDictionary(x => x.InvoiceNo, StringComparer.OrdinalIgnoreCase);
+            var linkedInvoiceIds = liabilities.Select(x => x.ApInvoiceId).ToHashSet();
+            var openingComparableDueDates = openingOutstanding.Keys
+                .Where(number => invoiceByNumber.TryGetValue(number, out var invoice) && !linkedInvoiceIds.Contains(invoice.Id))
+                .Select(number => invoiceByNumber[number].DueDate.Date).ToArray();
+            var closingComparableDueDates = closingOutstanding.Keys
+                .Where(number => invoiceByNumber.TryGetValue(number, out var invoice) && !linkedInvoiceIds.Contains(invoice.Id))
+                .Select(number => invoiceByNumber[number].DueDate.Date).ToArray();
+
+            var lines = new List<SupplierFinanceArrangementDisclosureLine>();
+            foreach (var arrangement in arrangements)
+            {
+                var arrangementLiabilities = liabilities.Where(x => x.ArrangementId == arrangement.Id).ToList();
+                var arrangementExceptions = new List<string>();
+                if (string.IsNullOrWhiteSpace(arrangement.ArrangementReference) ||
+                    string.IsNullOrWhiteSpace(arrangement.FinanceProviderName) ||
+                    string.IsNullOrWhiteSpace(arrangement.TermsAndConditions))
+                    arrangementExceptions.Add("Arrangement reference, finance provider and contractual terms must all be recorded.");
+                if (arrangementLiabilities.Count == 0)
+                    arrangementExceptions.Add("No AP liabilities are linked to this supplier-finance arrangement.");
+
+                foreach (var liability in arrangementLiabilities)
+                {
+                    if (!invoiceById.TryGetValue(liability.ApInvoiceId, out var invoice))
+                    {
+                        arrangementExceptions.Add($"Supplier-finance liability {liability.Id} references a missing or cross-company AP invoice.");
+                        continue;
+                    }
+                    if (!liability.EvidenceReference?.Trim().Any() ?? true)
+                        arrangementExceptions.Add($"AP invoice {invoice.InvoiceNo} has no supplier-finance linkage evidence reference.");
+                    if (string.IsNullOrWhiteSpace(liability.StatementOfFinancialPositionLineItem))
+                        arrangementExceptions.Add($"AP invoice {invoice.InvoiceNo} has no statement-of-financial-position line-item classification.");
+                    if (liability.EntityPaymentDueDate == default ||
+                        liability.EntityPaymentDueDate.Date < invoice.DueDate.Date)
+                        arrangementExceptions.Add($"AP invoice {invoice.InvoiceNo} has an invalid entity-to-provider payment due date.");
+                    if (!invoice.JournalEntryId.HasValue ||
+                        !journalById.TryGetValue(invoice.JournalEntryId.Value, out var sourceJournal) ||
+                        sourceJournal.Source != JournalSource.AP || sourceJournal.Reference != invoice.InvoiceNo ||
+                        sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date ||
+                        !ReconciliationService.HasExactJournalReversalLifecycle(
+                            sourceJournal, reversalsByOriginal.GetValueOrDefault(sourceJournal.Id) ?? Array.Empty<JournalEntry>(),
+                            invoice.ReversalJournalEntryId))
+                        arrangementExceptions.Add($"AP invoice {invoice.InvoiceNo} lacks exact same-company AP source-journal and reversal lifecycle evidence.");
+                    else if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid or InvoiceStatus.Cancelled))
+                        arrangementExceptions.Add($"AP invoice {invoice.InvoiceNo} is not in a reportable posted lifecycle state.");
+                }
+
+                var paymentsByLiability = providerPayments.Where(x =>
+                    arrangementLiabilities.Any(l => l.Id == x.SupplierFinanceLiabilityId)).ToList();
+                foreach (var payment in paymentsByLiability)
+                    if (payment.Amount <= 0m || payment.PaymentDate == default ||
+                        string.IsNullOrWhiteSpace(payment.ProviderReference) ||
+                        string.IsNullOrWhiteSpace(payment.EvidenceReference))
+                        arrangementExceptions.Add($"Supplier-finance provider payment {payment.Id} has incomplete amount, date, reference or evidence.");
+
+                foreach (var liability in arrangementLiabilities)
+                {
+                    if (!invoiceById.TryGetValue(liability.ApInvoiceId, out var invoice)) continue;
+                    var providerPaid = paymentsByLiability.Where(x => x.SupplierFinanceLiabilityId == liability.Id)
+                        .Sum(x => x.Amount);
+                    if (providerPaid > Math.Max(0m, invoice.Total - invoice.WhtAmount) + 0.01m)
+                        arrangementExceptions.Add($"Provider payments for AP invoice {invoice.InvoiceNo} exceed its supplier-payable amount.");
+                    if (providerPaid > 0m)
+                        arrangementExceptions.Add($"AP invoice {invoice.InvoiceNo} records supplier payment by a finance provider, but the register has no linked entity-to-provider repayment or reclassification journal. The financing-liability carrying amount cannot yet be reconciled to the ledger.");
+                }
+
+                var lineItems = arrangementLiabilities
+                    .Select(x => string.IsNullOrWhiteSpace(x.StatementOfFinancialPositionLineItem)
+                        ? "Unclassified" : x.StatementOfFinancialPositionLineItem.Trim())
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (lineItems.Length == 0) lineItems = new[] { "Unclassified" };
+                foreach (var lineItem in lineItems)
+                {
+                    var selected = arrangementLiabilities.Where(x =>
+                        string.Equals(string.IsNullOrWhiteSpace(x.StatementOfFinancialPositionLineItem)
+                            ? "Unclassified" : x.StatementOfFinancialPositionLineItem.Trim(),
+                            lineItem, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var selectedInvoiceNumbers = selected.Where(x => invoiceById.ContainsKey(x.ApInvoiceId))
+                        .Select(x => invoiceById[x.ApInvoiceId].InvoiceNo).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var openingDates = selected.Where(x => openingOutstanding.ContainsKey(
+                            invoiceById.GetValueOrDefault(x.ApInvoiceId)?.InvoiceNo ?? string.Empty))
+                        .Select(x => x.EntityPaymentDueDate.Date).ToArray();
+                    var closingDates = selected.Where(x => closingOutstanding.ContainsKey(
+                            invoiceById.GetValueOrDefault(x.ApInvoiceId)?.InvoiceNo ?? string.Empty))
+                        .Select(x => x.EntityPaymentDueDate.Date).ToArray();
+                    var selectedPayments = paymentsByLiability.Where(x => selected.Any(l => l.Id == x.SupplierFinanceLiabilityId)).ToList();
+                    decimal Outstanding(Dictionary<string, decimal> balances) =>
+                        selected.Sum(x => invoiceById.TryGetValue(x.ApInvoiceId, out var invoice)
+                            ? balances.GetValueOrDefault(invoice.InvoiceNo) : 0m);
+                    decimal PaidByProvider(DateTime asOfExclusive) => selectedPayments
+                        .Where(x => x.PaymentDate < asOfExclusive).Sum(x => x.Amount);
+                    var exceptions = arrangementExceptions.Distinct(StringComparer.Ordinal).ToArray();
+                    lines.Add(new SupplierFinanceArrangementDisclosureLine(
+                        arrangement.ArrangementReference, arrangement.FinanceProviderName,
+                        arrangement.TermsAndConditions, arrangement.SecurityAndGuarantees, lineItem,
+                        selected.Count, Outstanding(openingOutstanding), Outstanding(closingOutstanding),
+                        PaidByProvider(ReportingDates.EndExclusive(periodStart.Date.AddDays(-1))),
+                        PaidByProvider(ReportingDates.EndExclusive(periodEnd.Date)),
+                        openingDates.Length == 0 ? null : openingDates.Min(),
+                        openingDates.Length == 0 ? null : openingDates.Max(),
+                        closingDates.Length == 0 ? null : closingDates.Min(),
+                        closingDates.Length == 0 ? null : closingDates.Max(),
+                        openingComparableDueDates.Length == 0 ? null : openingComparableDueDates.Min(),
+                        openingComparableDueDates.Length == 0 ? null : openingComparableDueDates.Max(),
+                        closingComparableDueDates.Length == 0 ? null : closingComparableDueDates.Min(),
+                        closingComparableDueDates.Length == 0 ? null : closingComparableDueDates.Max(),
+                        selectedPayments.Count, exceptions));
+                }
+            }
+
+            var complete = lines.Count > 0 && lines.All(x => x.IsComplete);
+            return (lines, complete
+                ? "Supplier-finance arrangements, AP source balances, provider-payment events and opening/closing payment-date ranges are reconciled from the recorded source data."
+                : "Supplier-finance disclosure is incomplete. Financial-statement approval must remain blocked until every arrangement, provider settlement, financing-liability ledger balance and comparative payment-date range is supported by exact source evidence.");
         }
 
         private async Task<List<FinancingLiabilityMovementLine>> BuildFinancingLiabilityMovementsAsync(
