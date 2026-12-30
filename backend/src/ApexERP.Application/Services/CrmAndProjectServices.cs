@@ -1845,7 +1845,9 @@ namespace ApexERP.Application.Services
 
                 var payrollJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == run.JournalEntryId.Value &&
-                    x.Source == JournalSource.Payroll && x.Status == JournalStatus.Posted, token)
+                    x.Source == JournalSource.Payroll && x.Status == JournalStatus.Posted &&
+                    !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                        reversal.ReversalOfId == x.Id), token)
                     ?? throw new InvalidOperationException("The payroll run's linked posted payroll journal is missing or invalid.");
                 if (payrollJournal.ReversalOfId.HasValue ||
                     payrollJournal.EntryDate.Year != run.PeriodYear ||
