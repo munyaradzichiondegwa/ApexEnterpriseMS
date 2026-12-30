@@ -535,9 +535,11 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     ?? throw new InvalidOperationException("AR receipt not found in this company.");
                 var isReceiptDirection = batch.CreditsIncreaseBalance ? line.Credit > 0m : line.Debit > 0m;
                 var receiptReference = receipt.Reference;
-                if (!isReceiptDirection || !receipt.JournalEntryId.HasValue ||
-                    !await _db.JournalEntries.AnyAsync(x => x.Id == receipt.JournalEntryId.Value &&
-                        x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token) ||
+                var receiptJournal = receipt.JournalEntryId.HasValue
+                    ? await GetActiveSourceJournalAsync(receipt.JournalEntryId.Value, JournalSource.AR,
+                        receipt.ReceiptNo, receipt.ReceiptDate, token)
+                    : null;
+                if (!isReceiptDirection || receiptJournal == null ||
                     receipt.ReceiptDate != line.TransactionDate ||
                     receipt.Amount != (line.Debit + line.Credit) ||
                     !string.Equals(receipt.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
@@ -590,9 +592,11 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     ?? throw new InvalidOperationException("AP payment not found in this company.");
                 var isPaymentDirection = batch.CreditsIncreaseBalance ? line.Debit > 0m : line.Credit > 0m;
                 var paymentReference = payment.BankReference;
-                if (!isPaymentDirection || !payment.JournalEntryId.HasValue ||
-                    !await _db.JournalEntries.AnyAsync(x => x.Id == payment.JournalEntryId.Value &&
-                        x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token) ||
+                var paymentJournal = payment.JournalEntryId.HasValue
+                    ? await GetActiveSourceJournalAsync(payment.JournalEntryId.Value, JournalSource.AP,
+                        payment.PaymentNo, payment.PaymentDate, token)
+                    : null;
+                if (!isPaymentDirection || paymentJournal == null ||
                     payment.PaymentDate != line.TransactionDate ||
                     payment.Amount != (line.Debit + line.Credit) ||
                     !string.Equals(payment.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
@@ -645,6 +649,35 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
     }
     private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal) =>
         ReconciliationService.JournalReversesExactly(original, reversal);
+
+    private async Task<JournalEntry?> GetActiveSourceJournalAsync(
+        Guid journalId, JournalSource expectedSource, string expectedReference,
+        DateTime expectedDate, CancellationToken ct)
+    {
+        var journal = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+            .SingleOrDefaultAsync(x => x.Id == journalId && x.CompanyId == CompanyId, ct);
+        if (journal == null || journal.Source != expectedSource ||
+            journal.Status != JournalStatus.Posted || journal.ReversalOfId.HasValue ||
+            !string.Equals(journal.Reference, expectedReference, StringComparison.Ordinal) ||
+            journal.EntryDate.Date != expectedDate.Date ||
+            journal.Lines.Count < 2 ||
+            Math.Abs(journal.Lines.Sum(x => x.BaseDebit) -
+                journal.Lines.Sum(x => x.BaseCredit)) > 0.01m ||
+            journal.Lines.Any(x => x.Debit < 0m || x.Credit < 0m ||
+                x.BaseDebit < 0m || x.BaseCredit < 0m ||
+                (x.Debit > 0m && x.Credit > 0m) ||
+                (x.BaseDebit > 0m && x.BaseCredit > 0m) || x.ExchangeRate <= 0m ||
+                Math.Abs(x.BaseDebit - Math.Round(x.Debit * x.ExchangeRate, 6,
+                    MidpointRounding.AwayFromZero)) > 0.01m ||
+                Math.Abs(x.BaseCredit - Math.Round(x.Credit * x.ExchangeRate, 6,
+                    MidpointRounding.AwayFromZero)) > 0.01m))
+            return null;
+
+        if (await _db.JournalEntries.AsNoTracking().AnyAsync(x =>
+            x.CompanyId == CompanyId && x.ReversalOfId == journal.Id, ct))
+            return null;
+        return journal;
+    }
 
     private async Task EnsureTransactionNotCapturedAsBudgetActualAsync(Guid transactionId, CancellationToken ct)
     {
