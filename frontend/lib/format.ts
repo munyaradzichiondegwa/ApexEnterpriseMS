@@ -1,9 +1,18 @@
 // Display helpers shared by the finance screens. Pure functions so they can be tested.
 
-export function fmtMoney(value: number | null | undefined, currency = "USD"): string {
+export function fmtMoney(value: number | null | undefined, currency?: string): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "-";
+  const code = typeof currency === "string" ? currency.trim().toUpperCase() : "";
   try {
-    return value.toLocaleString("en-US", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    // Never silently label an amount USD when the active legal entity currency is unknown.
+    // Callers should pass the transaction currency or the authenticated company's functional currency.
+    return /^[A-Z]{3}$/.test(code)
+      ? new Intl.NumberFormat("en-US", {
+          style: "currency", currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2,
+        }).format(value)
+      : new Intl.NumberFormat("en-US", {
+          minimumFractionDigits: 2, maximumFractionDigits: 2,
+        }).format(value);
   } catch {
     return value.toFixed(2);
   }
