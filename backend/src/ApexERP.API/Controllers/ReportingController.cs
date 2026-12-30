@@ -1512,9 +1512,12 @@ namespace ApexERP.API.Controllers
             var managementPerformanceMeasures = await _managementPerformanceMeasures.ListAsync(CompanyId, from, to, ct);
             var ifrs18ProfitOrLossPresentation = await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
             var usesIfrs18CashFlowStart = await UsesIfrs18CashFlowStartAsync(from, ct);
+            var ias7Policies = usesIfrs18CashFlowStart
+                ? Array.Empty<Ias7CashFlowPolicyRecord>()
+                : await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct);
             var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct,
                 usesIfrs18CashFlowStart ? ifrs18ProfitOrLossPresentation : null,
-                usesIfrs18CashFlowStart);
+                usesIfrs18CashFlowStart, ias7Policies);
             var ifrs18OperatingExpensePresentation = await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct);
             var trialBalance = await _reports.GetTrialBalanceAsync(CompanyId, to, ct);
             var reconciliation = FinancialStatementReconciliationService.Evaluate(
