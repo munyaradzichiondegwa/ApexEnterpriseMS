@@ -520,6 +520,30 @@ public sealed class InventoryReconciliationIntegrationTests
         });
         Assert.Equal(10m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(10m, journal.Lines.Sum(x => x.Credit));
+
+        var nrvReversalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            gl.ReverseAsync(companyId, journal.Id, date.AddDays(1), "Attempted GL-only NRV reversal"));
+        Assert.Contains("source-aware valuation adjustment", nrvReversalError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(JournalStatus.Posted,
+            (await context.JournalEntries.SingleAsync(x => x.Id == journal.Id)).Status);
+        Assert.False(await context.JournalEntries.AnyAsync(x => x.ReversalOfId == journal.Id));
+
+        var writeOff = await service.AssessAsync(companyId, itemId, date.AddDays(2),
+            estimatedSellingPrice: 0m, costsToSell: 0m, kind: "WriteOff",
+            writeOffQuantity: 2m, reason: "Damaged stock confirmed by physical inspection",
+            writeDownExpenseAccountId: expenseAccountId, userId: userId);
+        writeOff.Status = "Approved";
+        writeOff.ApprovedBy = Guid.NewGuid();
+        await context.SaveChangesAsync();
+        var postedWriteOff = await service.PostAsync(companyId, writeOff.Id, userId);
+        var writeOffReversalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            gl.ReverseAsync(companyId, postedWriteOff.JournalEntryId!.Value,
+                date.AddDays(3), "Attempted GL-only write-off reversal"));
+        Assert.Contains("physical inventory count", writeOffReversalError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(JournalStatus.Posted,
+            (await context.JournalEntries.SingleAsync(x => x.Id == postedWriteOff.JournalEntryId)).Status);
+        Assert.False(await context.JournalEntries.AnyAsync(x => x.ReversalOfId == postedWriteOff.JournalEntryId));
+        Assert.Equal(8m, (await context.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
     }
 
 }
