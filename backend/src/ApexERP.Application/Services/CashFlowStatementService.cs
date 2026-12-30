@@ -264,7 +264,7 @@ namespace ApexERP.Application.Services
 
             var classificationExceptions = cashFlowCategoryExceptions;
             var unclassifiedBankAccountIds = accounts
-                .Where(a => (a.IsBankAccount || a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents) && !Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(a))
+                .Where(Ias7CashFlowCategoryResolver.IsInvalidCashAndCashEquivalentAccount)
                 .Select(a => a.Id).ToHashSet();
             foreach (var account in accounts.Where(a => unclassifiedBankAccountIds.Contains(a.Id)))
                 classificationExceptions.Add(
@@ -639,6 +639,15 @@ namespace ApexERP.Application.Services
         public static bool IsCashAndCashEquivalentAccount(GlAccount account) =>
             account.Type == GlAccountType.Asset &&
             account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents;
+
+        /// <summary>
+        /// Identifies both operational bank accounts and ledger accounts labelled as cash equivalents
+        /// that fail the IAS 7 asset/classification gate. This same predicate is used by entity and
+        /// group reporting so invalid balances are never silently omitted from one level only.
+        /// </summary>
+        public static bool IsInvalidCashAndCashEquivalentAccount(GlAccount account) =>
+            (account.IsBankAccount || account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents) &&
+            !IsCashAndCashEquivalentAccount(account);
 
         public static CashFlowCategoryResolution Resolve(
             IReadOnlyCollection<GlAccount> accounts,
