@@ -52,6 +52,35 @@ public sealed class GroupCashFlowStatementService
         return Math.Max(relevant.Sum(x => x.Debit), relevant.Sum(x => x.Credit));
     }
 
+    internal static HashSet<Guid> ResolveKnownDepreciationJournalIds(
+        IReadOnlyCollection<JournalEntry> journalRows,
+        IReadOnlyCollection<Guid> depreciationSourceJournalIds,
+        DateTime periodStart,
+        DateTime periodEndExclusive)
+    {
+        var known = new HashSet<Guid>();
+        foreach (var source in journalRows.Where(x => depreciationSourceJournalIds.Contains(x.Id)))
+        {
+            var siblings = journalRows.Where(x => x.CompanyId == source.CompanyId &&
+                x.ReversalOfId == source.Id).ToList();
+            if (source.Status == JournalStatus.Posted && siblings.Count == 0)
+            {
+                known.Add(source.Id);
+                continue;
+            }
+
+            if (source.Status == JournalStatus.Reversed && siblings.Count == 1 &&
+                ReconciliationService.JournalReversesExactly(source, siblings[0]))
+            {
+                known.Add(source.Id);
+                if (siblings[0].EntryDate >= periodStart && siblings[0].EntryDate < periodEndExclusive)
+                    known.Add(siblings[0].Id);
+            }
+        }
+
+        return known;
+    }
+
     private readonly ApexErpDbContext _db;
     private readonly ConsolidationService _consolidation;
 
@@ -171,29 +200,8 @@ public sealed class GroupCashFlowStatementService
                     (depreciationEntryJournalIds.Contains(j.Id) ||
                      (j.ReversalOfId.HasValue && depreciationEntryJournalIds.Contains(j.ReversalOfId.Value))))
                 .ToListAsync(ct);
-            var sourceJournals = depreciationJournalRows
-                .Where(j => depreciationEntryJournalIds.Contains(j.Id))
-                .ToList();
-            foreach (var source in sourceJournals)
-            {
-                var reversalSiblings = depreciationJournalRows
-                    .Where(j => j.CompanyId == source.CompanyId && j.ReversalOfId == source.Id)
-                    .ToList();
-                if (source.Status == JournalStatus.Posted && reversalSiblings.Count == 0)
-                {
-                    knownDepreciationJournalIds.Add(source.Id);
-                    continue;
-                }
-
-                if (source.Status == JournalStatus.Reversed && reversalSiblings.Count == 1 &&
-                    ReconciliationService.JournalReversesExactly(source, reversalSiblings[0]))
-                {
-                    knownDepreciationJournalIds.Add(source.Id);
-                    var reversal = reversalSiblings[0];
-                    if (reversal.EntryDate >= start && reversal.EntryDate < endExclusive)
-                        knownDepreciationJournalIds.Add(reversal.Id);
-                }
-            }
+            knownDepreciationJournalIds = ResolveKnownDepreciationJournalIds(
+                depreciationJournalRows, depreciationEntryJournalIds, start, endExclusive);
         }
 
         var rows = await (
