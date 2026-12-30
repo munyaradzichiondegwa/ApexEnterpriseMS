@@ -7,6 +7,20 @@ namespace ApexERP.Application.Services;
 public static class FxSettlementPosting
 {
     public const string LockKey = "fx-settlement-and-revaluation:";
+
+    internal static bool IsValidPriorSettlementLifecycle(
+        JournalEntry journal, IReadOnlyCollection<JournalEntry> directReversals,
+        DateTime settlementDate)
+    {
+        if (journal.ReversalOfId.HasValue) return false;
+        if (journal.Status == JournalStatus.Posted)
+            return directReversals.Count == 0;
+        return journal.Status == JournalStatus.Reversed &&
+            directReversals.Count == 1 &&
+            directReversals.First().Status == JournalStatus.Posted &&
+            directReversals.First().EntryDate.Date < settlementDate.Date &&
+            JournalReversesExactly(journal, directReversals.First());
+    }
     public static async Task<decimal> RateAsync(ApexErpDbContext db, Guid companyId,
         string currency, string functional, DateTime date, CancellationToken ct)
     {
@@ -135,13 +149,7 @@ public static class FxSettlementPosting
         {
             var expectedDocument = expectedDocuments[journal.Id];
             var linkedReversals = reversalsByOriginal.GetValueOrDefault(journal.Id) ?? new List<JournalEntry>();
-            var reversal = linkedReversals.Count == 1 ? linkedReversals[0] : null;
-            var lifecycleIsValid = journal.Status == JournalStatus.Posted
-                ? linkedReversals.Count == 0
-                : journal.Status == JournalStatus.Reversed && reversal != null &&
-                    reversal.Status == JournalStatus.Posted &&
-                    reversal.EntryDate.Date < settlementDate.Date &&
-                    JournalReversesExactly(journal, reversal);
+            var lifecycleIsValid = IsValidPriorSettlementLifecycle(journal, linkedReversals, settlementDate);
             var settlementLines = journal.Lines.Where(line =>
                 line.GlAccountId == control && line.Narrative == label).ToList();
             var adjustmentLines = journal.Lines.Where(line =>
