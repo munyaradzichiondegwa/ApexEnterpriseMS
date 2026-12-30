@@ -161,6 +161,24 @@ public sealed class PayrollStatutoryPaymentEvidenceValidatorTests
             102m, date, "ZIMRA-PAY-001", bankTransactionId);
         Assert.False(wrongAmount.IsValid);
 
+        // A draft reversal against the payroll liability source must be rejected while
+        // the bank payment itself remains supported by its exact posted journal.
+        context.JournalEntries.Add(new JournalEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, PeriodId = periodId,
+            EntryNo = "PAYROLL-202612-USD-REV-DRAFT",
+            Reference = "PAYROLL-202612-USD", EntryDate = date.Date,
+            Source = JournalSource.Payroll, Status = JournalStatus.Draft,
+            ReversalOfId = payrollJournalId
+        });
+        await context.SaveChangesAsync();
+        var invalidPayrollSourceReversal = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+            context, companyId, filingId, new[] { payrollRunId }, currency, "ZIMRA",
+            103m, date, "ZIMRA-PAY-001", bankTransactionId);
+        Assert.False(invalidPayrollSourceReversal.IsValid);
+        Assert.Contains("payroll liability source journal", invalidPayrollSourceReversal.Error!,
+            StringComparison.OrdinalIgnoreCase);
+
         // A stray posted reversal pointer invalidates the bank outflow even if the
         // original journal has not been transitioned out of Posted status.
         var paymentReversalId = Guid.NewGuid();
@@ -178,23 +196,5 @@ public sealed class PayrollStatutoryPaymentEvidenceValidatorTests
             103m, date, "ZIMRA-PAY-001", bankTransactionId);
         Assert.False(invalidReversal.IsValid);
         Assert.Contains("reversal", invalidReversal.Error!, StringComparison.OrdinalIgnoreCase);
-
-        context.JournalEntries.Remove(await context.JournalEntries.SingleAsync(x => x.Id == paymentReversalId));
-        await context.SaveChangesAsync();
-        context.JournalEntries.Add(new JournalEntry
-        {
-            Id = Guid.NewGuid(), CompanyId = companyId, PeriodId = periodId,
-            EntryNo = "PAYROLL-202612-USD-REV-DRAFT",
-            Reference = "PAYROLL-202612-USD", EntryDate = date.Date,
-            Source = JournalSource.Payroll, Status = JournalStatus.Draft,
-            ReversalOfId = payrollJournalId
-        });
-        await context.SaveChangesAsync();
-        var invalidPayrollSourceReversal = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
-            context, companyId, filingId, new[] { payrollRunId }, currency, "ZIMRA",
-            103m, date, "ZIMRA-PAY-001", bankTransactionId);
-        Assert.False(invalidPayrollSourceReversal.IsValid);
-        Assert.Contains("payroll liability source journal", invalidPayrollSourceReversal.Error!,
-            StringComparison.OrdinalIgnoreCase);
     }
 }

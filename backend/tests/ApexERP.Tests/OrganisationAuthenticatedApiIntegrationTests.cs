@@ -417,6 +417,16 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
             return new JwtSecurityTokenHandler().WriteToken(jwt);
         }
 
+        using var environment = new ApiHostTestEnvironment(new Dictionary<string, string?>
+        {
+            ["Jwt__Secret"] = JwtSecret,
+            ["Jwt__Issuer"] = JwtIssuer,
+            ["ConnectionStrings__Default"] = db.ConnectionString,
+            ["Frontend__Origin"] = "http://localhost:3000",
+            ["Database__ApplyMigrationsOnStartup"] = "false",
+            ["Security__RowLevelSecurity__Enabled"] = "false",
+            ["Jobs__Enabled"] = "false"
+        });
         using var factory = new TenantApiFactory(db.ConnectionString);
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization =
