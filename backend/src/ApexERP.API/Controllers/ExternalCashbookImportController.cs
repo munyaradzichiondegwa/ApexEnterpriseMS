@@ -426,6 +426,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         {
             var matched = await _db.InTransactionAsync(async token =>
             {
+                // Match and reversal must share the same company-configuration serialization point.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"bank-transaction:{CompanyId:N}:{req.BankTransactionId:N}", token);
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
@@ -518,6 +520,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         {
             var matched = await _db.InTransactionAsync(async token =>
             {
+                // Match and reversal must share the same company-configuration serialization point.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"ipsas24-ar-receipt:{CompanyId:N}:{req.SourceRecordId:N}", token);
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
@@ -575,6 +579,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         {
             var matched = await _db.InTransactionAsync(async token =>
             {
+                // Match and reversal must share the same company-configuration serialization point.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"ipsas24-ap-payment:{CompanyId:N}:{req.SourceRecordId:N}", token);
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
