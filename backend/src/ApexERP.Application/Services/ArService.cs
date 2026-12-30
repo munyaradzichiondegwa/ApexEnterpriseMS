@@ -22,9 +22,23 @@ namespace ApexERP.Application.Services
             _gl = gl;
         }
 
-        public async Task<ArInvoice> CreateInvoiceAsync(Guid companyId, Guid customerId, DateTime invoiceDate,
+        public Task<ArInvoice> CreateInvoiceAsync(Guid companyId, Guid customerId, DateTime invoiceDate,
             string currency, decimal exchangeRate, IEnumerable<ArInvoiceLineRequest> lineRequests,
             Guid vatControlAccountId, Guid? grantId = null, CancellationToken ct = default, Guid? fundCentreId = null)
+        {
+            // Hold the shared accounting-configuration lock before reading any source document.
+            // Currency/fiscal-year changes use this same lock and recheck the full source inventory.
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateInvoiceCoreAsync(companyId, customerId, invoiceDate, currency, exchangeRate,
+                    lineRequests, vatControlAccountId, grantId, token, fundCentreId);
+            }, ct);
+        }
+
+        private async Task<ArInvoice> CreateInvoiceCoreAsync(Guid companyId, Guid customerId, DateTime invoiceDate,
+            string currency, decimal exchangeRate, IEnumerable<ArInvoiceLineRequest> lineRequests,
+            Guid vatControlAccountId, Guid? grantId, CancellationToken ct, Guid? fundCentreId) 
         {
             var customer = await _db.Customers.FirstOrDefaultAsync(c => c.Id == customerId && c.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Customer not found.");
