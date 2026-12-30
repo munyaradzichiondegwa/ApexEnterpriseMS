@@ -9,6 +9,54 @@ namespace ApexERP.Tests;
 public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 {
     [PostgresFact]
+    public async Task Management_scenarios_reject_an_unmatched_reversal_pointer()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var originalId = Guid.NewGuid();
+        var asOf = DateTime.UtcNow.Date;
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Scenario reversal tenant", IsActive = true });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Scenario reversal company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = asOf.Year, PeriodNo = 1,
+                StartDate = new DateTime(asOf.Year, 1, 1), EndDate = new DateTime(asOf.Year, 12, 31)
+            });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = originalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "SCENARIO-REV-SOURCE", EntryDate = asOf.AddDays(-5),
+                    Source = JournalSource.Manual, Reference = "SCENARIO-REV-SOURCE",
+                    Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
+                    CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "SCENARIO-REV-ORPHAN", EntryDate = asOf.AddDays(-4),
+                    Source = JournalSource.Manual, Reference = "SCENARIO-REV-SOURCE",
+                    Status = JournalStatus.Posted, ReversalOfId = originalId
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ManagementScenarioAnalysisService(context);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RunAsync(companyId,
+            new ManagementScenarioAnalysisRequest(asOf, 1,
+                new[] { new ManagementScenarioAssumption("Baseline", 0m, 0m) })));
+    }
+
+    [PostgresFact]
     public async Task Scenarios_use_completed_month_gl_actuals_and_exclude_partial_as_of_month()
     {
         await using var db = await TestDb.CreateAsync();
