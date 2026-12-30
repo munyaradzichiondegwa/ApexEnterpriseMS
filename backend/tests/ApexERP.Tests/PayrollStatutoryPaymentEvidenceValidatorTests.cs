@@ -134,7 +134,7 @@ public sealed class PayrollStatutoryPaymentEvidenceValidatorTests
                 BankAccountId = bankAccountId, ExternalTransactionId = "EXT-TAX-001",
                 TransactionDate = date, Description = "ZIMRA statutory payment",
                 Reference = "ZIMRA-PAY-001", Debit = 103m, Credit = 0m, Currency = currency,
-                SourceLineNumber = 1, TransactionFingerprint = new string('b', 64),
+                SourceLineNumber = 2, TransactionFingerprint = new string('b', 64),
                 Status = BankStatementImportedTransactionStatus.Matched,
                 MatchedBankTransactionId = bankTransactionId, MatchedBy = Guid.NewGuid(), MatchedAt = date
             });
