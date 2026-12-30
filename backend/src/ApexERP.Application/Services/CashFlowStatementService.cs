@@ -236,8 +236,19 @@ namespace ApexERP.Application.Services
                     ifrs18Presentation.DiscontinuedOperations, ifrs18Presentation.ProfitOrLoss,
                     totalTaxAccountEffect);
 
+            var classificationExceptions = new List<string>();
+            var unclassifiedBankAccountIds = accounts
+                .Where(a => a.IsBankAccount && a.CashFlowCategory != CashFlowCategory.CashAndCashEquivalents)
+                .Select(a => a.Id).ToHashSet();
+            foreach (var account in accounts.Where(a => unclassifiedBankAccountIds.Contains(a.Id)))
+                classificationExceptions.Add(
+                    $"Bank GL account {account.Code} — {account.Name} is not explicitly classified as cash and cash equivalents; its balance is excluded pending accounting-policy review.");
+
+            // A bank flag identifies the operational bank account; it is not, by itself,
+            // evidence that the balance qualifies as cash and cash equivalents for IAS 7.
+            // Use only explicit chart-of-accounts classification in the statement totals.
             var cashAccounts = accounts
-                .Where(a => a.IsBankAccount || a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                .Where(a => a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
                 .ToList();
             var cashAccountIds = cashAccounts.Select(a => a.Id).ToHashSet();
 
@@ -248,7 +259,6 @@ namespace ApexERP.Application.Services
 
             // ---- Operating activities (indirect method) ----
             var operatingAdjustments = new List<CashFlowLine>();
-            var classificationExceptions = new List<string>();
             if (ifrs18StartingPoint.Exception != null)
                 classificationExceptions.Add(ifrs18StartingPoint.Exception);
             // Depreciation add-backs and their reversals are reconstructed from exact source
@@ -364,6 +374,7 @@ namespace ApexERP.Application.Services
                     journal.EntryDate >= start && journal.EntryDate < endExclusive &&
                     !knownNonCashJournalIds.Contains(journal.Id) &&
                     !cashAccountIds.Contains(account.Id) &&
+                    !unclassifiedBankAccountIds.Contains(account.Id) &&
                     (account.Type == GlAccountType.Asset || account.Type == GlAccountType.Liability ||
                      account.Type == GlAccountType.Equity) &&
                     account.CashFlowCategory == CashFlowCategory.NotApplicable &&
