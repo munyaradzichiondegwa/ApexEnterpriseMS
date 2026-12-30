@@ -280,7 +280,7 @@ namespace ApexERP.Application.Services
                          reversals[0].ReversalOfId != row.ReceiptJournalId ||
                          reversals[0].Reference != row.ReceiptNo ||
                          reversals[0].EntryDate.Date < row.JournalEntryDate.Date ||
-                         (!hasReceiptJournal || !ReconciliationService.JournalReversesExactly(receiptJournal!, reversals[0]))))
+                         (!hasReceiptJournal || !ReconciliationService.JournalReversesExactly(receiptJournal!, reversals[0])))))
                     throw new InvalidOperationException("An AR receipt allocation has incomplete or ambiguous source/reversal journal evidence.");
             }
             var allocationRows = rawAllocationRows.Select(row => new
@@ -344,7 +344,7 @@ namespace ApexERP.Application.Services
                          reversals[0].ReversalOfId != row.JournalId ||
                          reversals[0].Reference != row.CreditNoteNo ||
                          reversals[0].EntryDate.Date < row.JournalEntryDate.Date ||
-                         (!hasCreditNoteJournal || !ReconciliationService.JournalReversesExactly(creditNoteJournal!, reversals[0]))))
+                         (!hasCreditNoteJournal || !ReconciliationService.JournalReversesExactly(creditNoteJournal!, reversals[0])))))
                     throw new InvalidOperationException("An AR credit note has incomplete or ambiguous source/reversal journal evidence.");
             }
             var creditNoteRows = rawCreditNoteRows.Select(row => new
