@@ -67,7 +67,7 @@ namespace ApexERP.API.Controllers
 
         [HttpPost("accounts")]
         [HasPermission(Permissions.CashBankWrite)]
-        public async Task<IActionResult> CreateAccount([FromBody] BankAccount b)
+        public async Task<IActionResult> CreateAccount([FromBody] BankAccount b, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(b.Name) || string.IsNullOrWhiteSpace(b.AccountNo) ||
                 string.IsNullOrWhiteSpace(b.BankName))
@@ -76,26 +76,32 @@ namespace ApexERP.API.Controllers
             if (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z'))
                 return BadRequest(new { error = "Bank account currency must be a valid three-letter ISO currency code." });
 
-            await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId);
-            var glAccount = await _db.GlAccounts.FirstOrDefaultAsync(x =>
-                x.CompanyId == CompanyId && x.Id == b.GlAccountId);
-            if (glAccount == null) return BadRequest(new { error = "The bank account must map to an existing GL account in the active company." });
-            if (!glAccount.IsActive || !glAccount.IsPostable || glAccount.Type != GlAccountType.Asset || !glAccount.IsBankAccount)
-                return BadRequest(new { error = "A registered bank/cash account must map to an active, postable, bank-designated Asset GL account." });
-            if (!string.Equals(glAccount.Currency.Trim(), currency, StringComparison.OrdinalIgnoreCase))
-                return BadRequest(new { error = "The bank account currency must match its mapped GL account currency." });
-            if (await _db.BankAccounts.AnyAsync(x =>
-                x.CompanyId == CompanyId && x.GlAccountId == b.GlAccountId))
-                return Conflict(new { error = "This GL bank account is already mapped to a registered bank/cash account. Use one bank register record per GL account." });
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"bank-account-gl:{CompanyId:N}:{b.GlAccountId:N}", token);
+                var glAccount = await _db.GlAccounts.FirstOrDefaultAsync(x =>
+                    x.CompanyId == CompanyId && x.Id == b.GlAccountId, token);
+                if (glAccount == null)
+                    return BadRequest(new { error = "The bank account must map to an existing GL account in the active company." });
+                if (!glAccount.IsActive || !glAccount.IsPostable || glAccount.Type != GlAccountType.Asset || !glAccount.IsBankAccount)
+                    return BadRequest(new { error = "A registered bank/cash account must map to an active, postable, bank-designated Asset GL account." });
+                if (!string.Equals(glAccount.Currency.Trim(), currency, StringComparison.OrdinalIgnoreCase))
+                    return BadRequest(new { error = "The bank account currency must match its mapped GL account currency." });
+                if (await _db.BankAccounts.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.GlAccountId == b.GlAccountId, token))
+                    return Conflict(new { error = "This GL bank account is already mapped to a registered bank/cash account. Use one bank register record per GL account." });
 
-            b.CompanyId = CompanyId;
-            b.Name = b.Name.Trim();
-            b.AccountNo = b.AccountNo.Trim();
-            b.BankName = b.BankName.Trim();
-            b.Currency = currency;
-            _db.BankAccounts.Add(b);
-            await _db.SaveChangesAsync();
-            return Ok(b);
+                b.CompanyId = CompanyId;
+                b.Name = b.Name.Trim();
+                b.AccountNo = b.AccountNo.Trim();
+                b.BankName = b.BankName.Trim();
+                b.Currency = currency;
+                _db.BankAccounts.Add(b);
+                await _db.SaveChangesAsync(token);
+                return Ok(b);
+            }, ct);
         }
 
         [HttpGet("accounts/{bankAccountId}/transactions")]
