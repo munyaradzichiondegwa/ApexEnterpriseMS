@@ -114,7 +114,7 @@ namespace ApexERP.Application.Services
                     p => p.CompanyId == companyId && p.PeriodMonth == month &&
                         p.PeriodYear == year && p.Currency == payrollCurrency, token);
                 if (already)
-                    throw new InvalidOperationException($"A {currency} payroll run for {month}/{year} already exists.");
+                    throw new InvalidOperationException($"A {payrollCurrency} payroll run for {month}/{year} already exists.");
 
                 var run = new PayrollRun
                 {
