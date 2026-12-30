@@ -35,6 +35,9 @@ type BusinessActivityProfile = {
   preparedBy: string;
   approvedBy: string | null;
   approvedAt: string | null;
+  interestPaidCashFlowCategory?: string | null;
+  interestReceivedCashFlowCategory?: string | null;
+  dividendsReceivedCashFlowCategory?: string | null;
 };
 type Allocation = { natureCategory: Nature | ""; functionLine: string };
 type ExpensePolicy = { id: string; basis: Basis; effectiveFrom: string; effectiveTo: string | null; rationale: string; status: string; preparedBy: string; approvedBy: string | null; approvedAt: string | null };
@@ -81,6 +84,9 @@ export default function Ifrs18OperatingExpensesPage() {
   const [investmentActivityEvidence, setInvestmentActivityEvidence] = useState("");
   const [financingActivityRationale, setFinancingActivityRationale] = useState("");
   const [financingActivityEvidence, setFinancingActivityEvidence] = useState("");
+  const [interestPaidCashFlowCategory, setInterestPaidCashFlowCategory] = useState("");
+  const [interestReceivedCashFlowCategory, setInterestReceivedCashFlowCategory] = useState("");
+  const [dividendsReceivedCashFlowCategory, setDividendsReceivedCashFlowCategory] = useState("");
   const [mappings, setMappings] = useState<ExpenseMapping[]>([]);
   const [policies, setPolicies] = useState<ExpensePolicy[]>([]);
   const [policyRationale, setPolicyRationale] = useState("");
@@ -182,12 +188,16 @@ export default function Ifrs18OperatingExpensesPage() {
         providesFinancingToCustomersAsMainBusinessActivity: providesFinancing === "yes",
         investmentActivityRationale, investmentActivityEvidenceReferences: investmentEvidenceReferences,
         financingActivityRationale, financingActivityEvidenceReferences,
-        effectiveFrom, effectiveTo: effectiveTo || null
+        effectiveFrom, effectiveTo: effectiveTo || null,
+        interestPaidCashFlowCategory: interestPaidCashFlowCategory || null,
+        interestReceivedCashFlowCategory: interestReceivedCashFlowCategory || null,
+        dividendsReceivedCashFlowCategory: dividendsReceivedCashFlowCategory || null
       });
       setNotice("Main-business-activity assessment draft saved. It is not effective until independently approved.");
       setInvestsInAssets(""); setProvidesFinancing("");
       setInvestmentActivityRationale(""); setInvestmentActivityEvidence("");
       setFinancingActivityRationale(""); setFinancingActivityEvidence("");
+      setInterestPaidCashFlowCategory(""); setInterestReceivedCashFlowCategory(""); setDividendsReceivedCashFlowCategory("");
       await loadAll();
     } catch (e) { setError(extractErrorMessage(e)); }
     finally { setSaving(false); }
@@ -402,6 +412,31 @@ export default function Ifrs18OperatingExpensesPage() {
             <textarea className="input w-full mt-1 min-h-20" value={financingActivityEvidence} onChange={e => setFinancingActivityEvidence(e.target.value)} placeholder="Separate references with commas or new lines." />
           </label>
         </div>
+        {(investsInAssets === "yes" || providesFinancing === "yes") && (
+          <div className="mt-4 rounded-lg border border-slate-200 p-3 space-y-3">
+            <div>
+              <h3 className="font-medium text-sm">IAS 7 interest and dividend cash-flow policy choices</h3>
+              <p className="text-xs text-slate-500">When the related IFRS 18 profit-or-loss items are split across categories, select one category for all related cash flows. Leave blank to derive the category where the related items have one consistent presentation category. Dividends paid remain financing.</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <label className="text-sm">Interest paid
+                <select className="input w-full mt-1" value={interestPaidCashFlowCategory} onChange={e => setInterestPaidCashFlowCategory(e.target.value)}>
+                  <option value="">Derive from related P&L</option><option value="Operating">Operating</option><option value="Investing">Investing</option><option value="Financing">Financing</option>
+                </select>
+              </label>
+              <label className="text-sm">Interest received
+                <select className="input w-full mt-1" value={interestReceivedCashFlowCategory} onChange={e => setInterestReceivedCashFlowCategory(e.target.value)}>
+                  <option value="">Derive from related P&L</option><option value="Operating">Operating</option><option value="Investing">Investing</option><option value="Financing">Financing</option>
+                </select>
+              </label>
+              <label className="text-sm">Dividends received
+                <select className="input w-full mt-1" value={dividendsReceivedCashFlowCategory} onChange={e => setDividendsReceivedCashFlowCategory(e.target.value)}>
+                  <option value="">Derive from related P&L</option><option value="Operating">Operating</option><option value="Investing">Investing</option><option value="Financing">Financing</option>
+                </select>
+              </label>
+            </div>
+          </div>
+        )}
         <div className="flex justify-end mt-3">
           <button className="btn-primary" type="submit" disabled={saving || !investsInAssets || !providesFinancing || investmentActivityRationale.trim().length < 10 || financingActivityRationale.trim().length < 10}>
             Save assessment draft
@@ -427,6 +462,9 @@ export default function Ifrs18OperatingExpensesPage() {
                       <div><strong>Investment evidence:</strong> {profile.investmentActivityEvidenceReferences.join("; ") || "None supplied"}</div>
                       <div><strong>Financing rationale:</strong> {profile.financingActivityRationale}</div>
                       <div><strong>Financing evidence:</strong> {profile.financingActivityEvidenceReferences.join("; ") || "None supplied"}</div>
+                      <div><strong>Interest paid cash-flow policy:</strong> {profile.interestPaidCashFlowCategory || "Derive from related P&L category"}</div>
+                      <div><strong>Interest received cash-flow policy:</strong> {profile.interestReceivedCashFlowCategory || "Derive from related P&L category"}</div>
+                      <div><strong>Dividends received cash-flow policy:</strong> {profile.dividendsReceivedCashFlowCategory || "Derive from related P&L category"}</div>
                     </div>
                   </details>
                 </td>
