@@ -85,21 +85,24 @@ public sealed class GroupCashFlowStatementService
     private readonly ConsolidationService _consolidation;
     private readonly Ifrs18PresentationService? _ifrs18Presentation;
     private readonly ReportingFrameworkProfileService? _frameworkProfiles;
+    private readonly FrameworkAccountingRuleService? _frameworkRules;
 
     public GroupCashFlowStatementService(
         ApexErpDbContext db,
         ConsolidationService consolidation,
         Ifrs18PresentationService? ifrs18Presentation = null,
-        ReportingFrameworkProfileService? frameworkProfiles = null)
+        ReportingFrameworkProfileService? frameworkProfiles = null,
+        FrameworkAccountingRuleService? frameworkRules = null)
     {
         _db = db;
         _consolidation = consolidation;
         _ifrs18Presentation = ifrs18Presentation;
         _frameworkProfiles = frameworkProfiles;
+        _frameworkRules = frameworkRules;
     }
 
     private sealed record CashJournal(Guid Id, Guid CompanyId, DateTime Date, string EntryNo,
-        decimal LocalCash, decimal GroupCash,
+        decimal LocalCash, decimal GroupCash, decimal IncomeTaxCashMovement,
         IReadOnlyDictionary<CashFlowCategory, decimal> ActivityAmounts,
         bool ClassificationValid, string? ClassificationException,
         IReadOnlyList<CashFlowCategory> NonCashCategories, decimal NonCashAmount);
@@ -158,6 +161,39 @@ public sealed class GroupCashFlowStatementService
             .Select(a => a.Id).ToHashSet();
         if (cashAccountIds.Count == 0)
             throw new InvalidOperationException("The group has no bank or cash-and-cash-equivalents GL accounts.");
+
+        var incomeTaxMovementsByJournal = new Dictionary<(Guid CompanyId, Guid JournalId), List<IncomeTaxCashFlowMovement>>();
+        var incomeTaxControlLineIds = new HashSet<(Guid CompanyId, Guid LineId)>();
+        if (_frameworkRules != null)
+        {
+            foreach (var companyId in companyIds)
+            {
+                try
+                {
+                    var evidence = await GroupFinancialStatementPackService.ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
+                        _db, _frameworkRules, companyId, periodStart.Date, periodEnd.Date, ct);
+                    foreach (var movement in evidence.Movements)
+                    {
+                        var key = (movement.CompanyId, movement.JournalEntryId);
+                        if (!incomeTaxMovementsByJournal.TryGetValue(key, out var items))
+                            incomeTaxMovementsByJournal[key] = items = new List<IncomeTaxCashFlowMovement>();
+                        items.Add(movement);
+                        incomeTaxControlLineIds.Add((movement.CompanyId, movement.TaxControlLineId));
+                    }
+                }
+                catch (InvalidOperationException ex)
+                {
+                    if (usesIfrs18)
+                        cashFlowClassificationExceptions.Add(
+                            $"{companies[companyId].Name}: published income-tax cash-flow evidence is incomplete: {ex.Message}");
+                }
+            }
+        }
+        else if (usesIfrs18)
+        {
+            cashFlowClassificationExceptions.Add(
+                "Published income-tax source-register access is required for IFRS 18 group cash-flow reporting.");
+        }
 
         var foreignIds = group.Where(c => !string.Equals(c.FunctionalCurrency.Trim(), target,
             StringComparison.OrdinalIgnoreCase)).Select(c => c.Id).ToList();
@@ -251,7 +287,7 @@ public sealed class GroupCashFlowStatementService
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                 journal.Source != JournalSource.YearEnd && journal.Source != JournalSource.FxRevaluation &&
                 journal.EntryDate >= start && journal.EntryDate < endExclusive
-            select new { JournalId = journal.Id, journal.CompanyId, journal.EntryDate, journal.EntryNo,
+            select new { JournalId = journal.Id, LineId = line.Id, journal.CompanyId, journal.EntryDate, journal.EntryNo,
                 JournalSource = journal.Source, line.GlAccountId, AccountType = account.Type,
                 account.CashFlowCategory, line.BaseDebit, line.BaseCredit }
         ).ToListAsync(ct);
@@ -287,12 +323,17 @@ public sealed class GroupCashFlowStatementService
         {
             var cash = journal.Where(x => cashAccountIds.Contains(x.GlAccountId)).Sum(x => x.BaseDebit - x.BaseCredit);
             var resolution = ResolveCashFlowCategories(journal.Key.CompanyId, journal.Key.EntryDate);
+            var taxMovements = incomeTaxMovementsByJournal.GetValueOrDefault(
+                (journal.Key.CompanyId, journal.Key.JournalId)) ?? new List<IncomeTaxCashFlowMovement>();
+            var incomeTaxCashMovement = taxMovements.Sum(x => x.CashMovement);
             var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId))
                 .Select(x => new
                 {
                     Row = x,
-                    Category = resolution.Categories.TryGetValue(x.GlAccountId, out var category)
-                        ? category : x.CashFlowCategory
+                    Category = incomeTaxControlLineIds.Contains((journal.Key.CompanyId, x.LineId))
+                        ? CashFlowCategory.Operating
+                        : resolution.Categories.TryGetValue(x.GlAccountId, out var category)
+                            ? category : x.CashFlowCategory
                 }).ToList();
             var allocation = CashFlowActivityAllocationService.Resolve(counterpart.Select(x =>
                 ((CashFlowCategory?)x.Category, x.Row.BaseDebit, x.Row.BaseCredit)), cash);
@@ -310,7 +351,7 @@ public sealed class GroupCashFlowStatementService
             if (cash != 0m || nonCash != 0m)
                 journals[journal.Key.JournalId] = new CashJournal(journal.Key.JournalId, journal.Key.CompanyId,
                     journal.Key.EntryDate, journal.Key.EntryNo, cash,
-                    cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate),
+                    cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate), incomeTaxCashMovement,
                     allocation.Amounts, allocation.IsValid, allocation.Exception,
                     counterpart.Select(x => x.Category).Distinct().ToArray(), nonCash);
         }
@@ -395,7 +436,7 @@ public sealed class GroupCashFlowStatementService
         decimal unclassified = 0m, allCashMovements = 0m;
         foreach (var item in journals.Values.Where(x => !eliminated.Contains(x.Id)))
         {
-            if (item.LocalCash == 0m)
+            if (item.LocalCash == 0m && item.IncomeTaxCashMovement == 0m)
             {
                 if (item.NonCashAmount != 0m)
                 {
@@ -406,6 +447,13 @@ public sealed class GroupCashFlowStatementService
                 }
                 continue;
             }
+            if (item.LocalCash == 0m && item.NonCashAmount != 0m)
+            {
+                nonCashLines.Add(new GroupCashFlowLine($"Non-cash investing/financing — {item.EntryNo}",
+                    item.NonCashAmount * RateAt(item.CompanyId, item.Date), item.CompanyId));
+                if (!AreNonCashDisclosureCategoriesClassifiable(item.NonCashCategories))
+                    exceptions.Add($"Journal {item.EntryNo} contains non-cash investing/financing movements with an operating or unclassified counterpart.");
+            }
 
             allCashMovements += item.GroupCash;
             if (!item.ClassificationValid)
@@ -415,7 +463,17 @@ public sealed class GroupCashFlowStatementService
                 continue;
             }
 
-            foreach (var activity in item.ActivityAmounts)
+            var activityAmounts = item.ActivityAmounts.ToDictionary(x => x.Key, x => x.Value);
+            if (item.IncomeTaxCashMovement != 0m)
+            {
+                var operatingRemainder = activityAmounts.GetValueOrDefault(CashFlowCategory.Operating) -
+                    item.IncomeTaxCashMovement;
+                activityAmounts[CashFlowCategory.Operating] = operatingRemainder;
+                operating.Add(new GroupCashFlowLine(
+                    $"Income taxes paid/(refunded) — {item.EntryNo}",
+                    item.IncomeTaxCashMovement * RateAt(item.CompanyId, item.Date), item.CompanyId));
+            }
+            foreach (var activity in activityAmounts.Where(x => x.Value != 0m))
             {
                 var groupAmount = activity.Value * RateAt(item.CompanyId, item.Date);
                 var line = new GroupCashFlowLine(item.EntryNo, groupAmount, item.CompanyId);
