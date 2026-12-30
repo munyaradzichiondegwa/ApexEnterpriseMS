@@ -424,7 +424,7 @@ namespace ApexERP.Application.Services
         {
             if (limit <= 0 || expiresAt <= DateTime.UtcNow) throw new InvalidOperationException("Provide a positive limit and a future expiry.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
-            if (!await Db.Customers.AnyAsync(x => x.Id == customerId && x.CompanyId == companyId, ct))
+            if (!await Db.Customers.AnyAsync(x => x.Id == customerId && x.CompanyId == companyId && x.IsActive, ct))
                 throw new InvalidOperationException("The credit-limit override customer must belong to this company.");
             var o = new CreditLimitOverride { CompanyId = companyId, CustomerId = customerId, TemporaryLimit = limit, Reason = reason, ExpiresAt = expiresAt, CreatedBy = userId };
             Db.CreditLimitOverrides.Add(o);
