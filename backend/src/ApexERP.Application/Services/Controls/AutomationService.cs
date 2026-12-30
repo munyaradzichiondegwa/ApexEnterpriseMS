@@ -44,12 +44,20 @@ namespace ApexERP.Application.Services
 
         public Task<AccrualSchedule> CreateAsync(Guid companyId, string description, decimal amount, string currency,
             DateTime accrualDate, Guid expenseAccountId, Guid liabilityAccountId, Guid? supplierId,
-            bool autoReverse, Guid? costCentreId, Guid userId, CancellationToken ct = default)
+            bool autoReverse, Guid? costCentreId, Guid userId, string? currency = null, CancellationToken ct = default)
         {
             return Db.InTransactionAsync(async token =>
             {
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
-                return await CreateAccrualCoreAsync(companyId, description, amount, currency, accrualDate,
+                var functionalCurrency = JournalValidator.NormaliseCurrency(await Db.Companies
+                    .Where(c => c.Id == companyId).Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token))
+                    ?? throw new InvalidOperationException("A valid company functional currency is required for accrual capture.");
+                var selectedCurrency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
+                    ?? throw new InvalidOperationException("A valid accrual currency is required.");
+                if (!string.Equals(selectedCurrency, functionalCurrency, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Accrual schedules currently require company functional currency; foreign-currency accruals need transaction-date FX evidence.");
+                return await CreateAccrualCoreAsync(companyId, description, amount, selectedCurrency, accrualDate,
                     expenseAccountId, liabilityAccountId, supplierId, autoReverse, costCentreId, userId, token);
             }, ct);
         }
@@ -160,12 +168,20 @@ namespace ApexERP.Application.Services
 
         public Task<PrepaymentSchedule> CreateAsync(Guid companyId, string description, decimal total,
             string currency, DateTime start, int months, Guid prepaidAssetAccountId, Guid expenseAccountId,
-            Guid? supplierId, Guid? costCentreId, Guid userId, CancellationToken ct = default)
+            Guid? supplierId, Guid? costCentreId, Guid userId, string? currency = null, CancellationToken ct = default)
         {
             return Db.InTransactionAsync(async token =>
             {
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
-                return await CreatePrepaymentCoreAsync(companyId, description, total, currency, start, months,
+                var functionalCurrency = JournalValidator.NormaliseCurrency(await Db.Companies
+                    .Where(c => c.Id == companyId).Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token))
+                    ?? throw new InvalidOperationException("A valid company functional currency is required for prepayment capture.");
+                var selectedCurrency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
+                    ?? throw new InvalidOperationException("A valid prepayment currency is required.");
+                if (!string.Equals(selectedCurrency, functionalCurrency, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Prepayment schedules currently require company functional currency; foreign-currency prepayments need transaction-date FX evidence.");
+                return await CreatePrepaymentCoreAsync(companyId, description, total, selectedCurrency, start, months,
                     prepaidAssetAccountId, expenseAccountId, supplierId, costCentreId, userId, token);
             }, ct);
         }
@@ -264,14 +280,22 @@ namespace ApexERP.Application.Services
         public Task<RevenueContract> CreateContractAsync(Guid companyId, string contractNo, Guid customerId,
             DateTime start, DateTime? end, decimal transactionPrice, string currency, Guid receivableAccountId,
             Guid contractLiabilityAccountId, Guid? contractAssetAccountId,
-            IReadOnlyList<ObligationRequest> obligations, Guid userId, Guid? modifiedFrom = null,
+            IReadOnlyList<ObligationRequest> obligations, Guid userId, string? currency = null, Guid? modifiedFrom = null,
             string? modificationNote = null, CancellationToken ct = default)
         {
             return Db.InTransactionAsync(async token =>
             {
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var functionalCurrency = JournalValidator.NormaliseCurrency(await Db.Companies
+                    .Where(c => c.Id == companyId).Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token))
+                    ?? throw new InvalidOperationException("A valid company functional currency is required for revenue-contract capture.");
+                var selectedCurrency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
+                    ?? throw new InvalidOperationException("A valid revenue-contract currency is required.");
+                if (!string.Equals(selectedCurrency, functionalCurrency, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Revenue contracts currently require company functional currency; foreign-currency contracts need transaction-date FX evidence.");
                 return await CreateRevenueContractCoreAsync(companyId, contractNo, customerId, start, end,
-                    transactionPrice, currency, receivableAccountId, contractLiabilityAccountId,
+                    transactionPrice, selectedCurrency, receivableAccountId, contractLiabilityAccountId,
                     contractAssetAccountId, obligations, userId, modifiedFrom, modificationNote, token);
             }, ct);
         }
