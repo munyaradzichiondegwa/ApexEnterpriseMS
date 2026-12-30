@@ -539,7 +539,6 @@ public sealed class GroupFinancialStatementPackService
         var mappings = basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>();
         var start = ReportingDates.StartInclusive(periodStart);
         var endExclusive = ReportingDates.EndExclusive(periodEnd);
-        using var crossTenant = db.CrossTenantScope();
         var consumedCashLines = new HashSet<(Guid JournalId, Guid LineId)>();
         var resolved = new List<IncomeTaxCashFlowMovement>();
 
@@ -660,11 +659,27 @@ public sealed class GroupFinancialStatementPackService
 
     internal static async Task<IncomeTaxCashFlowEvidence> ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
         ApexErpDbContext db, FrameworkAccountingRuleService frameworkRules,
-        Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
+        Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct,
+        Guid? rootCompanyId = null)
     {
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(frameworkRules);
-        var registers = await frameworkRules.ListSourceRegistersAsync(companyId, ct);
+        IReadOnlyList<FrameworkSourceRegister> registers;
+        if (rootCompanyId.HasValue)
+        {
+            var prefix = $"reporting.source-register.v1:{companyId:N}:";
+            var values = await db.CompanySettings.IgnoreQueryFilters().AsNoTracking()
+                .Where(setting => setting.CompanyId == companyId && setting.Key.StartsWith(prefix))
+                .Select(setting => setting.Value).ToListAsync(ct);
+            registers = values.Select(value =>
+                    JsonSerializer.Deserialize<FrameworkSourceRegister>(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)))
+                .Where(register => register != null && register.CompanyId == companyId)
+                .Cast<FrameworkSourceRegister>().ToArray();
+        }
+        else
+        {
+            registers = await frameworkRules.ListSourceRegistersAsync(companyId, ct);
+        }
         var matching = registers.Where(register => register.Status == "Published" &&
             register.Draft.Kind == "income-tax" &&
             register.Draft.Start.Date == periodStart.Date &&
@@ -676,8 +691,11 @@ public sealed class GroupFinancialStatementPackService
 
         var register = matching[0];
         var draft = register.Draft;
-        var policies = await frameworkRules.ListAsync(
-            companyId, draft.Jurisdiction, draft.Framework, draft.Topic, ct);
+        var policies = rootCompanyId.HasValue
+            ? await frameworkRules.ListGroupEntityPoliciesAsync(
+                rootCompanyId.Value, companyId, draft.Jurisdiction, draft.Framework, draft.Topic, ct)
+            : await frameworkRules.ListAsync(
+                companyId, draft.Jurisdiction, draft.Framework, draft.Topic, ct);
         var policy = policies.SingleOrDefault(item => item.RuleId == draft.PolicyId &&
             item.Status == "Published" && item.EffectiveFrom.Date <= periodStart.Date &&
             (!item.EffectiveTo.HasValue || item.EffectiveTo.Value.Date >= periodEnd.Date));
@@ -693,7 +711,10 @@ public sealed class GroupFinancialStatementPackService
         var input = draft.Payload.Deserialize<TaxScheduleInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidOperationException("The published income-tax schedule payload is invalid.");
         var basis = input.Basis;
-        var functionalCurrency = await db.Companies.Where(company => company.Id == companyId)
+        var companyQuery = rootCompanyId.HasValue
+            ? db.Companies.IgnoreQueryFilters()
+            : db.Companies;
+        var functionalCurrency = await companyQuery.Where(company => company.Id == companyId)
             .Select(company => company.FunctionalCurrency).SingleOrDefaultAsync(ct);
         if (string.IsNullOrWhiteSpace(functionalCurrency) ||
             !basis.Currency.Equals(functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase))
