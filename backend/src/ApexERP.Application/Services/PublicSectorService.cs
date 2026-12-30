@@ -1537,7 +1537,28 @@ namespace ApexERP.Application.Services
                 .OrderBy(x => x.SourceKind).ThenBy(x => x.SourceCode).ToListAsync(ct);
         }
 
-        public async Task<PublicSectorExpectedCashSource> CreateExpectedCashSourceAsync(
+        public Task<PublicSectorExpectedCashSource> CreateExpectedCashSourceAsync(
+            Guid companyId, Guid budgetVersionId, string sourceKind, string sourceCode,
+            string sourceName, string? sourceIdentifier, bool isRequired,
+            DateTime effectiveFrom, DateTime effectiveTo, Guid actorId, CancellationToken ct = default,
+            string? externalSourceSystemCode = null, string? externalLedgerIdentifier = null,
+            string? externalAccountCode = null, string? externalCurrency = null,
+            bool? externalCreditsIncreaseBalance = null, string? sourceOwnerName = null,
+            string? sourceOwnerRole = null, string? sourceOwnerWorkContact = null,
+            string? sourceOwnerAuthorityEvidenceReference = null)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateExpectedCashSourceCoreAsync(companyId, budgetVersionId, sourceKind,
+                    sourceCode, sourceName, sourceIdentifier, isRequired, effectiveFrom, effectiveTo,
+                    actorId, token, externalSourceSystemCode, externalLedgerIdentifier, externalAccountCode,
+                    externalCurrency, externalCreditsIncreaseBalance, sourceOwnerName, sourceOwnerRole,
+                    sourceOwnerWorkContact, sourceOwnerAuthorityEvidenceReference);
+            }, ct);
+        }
+
+        private async Task<PublicSectorExpectedCashSource> CreateExpectedCashSourceCoreAsync(
             Guid companyId, Guid budgetVersionId, string sourceKind, string sourceCode,
             string sourceName, string? sourceIdentifier, bool isRequired,
             DateTime effectiveFrom, DateTime effectiveTo, Guid actorId, CancellationToken ct = default,
@@ -1673,7 +1694,22 @@ namespace ApexERP.Application.Services
                 .OrderBy(x => x.PeriodStart).ThenBy(x => x.CreatedAt).ToListAsync(ct);
         }
 
-        public async Task<PublicSectorCashSourceSubmission> CreateCashSourceSubmissionAsync(
+        public Task<PublicSectorCashSourceSubmission> CreateCashSourceSubmissionAsync(
+            Guid companyId, Guid expectedSourceId, int recordCount, decimal controlTotal,
+            decimal openingBalance, decimal closingBalance, string currency,
+            string evidenceReference, Guid actorId, CancellationToken ct = default,
+            string? revisionReason = null)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateCashSourceSubmissionCoreAsync(companyId, expectedSourceId, recordCount,
+                    controlTotal, openingBalance, closingBalance, currency, evidenceReference,
+                    actorId, token, revisionReason);
+            }, ct);
+        }
+
+        private async Task<PublicSectorCashSourceSubmission> CreateCashSourceSubmissionCoreAsync(
             Guid companyId, Guid expectedSourceId, int recordCount, decimal controlTotal,
             decimal openingBalance, decimal closingBalance, string currency,
             string evidenceReference, Guid actorId, CancellationToken ct = default,
@@ -3225,7 +3261,18 @@ namespace ApexERP.Application.Services
             return item;
         }
 
-        public async Task<PublicSectorBudgetAllocation> CreateBudgetAllocationAsync(Guid companyId, Guid fundCentreId,
+        public Task<PublicSectorBudgetAllocation> CreateBudgetAllocationAsync(Guid companyId, Guid fundCentreId,
+            Guid glAccountId, Guid? costCentreId, int financialYear, decimal amount, Guid actorId, CancellationToken ct = default)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateBudgetAllocationCoreAsync(companyId, fundCentreId, glAccountId,
+                    costCentreId, financialYear, amount, actorId, token);
+            }, ct);
+        }
+
+        private async Task<PublicSectorBudgetAllocation> CreateBudgetAllocationCoreAsync(Guid companyId, Guid fundCentreId,
             Guid glAccountId, Guid? costCentreId, int financialYear, decimal amount, Guid actorId, CancellationToken ct = default)
         {
             if (amount <= 0 || financialYear < 2000 || financialYear > 2200)
