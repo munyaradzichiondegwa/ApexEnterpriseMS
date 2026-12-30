@@ -595,7 +595,7 @@ public sealed class GroupFinancialStatementPackService
                     var candidates = journal.Lines.Where(line =>
                         line.GlAccountId != taxLine.GlAccountId &&
                         accounts.TryGetValue(line.GlAccountId, out var cashAccount) &&
-                        CashFlowStatementService.Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(cashAccount) &&
+                        Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(cashAccount) &&
                         line.Debit == taxLine.Credit && line.Credit == taxLine.Debit &&
                         line.BaseDebit == taxLine.BaseCredit && line.BaseCredit == taxLine.BaseDebit &&
                         string.Equals(line.Currency, taxLine.Currency, StringComparison.OrdinalIgnoreCase) &&
