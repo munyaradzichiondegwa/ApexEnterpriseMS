@@ -1728,6 +1728,15 @@ public sealed class GroupFinancialStatementPackService
         var translated = new List<GroupNoteTranslatedAmount>();
         var rateEvidence = new List<GroupNoteRateEvidence>();
         var exceptions = new List<string>();
+        foreach (var entity in schedules)
+        {
+            var status = entity.Notes.SupplierFinanceDisclosureStatus;
+            if (!status.StartsWith("Supplier-finance arrangements, AP source balances", StringComparison.Ordinal))
+                exceptions.Add($"Supplier-finance disclosure for {entity.CompanyName} is incomplete: {status}");
+            foreach (var disclosure in entity.Notes.SupplierFinanceArrangements.Where(x => !x.IsComplete))
+                exceptions.AddRange(disclosure.EvidenceExceptions.Select(reason =>
+                    $"Supplier-finance arrangement {disclosure.ArrangementReference} for {entity.CompanyName}: {reason}"));
+        }
 
         bool TryTranslate(Guid companyId, string companyName, string sourceCurrency, DateTime effectiveDate,
             decimal amount, string schedule, string description, string rateBasis)
