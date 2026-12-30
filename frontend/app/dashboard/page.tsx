@@ -201,7 +201,7 @@ function ExecutiveDashboard({ exec, error, controlsOnly, can, functionalCurrency
 
       <h3 className="font-semibold mb-2">Financial position</h3>
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4">
-        <Stat label="Cash at bank" value={fmtMoney(f.cash, functionalCurrency)} /><Stat label="Receivables" value={fmtMoney(f.receivables, functionalCurrency)} hint={f.daysSalesOutstanding != null ? `${f.daysSalesOutstanding} days sales outstanding` : undefined} />
+        <Stat label="Operational cash" value={fmtMoney(f.cash, functionalCurrency)} hint="Ledger-derived bank-designated and cash-equivalent accounts; IAS 7 statement eligibility is assessed separately." /><Stat label="Receivables" value={fmtMoney(f.receivables, functionalCurrency)} hint={f.daysSalesOutstanding != null ? `${f.daysSalesOutstanding} days sales outstanding` : undefined} />
         <Stat label="Payables" value={fmtMoney(f.payables, functionalCurrency)} hint={f.daysPayablesOutstanding != null ? `${f.daysPayablesOutstanding} days payables outstanding` : undefined} />
         <Stat label="Net working capital" value={fmtMoney(f.netWorkingCapital, functionalCurrency)} tone={f.netWorkingCapital < 0 ? "bad" : "good"} />
         <Stat label="VAT payable this month" value={fmtMoney(k.vatOutputThisMonth - k.vatInputThisMonth, functionalCurrency)} hint={`Withholding tax this month ${fmtMoney(k.withholdingThisMonth, functionalCurrency)}`} />
