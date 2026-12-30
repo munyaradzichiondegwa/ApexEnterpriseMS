@@ -732,8 +732,23 @@ namespace ApexERP.Application.Services
                 if (matches.Count == 0) return false;
                 remaining.Remove(matches[0]);
             }
+            // Settlement journals can contain both transaction-currency control lines and
+            // functional-currency FX lines. Raw amounts in different currencies cannot be
+            // added together; require exact line reversal and balanced functional amounts.
+            bool BalancedReversalEvidence(JournalEntry journal)
+            {
+                var currencies = journal.Lines.Select(x => x.Currency?.ToUpperInvariant()).Distinct().ToList();
+                if (currencies.Count <= 1) return IsBalancedPostedSourceJournal(journal);
+                return currencies.All(x => !string.IsNullOrWhiteSpace(x)) &&
+                    Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) <= Tolerance &&
+                    journal.Lines.All(x => x.ExchangeRate > 0m && x.Debit >= 0m && x.Credit >= 0m &&
+                        x.BaseDebit >= 0m && x.BaseCredit >= 0m &&
+                        !(x.Debit > 0m && x.Credit > 0m) && !(x.BaseDebit > 0m && x.BaseCredit > 0m) &&
+                        Math.Abs(x.BaseDebit - Math.Round(x.Debit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance &&
+                        Math.Abs(x.BaseCredit - Math.Round(x.Credit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) <= Tolerance);
+            }
             return remaining.Count == 0 &&
-                IsBalancedPostedSourceJournal(original) && IsBalancedPostedSourceJournal(reversal);
+                BalancedReversalEvidence(original) && BalancedReversalEvidence(reversal);
         }
 
         private static bool HasExactFundCentreInvoiceMovement(
