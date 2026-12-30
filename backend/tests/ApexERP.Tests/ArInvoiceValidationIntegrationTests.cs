@@ -343,4 +343,28 @@ public sealed class ArInvoiceValidationIntegrationTests
         Assert.Equal(60m, currentTotal.Total);
     }
 
+    [PostgresFact]
+    public async Task AR_invoice_numbers_are_unique_under_concurrent_creation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        var invoiceDate = new DateTime(2026, 12, 20);
+
+        async Task<ArInvoice> Create()
+        {
+            await using var context = db.NewContext(f.CompanyId);
+            var service = CreateService(context);
+            return await service.CreateInvoiceAsync(f.CompanyId, f.CustomerId,
+                invoiceDate, "USD", 1m, new[] { ValidLine(f.IncomeAccountId) }, Guid.NewGuid());
+        }
+
+        var created = await Task.WhenAll(Create(), Create());
+        Assert.Equal(2, created.Select(x => x.InvoiceNo).Distinct(StringComparer.Ordinal).Count());
+
+        await using var verify = db.NewContext(f.CompanyId);
+        var persisted = await verify.ArInvoices.Where(x =>
+            x.CompanyId == f.CompanyId && created.Select(y => y.Id).Contains(x.Id)).ToListAsync();
+        Assert.Equal(2, persisted.Count);
+    }
+
 }
