@@ -224,7 +224,7 @@ namespace ApexERP.Application.Services
                     await _db.AcquireTransactionLockAsync(
                         $"ap-supplier-invoice-no:{companyId:N}:{supplierId:N}:{normalizedSupplierInvoiceNo}", token);
                 var amountDateKey = invoiceDate.Date.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture)
-                    + ":" + total.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    + ":" + total.ToString("G29", System.Globalization.CultureInfo.InvariantCulture);
                 await _db.AcquireTransactionLockAsync(
                     $"ap-supplier-invoice-amount-date:{companyId:N}:{supplierId:N}:{amountDateKey}", token);
 
