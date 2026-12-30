@@ -579,4 +579,178 @@ namespace ApexERP.Application.Services
             };
         }
     }
+
+    internal sealed record CashFlowCategoryResolution(
+        IReadOnlyDictionary<Guid, CashFlowCategory> Categories,
+        IReadOnlyList<string> Exceptions);
+
+    /// <summary>
+    /// Resolves the IAS 7 special interest/dividend cash-flow natures. Before IFRS 18 (or
+    /// when it is not the reporting framework), the entity's explicit IAS 7 policy defaults
+    /// are used. Under IFRS 18, approved main-business-activity profiles drive the related
+    /// P&L category; IAS 7 policy choices are required when those related items span categories.
+    /// </summary>
+    internal static class Ias7CashFlowCategoryResolver
+    {
+        public static CashFlowCategoryResolution Resolve(
+            IReadOnlyCollection<GlAccount> accounts,
+            DateTime asOfDate,
+            Ifrs18ProfitOrLossPresentation? presentation)
+        {
+            var categories = accounts.ToDictionary(account => account.Id, account => account.CashFlowCategory);
+            var exceptions = new List<string>();
+            var specialGroups = accounts.Where(account => IsSpecialNature(account.CashFlowCategory))
+                .GroupBy(account => account.CashFlowCategory);
+
+            var segment = presentation == null
+                ? null
+                : presentation.Segments.Count == 0
+                    ? presentation
+                    : presentation.Segments.SingleOrDefault(item =>
+                        asOfDate.Date >= item.PeriodStart.Date && asOfDate.Date <= item.PeriodEnd.Date);
+
+            foreach (var group in specialGroups)
+            {
+                var nature = group.Key;
+                var groupAccounts = group.ToList();
+                var expectedTypeValid = groupAccounts.All(account => nature switch
+                {
+                    CashFlowCategory.InterestPaid => account.Type == GlAccountType.Expense,
+                    CashFlowCategory.InterestReceived => account.Type == GlAccountType.Income,
+                    CashFlowCategory.DividendsReceived => account.Type == GlAccountType.Income,
+                    CashFlowCategory.DividendsPaid => account.Type is GlAccountType.Equity or GlAccountType.Expense,
+                    _ => false
+                });
+                if (!expectedTypeValid)
+                {
+                    AddException(groupAccounts, "has an account type inconsistent with its interest/dividend cash-flow nature");
+                    continue;
+                }
+
+                if (nature == CashFlowCategory.DividendsPaid)
+                {
+                    SetGroupCategory(groupAccounts, CashFlowCategory.Financing);
+                    continue;
+                }
+
+                if (presentation == null)
+                {
+                    SetGroupCategory(groupAccounts, DefaultCategory(nature));
+                    continue;
+                }
+
+                var profile = segment?.BusinessActivityProfile;
+                if (segment == null || profile == null ||
+                    !string.Equals(profile.Status, "Approved", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(segment.BusinessActivityProfileStatus, "Approved", StringComparison.OrdinalIgnoreCase))
+                {
+                    AddException(groupAccounts,
+                        "requires an independently approved IFRS 18 main-business-activity profile covering the cash-flow date");
+                    continue;
+                }
+
+                var hasSpecifiedMainActivity = profile.InvestsInAssetsAsMainBusinessActivity ||
+                    profile.ProvidesFinancingToCustomersAsMainBusinessActivity;
+                if (!hasSpecifiedMainActivity)
+                {
+                    SetGroupCategory(groupAccounts, DefaultCategory(nature));
+                    continue;
+                }
+
+                var accountLines = segment.AccountLines
+                    .Where(line => groupAccounts.Any(account => account.Id == line.AccountId))
+                    .ToDictionary(line => line.AccountId, line => line.Category);
+                var missingAccounts = groupAccounts.Where(account => !accountLines.ContainsKey(account.Id)).ToList();
+                if (missingAccounts.Count > 0)
+                {
+                    AddException(missingAccounts,
+                        "has no approved IFRS 18 profit-or-loss category for the related interest/dividend income or expense");
+                    continue;
+                }
+
+                var relatedCategories = groupAccounts.Select(account => accountLines[account.Id])
+                    .Distinct(StringComparer.Ordinal).ToArray();
+                var policyChoice = PolicyChoice(profile, nature);
+                string? resolvedCategory;
+                if (relatedCategories.Length == 1)
+                {
+                    resolvedCategory = relatedCategories[0];
+                    if (policyChoice != null && !string.Equals(policyChoice, resolvedCategory, StringComparison.Ordinal))
+                    {
+                        AddException(groupAccounts,
+                            $"has one related IFRS 18 P&L category ({resolvedCategory}) that conflicts with its IAS 7 policy choice ({policyChoice})");
+                        continue;
+                    }
+                }
+                else
+                {
+                    resolvedCategory = policyChoice;
+                    if (resolvedCategory == null)
+                    {
+                        AddException(groupAccounts,
+                            "has related IFRS 18 P&L items in multiple categories and requires one approved IAS 7 cash-flow policy choice");
+                        continue;
+                    }
+                }
+
+                var cashFlowCategory = MapPresentationCategory(resolvedCategory);
+                if (!cashFlowCategory.HasValue)
+                {
+                    AddException(groupAccounts,
+                        $"has related IFRS 18 P&L category '{resolvedCategory}' that cannot be mapped to an IAS 7 cash-flow activity");
+                    continue;
+                }
+                SetGroupCategory(groupAccounts, cashFlowCategory.Value);
+            }
+
+            return new CashFlowCategoryResolution(categories, exceptions.Distinct(StringComparer.Ordinal).ToList());
+
+            void SetGroupCategory(IEnumerable<GlAccount> groupAccounts, CashFlowCategory category)
+            {
+                foreach (var account in groupAccounts) categories[account.Id] = category;
+            }
+
+            void AddException(IEnumerable<GlAccount> groupAccounts, string reason)
+            {
+                var codes = string.Join(", ", groupAccounts.Select(account => account.Code).OrderBy(code => code, StringComparer.Ordinal));
+                foreach (var account in groupAccounts) categories[account.Id] = CashFlowCategory.NotApplicable;
+                exceptions.Add($"IAS 7 cash-flow classification for {natureLabel(groupAccounts)} GL account(s) {codes} {reason}.");
+            }
+        }
+
+        private static bool IsSpecialNature(CashFlowCategory category) =>
+            category is CashFlowCategory.InterestPaid or CashFlowCategory.InterestReceived or
+                CashFlowCategory.DividendsPaid or CashFlowCategory.DividendsReceived;
+
+        private static CashFlowCategory DefaultCategory(CashFlowCategory nature) => nature switch
+        {
+            CashFlowCategory.InterestPaid => CashFlowCategory.Financing,
+            CashFlowCategory.InterestReceived => CashFlowCategory.Investing,
+            CashFlowCategory.DividendsReceived => CashFlowCategory.Investing,
+            CashFlowCategory.DividendsPaid => CashFlowCategory.Financing,
+            _ => CashFlowCategory.NotApplicable
+        };
+
+        private static string? PolicyChoice(Ifrs18BusinessActivityProfileRecord profile, CashFlowCategory nature) => nature switch
+        {
+            CashFlowCategory.InterestPaid => profile.InterestPaidCashFlowCategory,
+            CashFlowCategory.InterestReceived => profile.InterestReceivedCashFlowCategory,
+            CashFlowCategory.DividendsReceived => profile.DividendsReceivedCashFlowCategory,
+            _ => null
+        };
+
+        private static CashFlowCategory? MapPresentationCategory(string? category) => category switch
+        {
+            Ifrs18PresentationCategories.Operating => CashFlowCategory.Operating,
+            Ifrs18PresentationCategories.Investing => CashFlowCategory.Investing,
+            Ifrs18PresentationCategories.Financing => CashFlowCategory.Financing,
+            _ => null
+        };
+
+        private static string natureLabel(IEnumerable<GlAccount> accounts)
+        {
+            var first = accounts.FirstOrDefault();
+            return first?.CashFlowCategory.ToString() ?? "Special";
+        }
+    }
 }
