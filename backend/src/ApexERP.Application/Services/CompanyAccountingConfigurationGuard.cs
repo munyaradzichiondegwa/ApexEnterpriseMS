@@ -17,93 +17,92 @@ public static class CompanyAccountingConfigurationGuard
             throw new ArgumentException("A company is required.", nameof(companyId));
 
         using var crossTenant = db.CrossTenantScope();
-        return await db.JournalEntries.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ApInvoices.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ArInvoices.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ApPayments.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ArReceipts.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PayrollRuns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.InventoryMovements.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.BankTransactions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PurchaseOrders.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.GoodsReceipts.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.FixedAssets.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.DepreciationEntries.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.SupplierReturns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.IntercompanyTransactions.IgnoreQueryFilters().AnyAsync(x => x.FromCompanyId == companyId || x.ToCompanyId == companyId, ct) ||
-            await db.NettingBatches.IgnoreQueryFilters().AnyAsync(x => x.CompanyAId == companyId || x.CompanyBId == companyId, ct) ||
-            await db.DividendDeclarations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.EclProvisionRuns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.AccrualSchedules.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ProjectCostJournals.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            // Draft measurement schedules and governed monetary registers are also tied to
-            // the current functional currency even before they generate a journal.
-            await db.MaterialityConfigurations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PrepaymentSchedules.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.RevenueContracts.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ImpairmentAssessments.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.InventoryNrvAssessments.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.CreditLimitOverrides.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ArCreditNotes.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ApPaymentRuns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.BankReconciliations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PettyCashFunds.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PettyCashVouchers.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            // Public-sector budget, commitment and cash-source records can contain
-            // functional-currency amounts before a corresponding GL journal is posted.
-            await db.FundCentres.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorBudgetVersions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorBudgetVersionLines.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorBudgetReconciliations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorBudgetAllocations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorBudgetExecutionActuals.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorBudgetVarianceExplanations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.Commitments.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.CommitmentLedgerEntries.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorExpectedCashSources.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorCashSourceSubmissions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorCashSourceReconciliationLines.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            // Imported statement batches carry denomination and opening/closing balances
-            // even when their transactions have not yet been matched or journaled.
-            await db.BankStatementImportBatches.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.BankStatementImportedTransactions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ExternalCashbookImportBatches.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ExternalCashbookImportedTransactions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ExternalCashbookTransferPairs.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.AssetRevaluations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            // Inventory cost layers, asset components and project/manufacturing cost plans
-            // can hold functional-currency valuations without a posted journal yet.
-            await db.InventoryCostLayers.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.InventoryLotBalances.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.FixedAssetComponentAllocations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ProjectResourcePlans.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ProjectMilestones.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ProjectMilestoneBillings.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ProjectMilestoneCredits.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ProjectCloseouts.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.SalesQuotes.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.SalesOrders.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.CustomerReturns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.WorkOrders.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ManufacturingWorkCentres.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.WorkOrderRoutingOperations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ManufacturingScrapRecords.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ManufacturingReworkRecords.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ManufacturingVariances.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            // Donor and statutory source registers may carry transaction currency before
-            // the corresponding subledger or GL settlement is completed.
-            await db.Grants.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.SubAwards.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.Distributions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.GrantCloseoutChecklists.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ModifiedCashRecognitionPolicies.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ModifiedCashRecognitionMappings.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ModifiedCashRecognitionLedgerEvents.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.PublicSectorGoodsReceiptAcceptances.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ZimbabweDswtWithholdingRecords.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ZimbabweDswtFilings.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ZimbabweElectronicCommerceRevenueRecords.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.ZimbabweElectronicCommerceFilings.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.FinancialStatementNotes.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct);
+
+        // Evaluate the entire source inventory in one SQL round-trip. This endpoint is
+        // rarely used, but a chain of dozens of sequential AnyAsync calls would otherwise
+        // make a legitimate configuration check scale with the number of modules.
+        return await db.Companies.IgnoreQueryFilters().AnyAsync(company =>
+            company.Id == companyId && (
+                db.JournalEntries.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ApInvoices.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ArInvoices.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ApPayments.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ArReceipts.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PayrollRuns.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.InventoryMovements.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.BankTransactions.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PurchaseOrders.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.GoodsReceipts.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.FixedAssets.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.DepreciationEntries.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.SupplierReturns.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.IntercompanyTransactions.IgnoreQueryFilters().Any(x =>
+                    x.FromCompanyId == company.Id || x.ToCompanyId == company.Id) ||
+                db.NettingBatches.IgnoreQueryFilters().Any(x =>
+                    x.CompanyAId == company.Id || x.CompanyBId == company.Id) ||
+                db.DividendDeclarations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.EclProvisionRuns.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.AccrualSchedules.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ProjectCostJournals.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.MaterialityConfigurations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PrepaymentSchedules.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.RevenueContracts.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ImpairmentAssessments.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.InventoryNrvAssessments.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.CreditLimitOverrides.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ArCreditNotes.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ApPaymentRuns.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.BankReconciliations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PettyCashFunds.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PettyCashVouchers.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.FundCentres.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorBudgetVersions.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorBudgetVersionLines.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorBudgetReconciliations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorBudgetAllocations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorBudgetExecutionActuals.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorBudgetVarianceExplanations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.Commitments.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.CommitmentLedgerEntries.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorExpectedCashSources.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorCashSourceSubmissions.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorCashSourceReconciliationLines.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.BankStatementImportBatches.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.BankStatementImportedTransactions.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ExternalCashbookImportBatches.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ExternalCashbookImportedTransactions.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ExternalCashbookTransferPairs.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.AssetRevaluations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.InventoryCostLayers.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.InventoryLotBalances.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.FixedAssetComponentAllocations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ProjectResourcePlans.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ProjectMilestones.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ProjectMilestoneBillings.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ProjectMilestoneCredits.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ProjectCloseouts.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.SalesQuotes.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.SalesOrders.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.CustomerReturns.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.WorkOrders.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ManufacturingWorkCentres.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.WorkOrderRoutingOperations.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ManufacturingScrapRecords.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ManufacturingReworkRecords.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ManufacturingVariances.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.Grants.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.SubAwards.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.Distributions.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.GrantCloseoutChecklists.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ModifiedCashRecognitionPolicies.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ModifiedCashRecognitionMappings.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ModifiedCashRecognitionLedgerEvents.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.PublicSectorGoodsReceiptAcceptances.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ZimbabweDswtWithholdingRecords.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ZimbabweDswtFilings.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ZimbabweElectronicCommerceRevenueRecords.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.ZimbabweElectronicCommerceFilings.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id) ||
+                db.FinancialStatementNotes.IgnoreQueryFilters().Any(x => x.CompanyId == company.Id)
+            ), ct);
     }
 }
