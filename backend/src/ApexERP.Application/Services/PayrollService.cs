@@ -280,6 +280,36 @@ namespace ApexERP.Application.Services
                 if (run.Status != PayrollRunStatus.Draft)
                     throw new InvalidOperationException("Only draft payroll runs can be approved and posted.");
 
+                // A draft is a snapshot, not permission to post stale payroll inputs. Rebuild
+                // under the same company-configuration lock and compare every employee amount
+                // and allocation before posting; changed salary, rates, bands or dimensions
+                // require an explicit recalculation and fresh approval.
+                var allowances = run.Lines.ToDictionary(line => line.EmployeeId, line => line.Allowances);
+                var recalculatedLines = await BuildLinesAsync(companyId, run.Id, run.PeriodMonth,
+                    run.PeriodYear, allowances, run.Currency, token);
+                var savedLines = run.Lines.ToDictionary(line => line.EmployeeId);
+                var payrollInputsChanged = recalculatedLines.Count != run.Lines.Count ||
+                    recalculatedLines.Any(current =>
+                    {
+                        if (!savedLines.TryGetValue(current.EmployeeId, out var saved)) return true;
+                        return saved.BasicPay != current.BasicPay ||
+                            saved.Allowances != current.Allowances ||
+                            saved.GrossPay != current.GrossPay ||
+                            saved.Paye != current.Paye ||
+                            saved.NssaEmployee != current.NssaEmployee ||
+                            saved.NssaEmployer != current.NssaEmployer ||
+                            saved.AidsLevy != current.AidsLevy ||
+                            saved.OtherDeductions != current.OtherDeductions ||
+                            saved.NetPay != current.NetPay ||
+                            saved.CostCentreId != current.CostCentreId ||
+                            saved.FundCentreId != current.FundCentreId ||
+                            saved.GrantId != current.GrantId ||
+                            saved.ProjectId != current.ProjectId;
+                    });
+                if (payrollInputsChanged)
+                    throw new InvalidOperationException(
+                        "Payroll inputs or effective-dated statutory rates changed after this draft was calculated. Recalculate the draft and obtain fresh approval before posting.");
+
                 var entryDate = new DateTime(run.PeriodYear, run.PeriodMonth,
                     DateTime.DaysInMonth(run.PeriodYear, run.PeriodMonth));
                 var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
