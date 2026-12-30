@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -238,6 +239,10 @@ namespace ApexERP.Application.Services
                     catch (InvalidOperationException ex)
                     {
                         incomeTaxEvidenceException = ex.Message;
+                    }
+                    catch (JsonException)
+                    {
+                        incomeTaxEvidenceException = "The published income-tax source register contains an invalid schedule payload.";
                     }
                 }
             }
