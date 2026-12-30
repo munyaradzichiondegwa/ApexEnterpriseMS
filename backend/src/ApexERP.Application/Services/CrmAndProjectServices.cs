@@ -246,6 +246,7 @@ namespace ApexERP.Application.Services
 
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
@@ -506,6 +507,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A milestone name, due date, positive amount, currency, exchange rate and preparer are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-milestone:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
@@ -812,6 +814,7 @@ namespace ApexERP.Application.Services
             var normalizedSource = sourceType.Trim();
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" + normalizedSource + ":" + sourceId.ToString("N"), token);
                 var priorSourceJournals = await _db.ProjectCostJournals.Where(x =>
