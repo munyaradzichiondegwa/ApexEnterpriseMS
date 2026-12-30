@@ -151,6 +151,90 @@ public sealed class CashFlowStatementIntegrationTests
     }
 
     [PostgresFact]
+    public async Task US_GAAP_capitalised_interest_paid_from_a_dedicated_payable_account_is_investing_cash_flow()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var capitalisedInterestPayableId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "US GAAP Capitalised Interest Cash Flow Entity",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 3,
+                StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = cashId, CompanyId = companyId, Code = "1000", Name = "Bank",
+                    Type = GlAccountType.Asset, IsBankAccount = true,
+                    CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
+                },
+                new GlAccount
+                {
+                    Id = capitalisedInterestPayableId, CompanyId = companyId, Code = "2115",
+                    Name = "Capitalised interest payable", Type = GlAccountType.Liability,
+                    CashFlowCategory = CashFlowCategory.CapitalisedInterestPaid
+                });
+            var opening = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "OPEN-CAPINT",
+                EntryDate = new DateTime(2026, 2, 28), Source = JournalSource.Manual,
+                Status = JournalStatus.Posted
+            };
+            var payment = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "PAY-CAPINT",
+                EntryDate = new DateTime(2026, 3, 15), Source = JournalSource.Manual,
+                Status = JournalStatus.Posted, Reference = "CAPITALISED-INTEREST-PAID"
+            };
+            seed.JournalEntries.AddRange(opening, payment);
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = opening.Id, GlAccountId = cashId,
+                    Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = opening.Id, GlAccountId = capitalisedInterestPayableId,
+                    Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = payment.Id, GlAccountId = capitalisedInterestPayableId,
+                    Debit = 25m, BaseDebit = 25m, Currency = "USD", ExchangeRate = 1m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = payment.Id, GlAccountId = cashId,
+                    Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new CashFlowStatementService(context, new ReportingService(context));
+        var result = await service.GetStatementAsync(companyId,
+            new DateTime(2026, 3, 1), new DateTime(2026, 3, 31),
+            reportingFrameworkCode: "US_GAAP");
+
+        Assert.Equal(-25m, result.NetCashFromInvesting);
+        Assert.Equal(100m, result.CashAtStart);
+        Assert.Equal(75m, result.CashAtEnd);
+        Assert.Equal(0m, result.ReconciliationDifference);
+        Assert.Empty(result.ClassificationExceptions);
+    }
+
+    [PostgresFact]
     public async Task Accrual_framework_cash_flow_requires_published_income_tax_cash_evidence()
     {
         await using var db = await TestDb.CreateAsync();
