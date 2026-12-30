@@ -119,16 +119,9 @@ namespace ApexERP.Application.Services
             string? normalizedSupplierInvoiceNo = null;
             if (!string.IsNullOrWhiteSpace(supplierInvoiceNo))
             {
-                // Duplicate control: supplier invoice identity is normalized across case,
-                // punctuation and leading zeroes. The final check is repeated under a
-                // transaction-scoped lock immediately before persistence.
                 normalizedSupplierInvoiceNo = ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(supplierInvoiceNo);
                 if (string.IsNullOrWhiteSpace(normalizedSupplierInvoiceNo))
                     throw new InvalidOperationException("The supplier invoice number must contain at least one letter or digit.");
-                var existing = await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.SupplierId == supplierId && i.Status != InvoiceStatus.Cancelled).ToListAsync(ct);
-                var clash = existing.FirstOrDefault(i => ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(i.SupplierInvoiceNo) == normalizedSupplierInvoiceNo);
-                if (clash != null)
-                    throw new InvalidOperationException($"Supplier invoice {supplierInvoiceNo} has already been captured as {clash.InvoiceNo}.");
             }
 
             var taxCodeIds = requestedLines.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
@@ -224,19 +217,32 @@ namespace ApexERP.Application.Services
                 // Generate the document number inside the same transaction as its insert;
                 // GenerateNoAsync uses a transaction-scoped company/prefix lock.
                 invoice.InvoiceNo = await GenerateNoAsync(companyId, "PINV", token);
+                // Acquire duplicate-detection locks in a stable order. Invoice-number
+                // identity and same-supplier/same-date/same-amount heuristics are separate
+                // keys because either condition can identify a likely duplicate.
                 if (normalizedSupplierInvoiceNo != null)
-                {
                     await _db.AcquireTransactionLockAsync(
-                        $"ap-supplier-invoice:{companyId:N}:{supplierId:N}:{normalizedSupplierInvoiceNo}", token);
-                    var supplierInvoices = await _db.ApInvoices.Where(i =>
-                        i.CompanyId == companyId && i.SupplierId == supplierId &&
-                        i.Status != InvoiceStatus.Cancelled).ToListAsync(token);
-                    var concurrentDuplicate = supplierInvoices.FirstOrDefault(i =>
-                        ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(i.SupplierInvoiceNo) ==
-                        normalizedSupplierInvoiceNo);
-                    if (concurrentDuplicate != null)
-                        throw new InvalidOperationException(
-                            $"Supplier invoice {supplierInvoiceNo} has already been captured as {concurrentDuplicate.InvoiceNo}.");
+                        $"ap-supplier-invoice-no:{companyId:N}:{supplierId:N}:{normalizedSupplierInvoiceNo}", token);
+                var amountDateKey = invoiceDate.Date.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture)
+                    + ":" + total.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                await _db.AcquireTransactionLockAsync(
+                    $"ap-supplier-invoice-amount-date:{companyId:N}:{supplierId:N}:{amountDateKey}", token);
+
+                var supplierInvoices = await _db.ApInvoices.Where(i =>
+                    i.CompanyId == companyId && i.SupplierId == supplierId &&
+                    i.Status != InvoiceStatus.Cancelled).ToListAsync(token);
+                var concurrentDuplicate = supplierInvoices.FirstOrDefault(i =>
+                    ApexERP.Domain.Controls.ValuationRules.LikelyDuplicate(
+                        i.SupplierInvoiceNo, i.Total, i.InvoiceDate,
+                        supplierInvoiceNo, total, invoiceDate));
+                if (concurrentDuplicate != null)
+                {
+                    var duplicateNumber = normalizedSupplierInvoiceNo != null &&
+                        ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(concurrentDuplicate.SupplierInvoiceNo) ==
+                        normalizedSupplierInvoiceNo;
+                    throw new InvalidOperationException(duplicateNumber
+                        ? $"Supplier invoice {supplierInvoiceNo} has already been captured as {concurrentDuplicate.InvoiceNo}."
+                        : $"Supplier invoice for {supplier.Name} with amount {total} on {invoiceDate:yyyy-MM-dd} appears to duplicate existing invoice {concurrentDuplicate.InvoiceNo}.");
                 }
 
                 _db.ApInvoices.Add(invoice);
