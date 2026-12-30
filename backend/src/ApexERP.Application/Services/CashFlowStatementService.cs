@@ -687,10 +687,27 @@ namespace ApexERP.Application.Services
 
                 var profile = segment?.BusinessActivityProfile;
                 if (segment == null || profile == null ||
-                    !string.Equals(profile.Status, "Approved", StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(profile.Status, "Approved", StringComparison.OrdinalIgnoreCase) ||
+                    !profile.ApprovedBy.HasValue || !profile.ApprovedAt.HasValue ||
+                    asOfDate.Date < profile.EffectiveFrom.Date ||
+                    (profile.EffectiveTo.HasValue && asOfDate.Date > profile.EffectiveTo.Value.Date))
                 {
                     AddException(groupAccounts,
-                        "requires an independently approved IFRS 18 main-business-activity profile covering the cash-flow date");
+                        "requires one independently approved, effective IFRS 18 main-business-activity profile covering the cash-flow date");
+                    continue;
+                }
+
+                var profileEvidenceComplete =
+                    (!profile.InvestsInAssetsAsMainBusinessActivity ||
+                        (!string.IsNullOrWhiteSpace(profile.InvestmentActivityRationale) &&
+                         profile.InvestmentActivityEvidenceReferences.Any(x => !string.IsNullOrWhiteSpace(x)))) &&
+                    (!profile.ProvidesFinancingToCustomersAsMainBusinessActivity ||
+                        (!string.IsNullOrWhiteSpace(profile.FinancingActivityRationale) &&
+                         profile.FinancingActivityEvidenceReferences.Any(x => !string.IsNullOrWhiteSpace(x))));
+                if (!profileEvidenceComplete)
+                {
+                    AddException(groupAccounts,
+                        "has an approved IFRS 18 main-business-activity profile without the rationale and evidence references required for its asserted activities");
                     continue;
                 }
 
