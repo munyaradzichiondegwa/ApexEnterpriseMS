@@ -1878,13 +1878,11 @@ namespace ApexERP.Application.Services
                                     .Where(x => x.CompanyId == companyId && itemIds.Contains(x.InventoryItemId) &&
                                         x.AssessmentDate < endExclusive && x.Status == "Posted")
                                     .OrderBy(x => x.AssessmentDate).ThenBy(x => x.Id).ToListAsync(ct);
-                            var nrvWriteDowns = nrvAssessments.Where(x => x.Kind != "WriteOff")
-                                .Sum(x => x.WriteDownAmount);
                             var nrvJournalIds = nrvAssessments.Where(x => x.JournalEntryId.HasValue)
                                 .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
                             var nrvJournals = nrvJournalIds.Length == 0
                                 ? new List<JournalEntry>()
-                                : await _db.JournalEntries.Include(x => x.Lines)
+                                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                                     .Where(x => x.CompanyId == companyId &&
                                         (nrvJournalIds.Contains(x.Id) ||
                                          (x.ReversalOfId.HasValue && nrvJournalIds.Contains(x.ReversalOfId.Value))))
@@ -1895,6 +1893,7 @@ namespace ApexERP.Application.Services
                                 .ToDictionary(x => x.Key, x => x.ToList());
                             var nrvSourceExceptionCount = 0;
                             var nrvMovementExceptionCount = 0;
+                            var activeNrvAssessmentIds = new HashSet<Guid>();
                             foreach (var assessment in nrvAssessments.Where(x => x.WriteDownAmount > 0m))
                             {
                                 if (!assessment.JournalEntryId.HasValue ||
@@ -1912,6 +1911,7 @@ namespace ApexERP.Application.Services
                                         x.GlAccountId == item.AssetAccountId && x.BaseDebit == 0m &&
                                         x.BaseCredit == assessment.WriteDownAmount).ToList();
                                     var exactJournal = journal.CompanyId == companyId &&
+                                        !journal.ReversalOfId.HasValue &&
                                         journal.Source == JournalSource.Inventory &&
                                         journal.Reference == $"INV-{assessment.Kind}-{assessment.Id.ToString("N")[..8]}" &&
                                         journal.EntryDate.Date == assessment.AssessmentDate.Date &&
@@ -1920,14 +1920,32 @@ namespace ApexERP.Application.Services
                                         inventoryLines.Count == 1 &&
                                         journal.Lines.Sum(x => x.BaseDebit) == journal.Lines.Sum(x => x.BaseCredit);
                                     if (!exactJournal) nrvSourceExceptionCount++;
-                                    if (journal.Status == JournalStatus.Reversed &&
-                                        (!nrvReversalsByOriginal.TryGetValue(journal.Id, out var reversals) ||
-                                         !reversals.Any(x => x.Status == JournalStatus.Posted)))
+
+                                    var reversals = nrvReversalsByOriginal.GetValueOrDefault(journal.Id) ??
+                                        new List<JournalEntry>();
+                                    var reversalEvidenceValid = journal.Status switch
+                                    {
+                                        JournalStatus.Posted => reversals.Count == 0,
+                                        JournalStatus.Reversed => reversals.Count == 1 &&
+                                            JournalReversesExactly(journal, reversals[0]),
+                                        _ => false
+                                    };
+                                    if (!reversalEvidenceValid)
+                                    {
                                         nrvSourceExceptionCount++;
-                                    if (nrvReversalsByOriginal.TryGetValue(journal.Id, out var reversalRows) &&
-                                        reversalRows.Any(x => x.Status == JournalStatus.Posted &&
-                                            x.EntryDate.Date < endExclusive))
-                                        nrvSourceExceptionCount++;
+                                    }
+                                    else
+                                    {
+                                        var reversedByAsOf = journal.Status == JournalStatus.Reversed &&
+                                            reversals[0].EntryDate < endExclusive;
+                                        // A write-off also changes inventory quantity. Its journal reversal
+                                        // has no paired stock movement, so do not certify a pre-as-of
+                                        // write-off reversal until a dated inventory restoration exists.
+                                        if (reversedByAsOf && assessment.Kind == "WriteOff")
+                                            nrvSourceExceptionCount++;
+                                        else if (!reversedByAsOf && assessment.Kind != "WriteOff")
+                                            activeNrvAssessmentIds.Add(assessment.Id);
+                                    }
                                 }
 
                                 var expectedQuantity = assessment.Kind == "WriteOff" ? -assessment.Quantity : 0m;
@@ -1955,6 +1973,9 @@ namespace ApexERP.Application.Services
                             var unlinkedCurrentQuantityCount = items.Count(item =>
                                 Math.Abs(item.QuantityOnHand) > quantityTolerance &&
                                 !movementByItem.ContainsKey(item.Id));
+                            var nrvWriteDowns = nrvAssessments
+                                .Where(x => x.Kind != "WriteOff" && activeNrvAssessmentIds.Contains(x.Id))
+                                .Sum(x => x.WriteDownAmount);
                             var historicalMovementValue = movementRows.Sum(x => x.Quantity * x.UnitCost) -
                                 nrvWriteDowns;
                             sub = historicalMovementValue;
