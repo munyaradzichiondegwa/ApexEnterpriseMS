@@ -1370,7 +1370,7 @@ public sealed class GroupFinancialStatementPackService
                 return (notes.PropertyPlantEquipment.Count,
                     notes.PropertyPlantEquipment.Count == 0
                         ? "No fixed-asset movement schedule identified."
-                        : "Derived from fixed-asset register and posted GL movements; measurement and note review remain required.");
+                        : notes.PpeMovementStatus + " Measurement and note review remain required.");
             case "INVENTORY":
                 var inventoryCount = notes.Inventory.Count;
                 var incompleteInventory = notes.Inventory.Count(x => !x.MovementHistoryComplete);
@@ -1733,6 +1733,10 @@ public sealed class GroupFinancialStatementPackService
             var status = entity.Notes.SupplierFinanceDisclosureStatus;
             if (!status.StartsWith("Supplier-finance arrangements, AP source balances", StringComparison.Ordinal))
                 exceptions.Add($"Supplier-finance disclosure for {entity.CompanyName} is incomplete: {status}");
+            var ppeStatus = entity.Notes.PpeMovementStatus;
+            if (!ppeStatus.StartsWith("PPE gross-cost, accumulated-depreciation and component-transfer movements reconcile",
+                    StringComparison.Ordinal))
+                exceptions.Add($"PPE movement disclosure for {entity.CompanyName} is incomplete: {ppeStatus}");
             foreach (var disclosure in entity.Notes.SupplierFinanceArrangements.Where(x => !x.IsComplete))
                 exceptions.AddRange(disclosure.EvidenceExceptions.Select(reason =>
                     $"Supplier-finance arrangement {disclosure.ArrangementReference} for {entity.CompanyName}: {reason}"));
@@ -2092,6 +2096,52 @@ public sealed class GroupFinancialStatementPackService
                 TryTranslate(company.Id, company.Name, functionalCurrency, charge.PeriodDate,
                     charge.Amount, "PPE depreciation movement", charge.FixedAssetId.ToString(),
                     "Depreciation transaction-date rate");
+
+            var componentTransfers = await _db.FixedAssetComponentAllocations.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.Status == "Posted" &&
+                    x.AllocationDate >= ReportingDates.StartInclusive(periodStart) &&
+                    x.AllocationDate < endExclusive)
+                .OrderBy(x => x.AllocationDate).ThenBy(x => x.BatchId).ThenBy(x => x.ComponentAssetId)
+                .ToListAsync(ct);
+            foreach (var transfer in componentTransfers)
+            {
+                if (!transfer.JournalEntryId.HasValue ||
+                    !assetEventJournals.TryGetValue(transfer.JournalEntryId.Value, out var transferJournal) ||
+                    transferJournal.CompanyId != company.Id || transferJournal.Status != JournalStatus.Posted ||
+                    transferJournal.Source != JournalSource.Assets ||
+                    transferJournal.Reference != "ASSET-COMPONENT-ALLOC-" + transfer.BatchId.ToString("N") ||
+                    transferJournal.EntryDate.Date != transfer.AllocationDate.Date)
+                {
+                    exceptions.Add($"PPE component transfer {transfer.BatchId} for {company.Name} lacks a matching posted Assets journal; transfer translation is not accepted.");
+                    continue;
+                }
+                var parentName = assets.FirstOrDefault(x => x.Id == transfer.ParentAssetId)?.Name ?? transfer.ParentAssetId.ToString();
+                var componentName = assets.FirstOrDefault(x => x.Id == transfer.ComponentAssetId)?.Name ?? transfer.ComponentAssetId.ToString();
+                TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate,
+                    transfer.AllocatedCost, "PPE component cost transfers in", componentName,
+                    "Component transfer date; historical non-cash reallocation");
+                TryTranslate(company.Id, company.Name, functionalCurrency, -transfer.AllocatedCost,
+                    "PPE component cost transfers out", parentName,
+                    "Component transfer date; historical non-cash reallocation");
+                if (transfer.AllocatedAccumulatedDepreciation != 0m)
+                {
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate,
+                        transfer.AllocatedAccumulatedDepreciation, "PPE component accumulated depreciation transfers in",
+                        componentName, "Component transfer date; historical non-cash reallocation");
+                    TryTranslate(company.Id, company.Name, functionalCurrency, -transfer.AllocatedAccumulatedDepreciation,
+                        "PPE component accumulated depreciation transfers out", parentName,
+                        "Component transfer date; historical non-cash reallocation");
+                }
+                if (transfer.AllocatedRevaluationSurplus != 0m)
+                {
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocatedRevaluationSurplus,
+                        "PPE component revaluation surplus transfers in", componentName,
+                        "Component transfer date; historical non-cash reallocation");
+                    TryTranslate(company.Id, company.Name, functionalCurrency, -transfer.AllocatedRevaluationSurplus,
+                        "PPE component revaluation surplus transfers out", parentName,
+                        "Component transfer date; historical non-cash reallocation");
+                }
+            }
 
             // Translate segment revenue/expense from the source journal lines, not the period totals.
             var segmentRows = await (
