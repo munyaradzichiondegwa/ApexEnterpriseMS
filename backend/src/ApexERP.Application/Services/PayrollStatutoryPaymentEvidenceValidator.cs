@@ -157,6 +157,9 @@ public static class PayrollStatutoryPaymentEvidenceValidator
             paymentJournal.EntryDate.Date != paidAt.Date ||
             !string.Equals(paymentJournal.Reference, expectedPaymentReference, StringComparison.Ordinal))
             return Invalid("The bank movement must link to a posted bank/manual journal carrying the exact statutory filing and agency reference.");
+        if (await db.JournalEntries.AsNoTracking().AnyAsync(x =>
+            x.CompanyId == companyId && x.ReversalOfId == paymentJournal.Id, ct))
+            return Invalid("The statutory payment journal has a reversal record and cannot support a completed statutory payment.");
 
         var bankLines = paymentJournal.Lines.Where(x => x.GlAccountId == bankAccount.GlAccountId).ToList();
         var taxLines = paymentJournal.Lines.Where(x => liabilityAccountIds.Contains(x.GlAccountId)).ToList();
