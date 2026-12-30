@@ -756,21 +756,24 @@ namespace ApexERP.Application.Services
             foreach (var source in original.Lines)
             {
                 var matches = remaining.Where(candidate =>
-                    candidate.GlAccountId == source.GlAccountId &&
-                    candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
-                    candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
-                    string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
-                    candidate.ExchangeRate == source.ExchangeRate &&
-                    candidate.CostCentreId == source.CostCentreId &&
-                    candidate.FundCentreId == source.FundCentreId &&
-                    candidate.GrantId == source.GrantId &&
-                    candidate.TaxCodeId == source.TaxCodeId &&
-                    candidate.ProjectId == source.ProjectId &&
-                    (!requireFxAllocationNarrative ||
-                        ((source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true) ==
-                         (candidate.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true) &&
-                         (source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) != true ||
-                          string.Equals(candidate.Narrative, source.Narrative, StringComparison.Ordinal)))).ToList();
+                {
+                    var sourceHasFxAllocation = source.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true;
+                    var reversalHasFxAllocation = candidate.Narrative?.Contains("ApexERP-FX-INV:", StringComparison.Ordinal) == true;
+                    return candidate.GlAccountId == source.GlAccountId &&
+                        candidate.Debit == source.Credit && candidate.Credit == source.Debit &&
+                        candidate.BaseDebit == source.BaseCredit && candidate.BaseCredit == source.BaseDebit &&
+                        string.Equals(candidate.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        candidate.ExchangeRate == source.ExchangeRate &&
+                        candidate.CostCentreId == source.CostCentreId &&
+                        candidate.FundCentreId == source.FundCentreId &&
+                        candidate.GrantId == source.GrantId &&
+                        candidate.TaxCodeId == source.TaxCodeId &&
+                        candidate.ProjectId == source.ProjectId &&
+                        (!requireFxAllocationNarrative ||
+                            (sourceHasFxAllocation == reversalHasFxAllocation &&
+                             (!sourceHasFxAllocation ||
+                              string.Equals(candidate.Narrative, source.Narrative, StringComparison.Ordinal))));
+                }).ToList();
                 if (matches.Count == 0) return false;
                 remaining.Remove(matches[0]);
             }
