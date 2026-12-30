@@ -55,17 +55,17 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             new GlAccount
             {
                 CompanyId = parentId, Code = "BANK-GROUP", Name = "Group cash",
-                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             },
             new GlAccount
             {
                 CompanyId = companyAId, Code = "BANK-SELLER", Name = "Seller cash",
-                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             },
             new GlAccount
             {
                 CompanyId = companyBId, Code = "BANK-BUYER", Name = "Buyer cash",
-                Type = GlAccountType.Asset, Currency = buyerCurrency, IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = buyerCurrency, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             },
             new GlAccount
             {
@@ -236,8 +236,8 @@ public sealed class ConsolidationIntercompanyIntegrationTests
                 new GlAccount { Id = apBId, CompanyId = companyBId, Code = "AP-IC", Name = "Intercompany AP", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = revenueAId, CompanyId = companyAId, Code = "REV-IC", Name = "Intercompany revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expenseBId, CompanyId = companyBId, Code = "EXP-IC", Name = "Intercompany expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = bankAId, CompanyId = companyAId, Code = "BANK-IC-A", Name = "Seller bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true },
-                new GlAccount { Id = bankBId, CompanyId = companyBId, Code = "BANK-IC-B", Name = "Buyer bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true });
+                new GlAccount { Id = bankAId, CompanyId = companyAId, Code = "BANK-IC-A", Name = "Seller bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = bankBId, CompanyId = companyBId, Code = "BANK-IC-B", Name = "Buyer bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents });
             seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyAId, Code = "IC-BUYER", Name = "Group buyer", Currency = "USD", LinkedCompanyId = companyBId, IsActive = true });
             seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyBId, Code = "IC-SELLER", Name = "Group seller", Currency = "USD", LinkedCompanyId = companyAId, ApAccountId = apBId, IsActive = true });
             seed.InterCompanyRules.AddRange(
@@ -733,7 +733,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             seed.GlAccounts.Add(new GlAccount
             {
                 CompanyId = group.CompanyAId, Code = "BANK-AGEING", Name = "Bank",
-                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             });
             var customer = new Customer { CompanyId = group.CompanyAId, Code = "AGEING-CUST", Name = "Ageing customer", Currency = "USD", IsActive = true };
             seed.Customers.Add(customer);
@@ -869,7 +869,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             seed.GlAccounts.Add(new GlAccount
             {
                 CompanyId = group.CompanyAId, Code = "BANK-ALLOC", Name = "Bank",
-                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             });
             await seed.SaveChangesAsync();
         }
