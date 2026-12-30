@@ -33,6 +33,19 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
                 new[] { "CompanyId", "SupplierReturnId", "ApInvoiceId" }));
         Assert.True(index.IsUnique);
         Assert.Equal("\\\"Status\\\" <> 2", index.GetFilter());
+
+        await context.Database.OpenConnectionAsync();
+        await using var command = context.Database.GetDbConnection().CreateCommand();
+        command.CommandText = """
+            SELECT indexdef
+            FROM pg_indexes
+            WHERE schemaname = current_schema()
+              AND indexname = 'IX_ApSupplierCreditNotes_CompanyId_SupplierReturnId_ApInvoiceId';
+            """;
+        var definition = Convert.ToString(await command.ExecuteScalarAsync());
+        Assert.NotNull(definition);
+        Assert.Contains("CREATE UNIQUE INDEX", definition, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("WHERE (\\\"Status\\\" <> 2)", definition, StringComparison.Ordinal);
     }
 
     private static GlPostingService Gl(ApexErpDbContext db) =>
