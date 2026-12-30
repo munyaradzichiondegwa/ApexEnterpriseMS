@@ -429,15 +429,21 @@ public sealed class InventoryReconciliationIntegrationTests
         Assert.Equal(50m, valid.GlTotal);
         Assert.Equal("Reconciled", valid.Status);
 
-        var alteredLine = await ctx.JournalLines.FirstAsync(x => x.JournalEntryId == reversalJournalId);
-        alteredLine.Debit += 1m;
-        alteredLine.BaseDebit += 1m;
-        await ctx.SaveChangesAsync();
+        await using (var tamperContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var alteredLine = await tamperContext.JournalLines.FirstAsync(x =>
+                x.JournalEntryId == reversalJournalId);
+            alteredLine.Debit += 1m;
+            alteredLine.BaseDebit += 1m;
+            var immutabilityError = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => tamperContext.SaveChangesAsync());
+            Assert.Contains("immutable", immutabilityError.Message, StringComparison.OrdinalIgnoreCase);
+        }
 
-        var invalid = await service.RunAsync(companyId, "Inventory", asOf, Guid.NewGuid());
-        Assert.Equal("Unreconciled", invalid.Status);
-        Assert.Contains("NRV/obsolescence value adjustments", invalid.Explanation,
-            StringComparison.OrdinalIgnoreCase);
+        var protectedReconciliation = await service.RunAsync(companyId, "Inventory", asOf, Guid.NewGuid());
+        Assert.Equal("Reconciled", protectedReconciliation.Status);
+        Assert.Equal(50m, protectedReconciliation.SubledgerTotal);
+        Assert.Equal(50m, protectedReconciliation.GlTotal);
     }
 
 }
