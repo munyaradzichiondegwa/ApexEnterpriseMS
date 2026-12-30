@@ -442,7 +442,7 @@ namespace ApexERP.Tests
             }
 
             // These identifiers normalize to the same supplier-document identity.
-            var results = await Task.WhenAll(Create("SUP-001/2026"), Create("sup0012026"));
+            var results = await Task.WhenAll(Create("SUP-001/2026"), Create("sup1/2026"));
             Assert.Single(results.Where(x => x.Invoice != null));
             var rejected = Assert.Single(results.Where(x => x.Error != null));
             Assert.Contains("already been captured", rejected.Error!, StringComparison.OrdinalIgnoreCase);
