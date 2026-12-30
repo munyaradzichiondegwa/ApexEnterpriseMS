@@ -1049,8 +1049,10 @@ public sealed class ConsolidationIntercompanyIntegrationTests
                 DueDate = new DateTime(2026, 1, 31), Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
                 JournalEntryId = journal.Id };
+            var income = await seed.GlAccounts.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyAId && x.Code == "4000");
             invoice.Lines.Add(new ArInvoiceLine { Description = "Service", Quantity = 1m,
-                UnitPrice = 100m, LineSubtotal = 100m, LineTotal = 100m });
+                UnitPrice = 100m, LineSubtotal = 100m, LineTotal = 100m, GlAccountId = income.Id });
             seed.ArInvoices.Add(invoice);
             await seed.SaveChangesAsync();
             invoiceId = invoice.Id;
