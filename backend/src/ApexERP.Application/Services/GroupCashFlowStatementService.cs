@@ -83,11 +83,19 @@ public sealed class GroupCashFlowStatementService
 
     private readonly ApexErpDbContext _db;
     private readonly ConsolidationService _consolidation;
+    private readonly Ifrs18PresentationService? _ifrs18Presentation;
+    private readonly ReportingFrameworkProfileService? _frameworkProfiles;
 
-    public GroupCashFlowStatementService(ApexErpDbContext db, ConsolidationService consolidation)
+    public GroupCashFlowStatementService(
+        ApexErpDbContext db,
+        ConsolidationService consolidation,
+        Ifrs18PresentationService? ifrs18Presentation = null,
+        ReportingFrameworkProfileService? frameworkProfiles = null)
     {
         _db = db;
         _consolidation = consolidation;
+        _ifrs18Presentation = ifrs18Presentation;
+        _frameworkProfiles = frameworkProfiles;
     }
 
     private sealed record CashJournal(Guid Id, Guid CompanyId, DateTime Date, string EntryNo,
@@ -115,6 +123,33 @@ public sealed class GroupCashFlowStatementService
 
         var accounts = await _db.GlAccounts.IgnoreQueryFilters()
             .Where(a => companyIds.Contains(a.CompanyId)).ToListAsync(ct);
+        var accountsByCompany = accounts.GroupBy(account => account.CompanyId)
+            .ToDictionary(grouping => grouping.Key, grouping => (IReadOnlyCollection<GlAccount>)grouping.ToList());
+        var usesIfrs18 = await UsesIfrs18CashFlowStartAsync(parentCompanyId, periodStart, ct);
+        var presentations = new Dictionary<Guid, Ifrs18ProfitOrLossPresentation>();
+        if (usesIfrs18 && _ifrs18Presentation != null)
+        {
+            foreach (var companyId in companyIds)
+                presentations[companyId] = await _ifrs18Presentation.GetPresentationAsync(
+                    companyId, periodStart.Date, periodEnd.Date, ct);
+        }
+        var cashFlowResolutions = new Dictionary<(Guid CompanyId, DateTime Date), CashFlowCategoryResolution>();
+        var cashFlowClassificationExceptions = new List<string>();
+        CashFlowCategoryResolution ResolveCashFlowCategories(Guid companyId, DateTime date)
+        {
+            var key = (companyId, date.Date);
+            if (!cashFlowResolutions.TryGetValue(key, out var resolution))
+            {
+                var companyAccounts = accountsByCompany.GetValueOrDefault(companyId) ?? Array.Empty<GlAccount>();
+                var presentation = presentations.GetValueOrDefault(companyId);
+                resolution = Ias7CashFlowCategoryResolver.Resolve(companyAccounts, date.Date, presentation,
+                    requireIfrs18Profile: usesIfrs18 && presentation == null);
+                cashFlowResolutions[key] = resolution;
+                cashFlowClassificationExceptions.AddRange(resolution.Exceptions.Select(message =>
+                    $"{companies[companyId].Name}: {message}"));
+            }
+            return resolution;
+        }
         var cashAccountIds = accounts.Where(a => a.IsBankAccount ||
             a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents).Select(a => a.Id).ToHashSet();
         if (cashAccountIds.Count == 0)
@@ -222,13 +257,20 @@ public sealed class GroupCashFlowStatementService
         foreach (var journal in rows.GroupBy(x => new { x.JournalId, x.CompanyId, x.EntryDate, x.EntryNo }))
         {
             var cash = journal.Where(x => cashAccountIds.Contains(x.GlAccountId)).Sum(x => x.BaseDebit - x.BaseCredit);
-            var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId)).ToList();
+            var resolution = ResolveCashFlowCategories(journal.Key.CompanyId, journal.Key.EntryDate);
+            var counterpart = journal.Where(x => !cashAccountIds.Contains(x.GlAccountId))
+                .Select(x => new
+                {
+                    Row = x,
+                    Category = resolution.Categories.TryGetValue(x.GlAccountId, out var category)
+                        ? category : x.CashFlowCategory
+                }).ToList();
             var allocation = CashFlowActivityAllocationService.Resolve(counterpart.Select(x =>
-                ((CashFlowCategory?)x.CashFlowCategory, x.BaseDebit, x.BaseCredit)), cash);
+                ((CashFlowCategory?)x.Category, x.Row.BaseDebit, x.Row.BaseCredit)), cash);
             var nonCash = CalculateNonCashInvestingFinancingAmount(counterpart.Select(x =>
-                ((CashFlowCategory?)x.CashFlowCategory, x.BaseDebit, x.BaseCredit)));
+                ((CashFlowCategory?)x.Category, x.Row.BaseDebit, x.Row.BaseCredit)));
             if (cash == 0m && nonCash == 0m &&
-                journal.Any(x => IsUnclassifiedNonCashBalanceSheetMovement(x.AccountType, x.CashFlowCategory)) &&
+                counterpart.Any(x => IsUnclassifiedNonCashBalanceSheetMovement(x.Row.AccountType, x.Category)) &&
                 journal.First().JournalSource != JournalSource.Impairment &&
                 !knownDepreciationJournalIds.Contains(journal.Key.JournalId))
             {
@@ -240,10 +282,11 @@ public sealed class GroupCashFlowStatementService
                     journal.Key.EntryDate, journal.Key.EntryNo, cash,
                     cash * RateAt(journal.Key.CompanyId, journal.Key.EntryDate),
                     allocation.Amounts, allocation.IsValid, allocation.Exception,
-                    counterpart.Select(x => x.CashFlowCategory).Distinct().ToArray(), nonCash);
+                    counterpart.Select(x => x.Category).Distinct().ToArray(), nonCash);
         }
 
-        var exceptions = new List<string>(unclassifiedNonCashExceptions);
+        var exceptions = new List<string>(unclassifiedNonCashExceptions.Concat(cashFlowClassificationExceptions)
+            .Distinct(StringComparer.Ordinal));
         var eliminations = new List<GroupCashFlowElimination>();
         var eliminated = new HashSet<Guid>();
         var eliminatedPairs = new HashSet<(Guid First, Guid Second)>();
