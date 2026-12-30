@@ -627,7 +627,8 @@ namespace ApexERP.Application.Services
         public static CashFlowCategoryResolution Resolve(
             IReadOnlyCollection<GlAccount> accounts,
             DateTime asOfDate,
-            Ifrs18ProfitOrLossPresentation? presentation)
+            Ifrs18ProfitOrLossPresentation? presentation,
+            bool requireIfrs18Profile = false)
         {
             var categories = accounts.ToDictionary(account => account.Id, account => account.CashFlowCategory);
             var exceptions = new List<string>();
@@ -674,6 +675,12 @@ namespace ApexERP.Application.Services
 
                 if (presentation == null)
                 {
+                    if (requireIfrs18Profile)
+                    {
+                        AddException(groupAccounts,
+                            "requires an IFRS 18 profit-or-loss presentation and approved main-business-activity profile");
+                        continue;
+                    }
                     SetGroupCategory(groupAccounts, DefaultCategory(nature));
                     continue;
                 }
