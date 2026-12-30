@@ -509,15 +509,21 @@ namespace ApexERP.Application.Services
             foreach (var note in creditNotes)
             {
                 var noteInPeriod = note.CreditNoteDate >= start && note.CreditNoteDate < endExclusive;
-                var sourceInvoiceValid = sourceInvoices.TryGetValue(note.ApInvoiceId, out var sourceInvoice) &&
-                    sourceInvoice.CompanyId == companyId && sourceInvoice.SupplierId == note.SupplierId &&
-                    sourceInvoice.Currency == note.Currency && sourceInvoice.ExchangeRate == note.ExchangeRate &&
-                    sourceInvoice.JournalEntryId.HasValue &&
-                    journals.TryGetValue(sourceInvoice.JournalEntryId.Value, out var sourceInvoiceJournal) &&
+                var sourceInvoiceEvidence = sourceInvoices.GetValueOrDefault(note.ApInvoiceId);
+                JournalEntry? sourceInvoiceJournal = null;
+                if (sourceInvoiceEvidence?.JournalEntryId is Guid sourceInvoiceJournalId)
+                    journals.TryGetValue(sourceInvoiceJournalId, out sourceInvoiceJournal);
+                var sourceInvoiceValid = sourceInvoiceEvidence != null &&
+                    sourceInvoiceEvidence.CompanyId == companyId &&
+                    sourceInvoiceEvidence.SupplierId == note.SupplierId &&
+                    sourceInvoiceEvidence.Currency == note.Currency &&
+                    sourceInvoiceEvidence.ExchangeRate == note.ExchangeRate &&
+                    sourceInvoiceEvidence.JournalEntryId.HasValue &&
+                    sourceInvoiceJournal != null &&
                     sourceInvoiceJournal.Source == JournalSource.AP &&
                     !sourceInvoiceJournal.ReversalOfId.HasValue &&
-                    sourceInvoiceJournal.Reference == sourceInvoice.InvoiceNo &&
-                    sourceInvoiceJournal.EntryDate.Date == sourceInvoice.InvoiceDate.Date &&
+                    sourceInvoiceJournal.Reference == sourceInvoiceEvidence.InvoiceNo &&
+                    sourceInvoiceJournal.EntryDate.Date == sourceInvoiceEvidence.InvoiceDate.Date &&
                     sourceInvoiceJournal.Status is JournalStatus.Posted or JournalStatus.Reversed;
                 if (sourceInvoiceValid)
                 {
@@ -526,8 +532,11 @@ namespace ApexERP.Application.Services
                         directReversalsByOriginal.GetValueOrDefault(sourceInvoiceJournalEvidence.Id) ??
                         new List<JournalEntry>();
                     sourceInvoiceValid = sourceInvoiceJournalEvidence.Status == JournalStatus.Posted
-                        ? sourceInvoiceReversals.Count == 0
+                        ? sourceInvoiceReversals.Count == 0 &&
+                            !sourceInvoiceEvidence!.ReversalJournalEntryId.HasValue
                         : sourceInvoiceReversals.Count == 1 &&
+                            sourceInvoiceEvidence!.ReversalJournalEntryId == sourceInvoiceReversals[0].Id &&
+                            sourceInvoiceReversals[0].Source == JournalSource.AP &&
                             sourceInvoiceReversals[0].Status == JournalStatus.Posted &&
                             sourceInvoiceReversals[0].ReversalOfId == sourceInvoiceJournalEvidence.Id &&
                             sourceInvoiceReversals[0].Reference == sourceInvoiceJournalEvidence.Reference &&
