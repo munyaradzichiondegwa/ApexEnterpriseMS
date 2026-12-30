@@ -70,6 +70,36 @@ public static class CompanyAccountingConfigurationGuard
             await db.ExternalCashbookImportBatches.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.ExternalCashbookImportedTransactions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
             await db.ExternalCashbookTransferPairs.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
-            await db.AssetRevaluations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct);
+            await db.AssetRevaluations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            // Inventory cost layers, asset components and project/manufacturing cost plans
+            // can hold functional-currency valuations without a posted journal yet.
+            await db.InventoryCostLayers.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.InventoryLotBalances.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.FixedAssetComponentAllocations.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ProjectResourcePlans.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ProjectMilestones.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ProjectMilestoneBillings.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ProjectMilestoneCredits.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ProjectCloseouts.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.SalesQuotes.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.SalesOrders.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.CustomerReturns.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.WorkOrders.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ManufacturingVariances.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            // Donor and statutory source registers may carry transaction currency before
+            // the corresponding subledger or GL settlement is completed.
+            await db.Grants.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.SubAwards.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.Distributions.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.GrantCloseoutChecklists.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ModifiedCashRecognitionPolicies.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ModifiedCashRecognitionMappings.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ModifiedCashRecognitionLedgerEvents.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.PublicSectorGoodsReceiptAcceptances.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ZimbabweDswtWithholdingRecords.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ZimbabweDswtFilings.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ZimbabweElectronicCommerceRevenueRecords.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.ZimbabweElectronicCommerceFilings.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct) ||
+            await db.FinancialStatementNotes.IgnoreQueryFilters().AnyAsync(x => x.CompanyId == companyId, ct);
     }
 }
