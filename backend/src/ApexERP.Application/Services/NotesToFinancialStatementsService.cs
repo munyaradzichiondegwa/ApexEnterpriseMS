@@ -33,7 +33,7 @@ namespace ApexERP.Application.Services
         decimal ForeignExchangeChanges, decimal OtherChanges, decimal ClosingBalance,
         decimal ReconciliationDifference, IReadOnlyList<string> OtherChangeSourceReferences)
     {
-        public bool RequiresOtherChangeExplanation => Math.Abs(OtherChanges) >= 0.01m;
+        public bool RequiresOtherChangeExplanation => OtherChangeSourceReferences.Count > 0;
         public bool IsReconciled => Math.Abs(ReconciliationDifference) < 0.01m;
     }
 
