@@ -42,6 +42,10 @@ namespace ApexERP.Application.Services
 
     internal static class SupplierFinanceDisclosureEvidence
     {
+        internal static bool PaymentPredatesInvoiceOrArrangement(
+            DateTime paymentDate, DateTime invoiceDate, DateTime arrangementStart) =>
+            paymentDate.Date < invoiceDate.Date || paymentDate.Date < arrangementStart.Date;
+
         internal static bool HasUnconvertedForeignCurrencyProviderPayments(
             string functionalCurrency, IEnumerable<(string InvoiceCurrency, decimal Amount)> payments)
         {
@@ -660,10 +664,21 @@ namespace ApexERP.Application.Services
                 var paymentsByLiability = providerPayments.Where(x =>
                     arrangementLiabilities.Any(l => l.Id == x.SupplierFinanceLiabilityId)).ToList();
                 foreach (var payment in paymentsByLiability)
+                {
                     if (payment.Amount <= 0m || payment.PaymentDate == default ||
                         string.IsNullOrWhiteSpace(payment.ProviderReference) ||
                         string.IsNullOrWhiteSpace(payment.EvidenceReference))
                         arrangementExceptions.Add($"Supplier-finance provider payment {payment.Id} has incomplete amount, date, reference or evidence.");
+
+                    var liability = arrangementLiabilities.FirstOrDefault(x => x.Id == payment.SupplierFinanceLiabilityId);
+                    if (liability is null || !invoiceById.TryGetValue(liability.ApInvoiceId, out var paymentInvoice))
+                        arrangementExceptions.Add($"Supplier-finance provider payment {payment.Id} has no same-company linked invoice.");
+                    else if (SupplierFinanceDisclosureEvidence.PaymentPredatesInvoiceOrArrangement(
+                                 payment.PaymentDate, paymentInvoice.InvoiceDate, arrangement.EffectiveFrom))
+                        arrangementExceptions.Add($"Supplier-finance provider payment {payment.Id} predates the invoice or the arrangement.");
+                    else if (string.IsNullOrWhiteSpace(paymentInvoice.Currency))
+                        arrangementExceptions.Add($"Supplier-finance provider payment {payment.Id} has no invoice currency.");
+                }
 
                 foreach (var liability in arrangementLiabilities)
                 {

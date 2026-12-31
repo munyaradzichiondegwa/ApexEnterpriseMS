@@ -59,4 +59,19 @@ public class SupplierFinanceDisclosureEvidenceTests
         Assert.Equal(0m, SupplierFinanceDisclosureEvidence.SumFunctionalCurrencyProviderPayments(
             "USD", new[] { (InvoiceCurrency: "ZWL", Amount: 25m) }));
     }
+
+    [Fact]
+    public void Provider_payment_must_not_predate_invoice_or_arrangement()
+    {
+        var invoice = new System.DateTime(2026, 5, 10);
+        var arrangement = new System.DateTime(2026, 6, 1);
+        Assert.True(SupplierFinanceDisclosureEvidence.PaymentPredatesInvoiceOrArrangement(
+            new System.DateTime(2026, 5, 9), invoice, arrangement));
+        Assert.True(SupplierFinanceDisclosureEvidence.PaymentPredatesInvoiceOrArrangement(
+            new System.DateTime(2026, 5, 31), invoice, arrangement));
+        Assert.True(SupplierFinanceDisclosureEvidence.PaymentPredatesInvoiceOrArrangement(
+            new System.DateTime(2026, 6, 1), new System.DateTime(2026, 6, 2), arrangement));
+        Assert.False(SupplierFinanceDisclosureEvidence.PaymentPredatesInvoiceOrArrangement(
+            new System.DateTime(2026, 6, 1), invoice, arrangement));
+    }
 }
