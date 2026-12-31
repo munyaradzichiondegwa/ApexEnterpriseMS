@@ -75,12 +75,21 @@ public sealed class FxSettlementPostingIntegrationTests
                 BaseCurrency = "USD", FunctionalCurrency = "USD" });
             seed.ExchangeRates.AddRange(
                 new ExchangeRate { CompanyId = company, FromCurrency = "USD", ToCurrency = "EUR",
-                    RateDate = date.AddDays(-1), Rate = 0.8m, RateSource = "test" },
+                    RateDate = date.AddDays(-1), Rate = 0.8m, RateSource = "test",
+                    SourceReference = "FX-SETTLEMENT-TEST-001" },
                 new ExchangeRate { CompanyId = company, FromCurrency = "EUR", ToCurrency = "USD",
-                    RateDate = date.AddDays(1), Rate = 2m, RateSource = "future" });
+                    RateDate = date.AddDays(1), Rate = 2m, RateSource = "future",
+                    SourceReference = "FX-SETTLEMENT-FUTURE-001" });
             await seed.SaveChangesAsync();
         }
         await using var ctx = db.NewContext(company);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            FxSettlementPosting.RateAsync(ctx, company, "EUR", "USD", date, default));
+        var unapproved = await ctx.ExchangeRates.SingleAsync(x =>
+            x.CompanyId == company && x.FromCurrency == "USD" && x.ToCurrency == "EUR");
+        unapproved.ApprovedBy = Guid.NewGuid();
+        unapproved.ApprovedAt = date.AddHours(12);
+        await ctx.SaveChangesAsync();
         Assert.Equal(1.25m, await FxSettlementPosting.RateAsync(ctx, company, "EUR", "USD", date, default));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             FxSettlementPosting.RateAsync(ctx, company, "EUR", "USD", date.AddDays(9), default));
@@ -129,7 +138,9 @@ public sealed class FxSettlementPostingIntegrationTests
                 new GlAccount { Id = loss, CompanyId = company, Code = "5100", Name = "FX loss",
                     Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
             seed.ExchangeRates.Add(new ExchangeRate { CompanyId = company, FromCurrency = "EUR",
-                ToCurrency = "USD", RateDate = revaluationDate, Rate = 1.2m, RateSource = "test" });
+                ToCurrency = "USD", RateDate = revaluationDate, Rate = 1.2m, RateSource = "test",
+                SourceReference = "FX-REVALUATION-TEST-001", ApprovedBy = Guid.NewGuid(),
+                ApprovedAt = revaluationDate.AddHours(12) });
             seed.JournalEntries.AddRange(
                 new JournalEntry { Id = firstJournal, CompanyId = company, PeriodId = period,
                     EntryNo = "AR-FX-1", Reference = "AR-FX-1", EntryDate = invoiceDate,
@@ -308,7 +319,9 @@ public sealed class FxSettlementPostingIntegrationTests
         // period adjustment must be allocated against the then-open 50 EUR per invoice,
         // while the first period's remaining adjustment is consumed only proportionally.
         ctx.ExchangeRates.Add(new ExchangeRate { CompanyId = company, FromCurrency = "EUR",
-            ToCurrency = "USD", RateDate = revaluationDate.AddDays(4), Rate = 1.3m, RateSource = "second-period test rate" });
+            ToCurrency = "USD", RateDate = revaluationDate.AddDays(4), Rate = 1.3m,
+            RateSource = "second-period test rate", SourceReference = "FX-REVALUATION-TEST-002",
+            ApprovedBy = Guid.NewGuid(), ApprovedAt = revaluationDate.AddDays(4).AddHours(12) });
         await ctx.SaveChangesAsync();
         var secondRevaluationJournal = await service.PostAsync(company, revaluationDate.AddDays(4), gain, loss, Guid.NewGuid());
         Assert.NotEqual(journal.Id, secondRevaluationJournal.Id);
