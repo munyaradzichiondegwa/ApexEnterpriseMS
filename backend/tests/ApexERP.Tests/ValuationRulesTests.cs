@@ -24,6 +24,41 @@ public sealed class ValuationRulesTests
             ValuationRules.NormaliseInvoiceNo("AB"));
         Assert.Equal(string.Empty, ValuationRules.NormaliseInvoiceNo("000"));
     }
+    [Theory]
+    [InlineData(10d, 5d, 3d, 1d, 20d)]
+    [InlineData(10d, 5d, 1d, 2d, 40d)]
+    [InlineData(10d, 5d, 0d, 9d, 50d)]
+    public void IAS2_NRV_write_down_uses_non_negative_NRV_and_never_exceeds_carrying_cost(
+        double quantity, double unitCost, double sellingPrice, double costsToSell, double expectedWriteDown)
+    {
+        var result = ValuationRules.NrvWriteDown(
+            (decimal)quantity, (decimal)unitCost, (decimal)sellingPrice, (decimal)costsToSell);
+
+        Assert.Equal(Math.Max(0m, (decimal)sellingPrice - (decimal)costsToSell), result.NrvPerUnit);
+        Assert.Equal((decimal)expectedWriteDown, result.WriteDown);
+        Assert.InRange(result.WriteDown, 0m, (decimal)quantity * (decimal)unitCost);
+    }
+
+    [Fact]
+    public void IAS2_NRV_write_down_uses_six_decimal_ledger_precision()
+    {
+        var result = ValuationRules.NrvWriteDown(3m, 1m, 0.9999995m, 0m);
+        Assert.Equal(0.000002m, result.WriteDown);
+    }
+
+    [Theory]
+    [InlineData(-1d, 1d, 1d, 0d)]
+    [InlineData(1d, -1d, 1d, 0d)]
+    [InlineData(1d, 1d, -1d, 0d)]
+    [InlineData(1d, 1d, 1d, -1d)]
+    public void IAS2_NRV_write_down_rejects_negative_inputs(
+        double quantity, double unitCost, double sellingPrice, double costsToSell)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ValuationRules.NrvWriteDown((decimal)quantity, (decimal)unitCost,
+                (decimal)sellingPrice, (decimal)costsToSell));
+    }
+
     [Fact]
     public void Amount_date_duplicate_heuristic_does_not_compare_raw_amounts_across_currencies()
     {
