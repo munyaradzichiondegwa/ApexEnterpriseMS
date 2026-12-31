@@ -215,7 +215,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             {
                 CompanyId = companyId, FromCurrency = "USD", ToCurrency = "ZWL",
                 RateDate = asOf, Rate = 26m, RateSource = "ECL reporting-date closing rate",
-                SourceReference = "ECL-FX-CLOSING-2026-12-20"
+                SourceReference = "ECL-FX-CLOSING-2026-12-20", ApprovedBy = Guid.NewGuid(), ApprovedAt = DateTime.UtcNow
             });
             seed.EclLossRates.Add(new EclLossRate
             {

@@ -153,7 +153,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
             {
                 CompanyId = companyId, FromCurrency = "USD", ToCurrency = "ZWG",
                 RateDate = date, Rate = 26m, RateSource = "Schedule transaction-date rate",
-                SourceReference = "SCHEDULE-FX-2026-12-20"
+                SourceReference = "SCHEDULE-FX-2026-12-20", ApprovedBy = Guid.NewGuid(), ApprovedAt = DateTime.UtcNow
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "ZWG", IsActive = true, IsPostable = true },
@@ -237,7 +237,7 @@ public sealed class FinancialSourceConfigurationLockIntegrationTests
             {
                 CompanyId = companyId, FromCurrency = "USD", ToCurrency = "ZWG",
                 RateDate = date, Rate = 26m, RateSource = "Approved transaction-date spot rate",
-                SourceReference = "FX-SCHEDULE-2026-12-20"
+                SourceReference = "FX-SCHEDULE-2026-12-20", ApprovedBy = Guid.NewGuid(), ApprovedAt = DateTime.UtcNow
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "ZWG", IsActive = true, IsPostable = true },

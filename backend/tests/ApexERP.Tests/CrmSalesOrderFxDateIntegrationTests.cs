@@ -58,7 +58,7 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                 new ExchangeRate
                 {
                     CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "USD",
-                    RateDate = new DateTime(2026, 11, 1), Rate = 1.10m,
+                    RateDate = new DateTime(2026, 11, 5), Rate = 1.10m,
                     RateSource = "Order-date test", SourceReference = "FX-ORDER-DATE",
                     ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc)
                 },

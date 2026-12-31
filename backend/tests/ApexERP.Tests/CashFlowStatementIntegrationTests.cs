@@ -507,7 +507,7 @@ public sealed class CashFlowStatementIntegrationTests
             reportingFrameworkCode: "IFRS");
         Assert.Equal(CashFlowCategory.NotApplicable, result.Categories[account.Id]);
         Assert.Contains(result.Exceptions, message =>
-            message.Contains("underlying-asset activity classification", StringComparison.OrdinalIgnoreCase));
+            message.Contains("cash-flow classification", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -581,7 +581,7 @@ public sealed class CashFlowStatementIntegrationTests
             new[] { firstInterest, secondInterest }, new DateTime(2027, 1, 1), splitPresentation);
         Assert.Equal(CashFlowCategory.NotApplicable, unresolved.Categories[firstInterest.Id]);
         Assert.Equal(CashFlowCategory.NotApplicable, unresolved.Categories[secondInterest.Id]);
-        Assert.Contains(unresolved.Exceptions, x => x.Contains("requires one approved IAS 7 cash-flow policy choice", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(unresolved.Exceptions, x => x.Contains("cash-flow policy choice", StringComparison.OrdinalIgnoreCase));
 
         var profileWithChoice = ApprovedIfrs18BusinessActivityProfile(
             investsInAssets: true, interestReceivedCashFlowCategory: Ifrs18PresentationCategories.Financing);

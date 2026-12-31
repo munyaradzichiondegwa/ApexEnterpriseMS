@@ -35,7 +35,7 @@ public static class FxSettlementPosting
             x.RateDate >= start && x.RateDate < end && x.Rate > 0 &&
             x.ApprovedBy.HasValue && x.ApprovedAt.HasValue &&
             !string.IsNullOrWhiteSpace(x.RateSource) &&
-            !string.Equals(x.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+            x.RateSource.Trim().ToUpper() != "UNSPECIFIED" &&
             !string.IsNullOrWhiteSpace(x.SourceReference) &&
             ((x.FromCurrency.ToUpper() == currency && x.ToCurrency.ToUpper() == functional) ||
              (x.FromCurrency.ToUpper() == functional && x.ToCurrency.ToUpper() == currency))).ToListAsync(ct);

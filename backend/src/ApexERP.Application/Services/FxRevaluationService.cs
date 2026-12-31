@@ -174,7 +174,7 @@ public sealed class FxRevaluationService
                 r.RateDate >= asOfDate.Date.AddDays(-maxRateAgeDays) && r.Rate > 0 &&
                 r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
                 !string.IsNullOrWhiteSpace(r.RateSource) &&
-                !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                r.RateSource.Trim().ToUpper() != "UNSPECIFIED" &&
                 !string.IsNullOrWhiteSpace(r.SourceReference))
             .OrderByDescending(r => r.RateDate)
             .ThenByDescending(r => r.IsManualOverride)
@@ -186,7 +186,7 @@ public sealed class FxRevaluationService
                 r.RateDate >= asOfDate.Date.AddDays(-maxRateAgeDays) && r.Rate > 0 &&
                 r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
                 !string.IsNullOrWhiteSpace(r.RateSource) &&
-                !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                r.RateSource.Trim().ToUpper() != "UNSPECIFIED" &&
                 !string.IsNullOrWhiteSpace(r.SourceReference))
             .OrderByDescending(r => r.RateDate)
             .ThenByDescending(r => r.IsManualOverride)
