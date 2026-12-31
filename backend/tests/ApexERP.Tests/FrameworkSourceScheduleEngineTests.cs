@@ -228,7 +228,10 @@ public sealed class FrameworkSourceScheduleEngineTests
         var basis = Basis();
         var input = new TaxScheduleInput(basis, 1000m, 0m, 0m, 0m, 0m, 0m, 25m, 0m,
             new CurrentTaxRollForward(0m, 250m, 0m, 100m, 0m, 150m),
-            Array.Empty<TaxTemporaryDifference>());
+            Array.Empty<TaxTemporaryDifference>())
+        {
+            CurrentTaxRateEvidenceReference = "TAX-RATE-CURRENT-2026"
+        };
 
         var unconfirmed = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
         Assert.False(unconfirmed.DeferredTaxEvidenceComplete);
@@ -271,7 +274,8 @@ public sealed class FrameworkSourceScheduleEngineTests
         {
             CurrentTaxReceivable = new CurrentTaxReceivableRollForward(10m, 40m, 5m, 10m, 35m),
             NoTemporaryDifferencesConfirmed = true,
-            NoTemporaryDifferencesEvidenceReference = "GL-TRIAL-BALANCE-2026"
+            NoTemporaryDifferencesEvidenceReference = "GL-TRIAL-BALANCE-2026",
+            CurrentTaxRateEvidenceReference = "TAX-RATE-CURRENT-2026"
         };
 
         var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
