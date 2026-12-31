@@ -90,6 +90,8 @@ namespace ApexERP.Domain.Entities
         public Guid CategoryId { get; set; }
         public AssetCategory? Category { get; set; }
         public DateTime AcquisitionDate { get; set; }
+        /// <summary>IAS 16 depreciation commencement date; null legacy rows fall back to acquisition date.</summary>
+        public DateTime? AvailableForUseDate { get; set; }
         public decimal AcquisitionCost { get; set; }
         public DepreciationMethod DepreciationMethod { get; set; }
         public int UsefulLifeMonths { get; set; }
