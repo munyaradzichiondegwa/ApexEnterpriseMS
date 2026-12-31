@@ -25,6 +25,41 @@ public class FinancingLiabilityMovementTests
     }
 
     [Fact]
+    public void Mixed_classified_cash_journal_allocates_financing_liability_without_unallocated_flag()
+    {
+        var cash = System.Guid.NewGuid();
+        var loan = System.Guid.NewGuid();
+        var expense = System.Guid.NewGuid();
+        var allocated = FinancingJournalEvidence.ResolveAllocatedFinancingLiabilityAccounts(
+            new[]
+            {
+                (cash, CashFlowCategory.NotApplicable, 100m, 0m),
+                (loan, CashFlowCategory.Financing, 90m, 0m),
+                (expense, CashFlowCategory.Operating, 10m, 0m)
+            }, new System.Collections.Generic.HashSet<System.Guid> { cash });
+
+        Assert.Contains(loan, allocated);
+        Assert.DoesNotContain(expense, allocated);
+    }
+
+    [Fact]
+    public void Mixed_cash_journal_with_unclassified_counterpart_is_not_allocated()
+    {
+        var cash = System.Guid.NewGuid();
+        var loan = System.Guid.NewGuid();
+        var unknown = System.Guid.NewGuid();
+        var allocated = FinancingJournalEvidence.ResolveAllocatedFinancingLiabilityAccounts(
+            new[]
+            {
+                (cash, CashFlowCategory.NotApplicable, 100m, 0m),
+                (loan, CashFlowCategory.Financing, 90m, 0m),
+                (unknown, CashFlowCategory.NotApplicable, 10m, 0m)
+            }, new System.Collections.Generic.HashSet<System.Guid> { cash });
+
+        Assert.Empty(allocated);
+    }
+
+    [Fact]
     public void Mixed_cash_journal_blocks_reconciliation_even_when_totals_balance()
     {
         var movement = new FinancingLiabilityMovementLine(
