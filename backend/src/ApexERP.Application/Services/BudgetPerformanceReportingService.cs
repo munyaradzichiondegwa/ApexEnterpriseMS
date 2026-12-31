@@ -336,10 +336,10 @@ public sealed class BudgetPerformanceReportingService
                     grouped.Sum(x => x.BaseDebit - x.BaseCredit))).ToListAsync(ct);
             accountLines = actuals.OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
             postedExpense = accountLines.Sum(x => x.PostedExpense);
-            variance = project.Budget - postedExpense.Value;
             // A lifetime project budget cannot be compared with partial-life actuals.
-            // Keep the GL bridge visible, but withhold comparability until the project period ends.
+            // Keep the GL bridge visible, but withhold the variance until the project period ends.
             comparable = projectPeriodComplete;
+            variance = comparable ? project.Budget - postedExpense.Value : null;
             allocationStatus = directLineCount > 0
                 ? legacyCostCentreIsExclusive
                     ? "DirectProjectTagWithExclusiveLegacyCostCentre"
