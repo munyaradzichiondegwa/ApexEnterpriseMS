@@ -436,8 +436,8 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Computes one period's depreciation charge for a single asset without persisting it.
-        /// Straight-line: (Cost - Residual) / UsefulLifeMonths.
-        /// Reducing-balance: NBV * (2 / UsefulLifeMonths) -- double-declining-balance rate, floored at residual.</summary>
+        /// Straight-line allocates current depreciable carrying amount over remaining useful life;
+        /// reducing-balance applies the double-declining rate to current NBV, floored at residual.</summary>
         public decimal CalculateMonthlyDepreciation(FixedAsset asset, int depreciationPeriodsElapsed = 0)
         {
             if (asset.UsefulLifeMonths <= 0 || depreciationPeriodsElapsed < 0 ||
