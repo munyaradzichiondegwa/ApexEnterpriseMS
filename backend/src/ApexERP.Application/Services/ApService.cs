@@ -177,9 +177,9 @@ namespace ApexERP.Application.Services
                 else if (purchaseOrderLineId.HasValue)
                     throw new InvalidOperationException("A purchase-order line reference requires a linked purchase order.");
 
-                var lineSubtotal = Math.Round(lr.Quantity * lr.UnitCost, 6);
+                var lineSubtotal = JournalValidator.Round(lr.Quantity * lr.UnitCost);
                 var rate = lr.TaxCodeId.HasValue && taxCodes.TryGetValue(lr.TaxCodeId.Value, out var tc) ? tc.Rate : 0m;
-                var lineVat = Math.Round(lineSubtotal * rate, 6);
+                var lineVat = JournalValidator.Round(lineSubtotal * rate);
                 subtotal += lineSubtotal;
                 vatTotal += lineVat;
 
@@ -200,7 +200,7 @@ namespace ApexERP.Application.Services
             }
 
             // WHT is applied on the VAT-exclusive amount for qualifying suppliers per ZIMRA rules.
-            var whtAmount = supplier.WhtApplicable ? Math.Round(subtotal * supplier.WhtRate, 6) : 0m;
+            var whtAmount = supplier.WhtApplicable ? JournalValidator.Round(subtotal * supplier.WhtRate) : 0m;
             var total = subtotal + vatTotal;
 
             var invoice = new ApInvoice
@@ -557,7 +557,7 @@ namespace ApexERP.Application.Services
                     // The draft's WHT amount is the captured tax basis. Do not silently
                     // substitute a supplier rate edited after invoice capture.
                     var rate = invoice.Subtotal > 0m
-                        ? Math.Round(invoice.WhtAmount / invoice.Subtotal, 6, MidpointRounding.AwayFromZero)
+                        ? JournalValidator.Round(invoice.WhtAmount / invoice.Subtotal)
                         : 0m;
                     _db.InvoiceTaxComponents.Add(new InvoiceTaxComponent
                     {
@@ -721,8 +721,8 @@ namespace ApexERP.Application.Services
                         x.BaseDebit < 0m || x.BaseCredit < 0m ||
                         (x.Debit > 0m && x.Credit > 0m) ||
                         (x.BaseDebit > 0m && x.BaseCredit > 0m) || x.ExchangeRate <= 0m ||
-                        Math.Abs(x.BaseDebit - Math.Round(x.Debit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
-                        Math.Abs(x.BaseCredit - Math.Round(x.Credit * x.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m))
+                        Math.Abs(x.BaseDebit - JournalValidator.Round(x.Debit * x.ExchangeRate)) > 0.01m ||
+                        Math.Abs(x.BaseCredit - JournalValidator.Round(x.Credit * x.ExchangeRate)) > 0.01m))
                     throw new InvalidOperationException("The AP payment journal is unbalanced or contains invalid functional-currency carrying values.");
 
                 var bankLines = journal.Lines.Where(x => x.Narrative == "Cash/bank paid out" &&
@@ -759,7 +759,7 @@ namespace ApexERP.Application.Services
                         x.Credit == invoice.Total - invoice.WhtAmount && x.Debit == 0m).ToList();
                     if (sourceControl.Count != 1 || sourceControl[0].Debit != 0m ||
                         Math.Abs(sourceControl[0].BaseCredit -
-                            Math.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
+                            JournalValidator.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate)) > 0.01m ||
                         !string.Equals(sourceControl[0].Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
                         sourceControl[0].ExchangeRate != invoice.ExchangeRate ||
                         sourceControl[0].ProjectId != invoice.ProjectId ||
@@ -772,7 +772,7 @@ namespace ApexERP.Application.Services
                     if (settlement.Count != 1 || settlement[0].Debit != allocation.AmountApplied ||
                         settlement[0].Credit != 0m ||
                         Math.Abs(settlement[0].BaseDebit -
-                            Math.Round(allocation.AmountApplied * invoice.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
+                            JournalValidator.Round(allocation.AmountApplied * invoice.ExchangeRate)) > 0.01m ||
                         settlement[0].BaseCredit != 0m ||
                         !string.Equals(settlement[0].Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
                         settlement[0].ExchangeRate != invoice.ExchangeRate ||
@@ -794,10 +794,8 @@ namespace ApexERP.Application.Services
 
                     var carryingReleased = settlement[0].BaseDebit +
                         revalued.Sum(x => x.BaseDebit) - revalued.Sum(x => x.BaseCredit);
-                    var cashBase = Math.Round(allocation.AmountApplied * bankLines[0].ExchangeRate,
-                        6, MidpointRounding.AwayFromZero);
-                    var realisedDifference = Math.Round(carryingReleased - cashBase, 6,
-                        MidpointRounding.AwayFromZero);
+                    var cashBase = JournalValidator.Round(allocation.AmountApplied * bankLines[0].ExchangeRate);
+                    var realisedDifference = JournalValidator.Round(carryingReleased - cashBase);
                     var realisedFx = journal.Lines.Where(x =>
                         x.Narrative == $"Realised FX gain/loss AP settlement invoice {invoice.Id:N}").ToList();
                     if (realisedDifference == 0m && realisedFx.Count != 0 ||
@@ -1039,8 +1037,7 @@ namespace ApexERP.Application.Services
                     controlLines[0].GrantId != invoice.GrantId ||
                     controlLines[0].CostCentreId != projectCostCentreId ||
                     Math.Abs(controlLines[0].BaseCredit -
-                        Math.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate, 6,
-                            MidpointRounding.AwayFromZero)) > 0.01m ||
+                        JournalValidator.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate)) > 0.01m ||
                     controlLines[0].BaseDebit != 0m)
                     throw new InvalidOperationException("AP settlement requires the exact invoice control-account posting, including its original carrying value and project/fund/grant attribution.");
                 // Verify the functional carrying amount on the immutable invoice source journal
