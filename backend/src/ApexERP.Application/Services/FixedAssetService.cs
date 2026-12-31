@@ -502,7 +502,13 @@ namespace ApexERP.Application.Services
                 var elapsedDepreciationPeriods = assetIds.Count == 0
                     ? new Dictionary<Guid, int>()
                     : await _db.DepreciationEntries
-                        .Where(d => d.CompanyId == companyId && assetIds.Contains(d.FixedAssetId))
+                        .Where(d => d.CompanyId == companyId && assetIds.Contains(d.FixedAssetId) &&
+                            d.JournalEntryId.HasValue &&
+                            _db.JournalEntries.Any(j => j.Id == d.JournalEntryId.Value &&
+                                j.CompanyId == companyId && j.Source == JournalSource.Assets &&
+                                j.Status == JournalStatus.Posted) &&
+                            !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                reversal.ReversalOfId == d.JournalEntryId.Value))
                         .GroupBy(d => d.FixedAssetId)
                         .Select(g => new { AssetId = g.Key, Count = g.Count() })
                         .ToDictionaryAsync(x => x.AssetId, x => x.Count, token);
