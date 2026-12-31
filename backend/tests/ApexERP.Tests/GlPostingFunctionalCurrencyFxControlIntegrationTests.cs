@@ -61,13 +61,13 @@ public sealed class GlPostingFunctionalCurrencyFxControlIntegrationTests
                 {
                     CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "ZWG",
                     RateDate = entryDate, Rate = 35m, RateSource = "Functional-currency test quote",
-                    SourceReference = "FX-FUNCTIONAL-2026-12-29"
+                    SourceReference = "FX-FUNCTIONAL-2026-12-29", ApprovedBy = Guid.NewGuid(), ApprovedAt = entryDate.AddHours(12)
                 },
                 new ExchangeRate
                 {
                     CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = entryDate, Rate = 1.1m, RateSource = "Presentation-currency decoy quote",
-                    SourceReference = "FX-PRESENTATION-2026-12-29"
+                    SourceReference = "FX-PRESENTATION-2026-12-29", ApprovedBy = Guid.NewGuid(), ApprovedAt = entryDate.AddHours(12)
                 });
             await seed.SaveChangesAsync();
 
@@ -127,7 +127,7 @@ public sealed class GlPostingFunctionalCurrencyFxControlIntegrationTests
             {
                 CompanyId = companyId, FromCurrency = "ZWG", ToCurrency = "EUR",
                 RateDate = entryDate, Rate = 1m / 35m, RateSource = "Inverse functional-currency test quote",
-                SourceReference = "FX-FUNCTIONAL-INVERSE-2026-12-29"
+                SourceReference = "FX-FUNCTIONAL-INVERSE-2026-12-29", ApprovedBy = Guid.NewGuid(), ApprovedAt = entryDate.AddHours(12)
             });
             await rates.SaveChangesAsync();
         }
