@@ -188,6 +188,18 @@ namespace ApexERP.API.Controllers
                     var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
                         x.Id == liability.ApInvoiceId && x.CompanyId == CompanyId, token);
                     if (invoice == null) return Conflict(new { error = "The linked AP invoice is no longer available in this company." });
+                    if (!invoice.JournalEntryId.HasValue ||
+                        invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid))
+                        return Conflict(new { error = "Provider payments require the linked AP invoice to remain posted and unsettled by reversal." });
+                    var sourceJournal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                        x.Id == invoice.JournalEntryId.Value && x.CompanyId == CompanyId, token);
+                    if (sourceJournal == null || sourceJournal.Source != JournalSource.AP ||
+                        sourceJournal.Status != JournalStatus.Posted || sourceJournal.ReversalOfId.HasValue ||
+                        sourceJournal.Reference != invoice.InvoiceNo ||
+                        sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date ||
+                        await _db.JournalEntries.AnyAsync(x => x.CompanyId == CompanyId &&
+                            x.ReversalOfId == sourceJournal.Id, token))
+                        return Conflict(new { error = "Provider payments require the exact original AP journal to remain posted and unreversed." });
                     if (request.PaymentDate.Date < invoice.InvoiceDate.Date)
                         return BadRequest(new { error = "Provider payment date cannot precede the supplier invoice date." });
                     var existing = await _db.SupplierFinanceProviderPayments.Where(x =>
