@@ -14,7 +14,7 @@ namespace ApexERP.Application.Services
         List<TrialBalanceLine> Assets, List<TrialBalanceLine> Liabilities, List<TrialBalanceLine> Equity)
     {
         /// <summary>Assets minus (Liabilities + Equity). The accounting equation requires this to be zero.</summary>
-        public decimal Difference => Math.Round(TotalAssets - TotalLiabilities - TotalEquity, 6);
+        public decimal Difference => JournalValidator.Round(TotalAssets - TotalLiabilities - TotalEquity);
         public bool IsBalanced => Difference == 0m;
     }
 
@@ -170,7 +170,7 @@ namespace ApexERP.Application.Services
             // first, then the current fiscal year. If closing entries have been posted these balances are simply zero.
             var cumulativeProfit = tb.Where(l => l.Type == GlAccountType.Income).Sum(l => l.Credit - l.Debit)
                                  - tb.Where(l => l.Type == GlAccountType.Expense).Sum(l => l.Debit - l.Credit);
-            var priorProfit = Math.Round(cumulativeProfit - currentYear.NetProfit, 6);
+            var priorProfit = JournalValidator.Round(cumulativeProfit - currentYear.NetProfit);
 
             if (priorProfit != 0m)
                 equity.Add(new TrialBalanceLine("RE-PY", "Retained Earnings (Prior Periods, not yet closed)", GlAccountType.Equity,
@@ -194,7 +194,7 @@ namespace ApexERP.Application.Services
             var tb = await GetTrialBalanceAsync(companyId, asOfDate, ct);
             var totalDebit = tb.Sum(l => l.Debit);
             var totalCredit = tb.Sum(l => l.Credit);
-            var tbDifference = Math.Round(totalDebit - totalCredit, 6);
+            var tbDifference = JournalValidator.Round(totalDebit - totalCredit);
 
             var balanceSheet = await GetBalanceSheetAsync(companyId, asOfDate, ct);
 
