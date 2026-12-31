@@ -531,12 +531,21 @@ namespace ApexERP.API.Controllers
                     var current = await _db.ExchangeRates.FirstOrDefaultAsync(x =>
                         x.Id == id && x.CompanyId == CompanyId, token)
                         ?? throw new InvalidOperationException("Exchange rate not found.");
+                    if (current.Rate <= 0m || current.RateDate == default ||
+                        current.FromCurrency.Trim().Length != 3 || current.ToCurrency.Trim().Length != 3 ||
+                        string.Equals(current.FromCurrency, current.ToCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The exchange rate's amount, date or currency pair is invalid; re-enter the rate before approval.");
+                    if (string.IsNullOrWhiteSpace(current.RateSource) ||
+                        string.Equals(current.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The exchange rate requires a named source before approval.");
+                    if (string.IsNullOrWhiteSpace(current.SourceReference))
+                        throw new InvalidOperationException("The exchange rate requires its source-document reference before approval.");
+                    if (!current.CreatedBy.HasValue)
+                        throw new InvalidOperationException("The exchange-rate preparer is not recorded; re-enter the rate before approval.");
                     if (current.CreatedBy == UserId)
                         throw new InvalidOperationException("The exchange-rate preparer cannot approve their own rate.");
                     if (current.ApprovedBy.HasValue || current.ApprovedAt.HasValue)
                         throw new InvalidOperationException("This exchange rate has already been approved.");
-                    if (string.IsNullOrWhiteSpace(current.SourceReference))
-                        throw new InvalidOperationException("The exchange rate requires its source-document reference before approval.");
                     current.ApprovedBy = UserId;
                     current.ApprovedAt = DateTime.UtcNow;
                     current.UpdatedBy = UserId;
