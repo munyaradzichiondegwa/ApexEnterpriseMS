@@ -259,11 +259,6 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
             Id = draftHistoricalRevaluationJournalId, CompanyId = companyId,
             EntryNo = "FA-REVAL-DRAFT-HISTORY", EntryDate = today, PeriodId = periodId,
             Source = JournalSource.Assets, Reference = "FA-UNRELATED-001", Status = JournalStatus.Draft,
-            Lines = new List<JournalLine>
-            {
-                new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 3m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 3m },
-                new() { Id = Guid.NewGuid(), GlAccountId = surplusAccountId, Credit = 3m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 3m }
-            }
         });
         ctx.AssetRevaluations.Add(draftHistoricalRevaluation);
         await ctx.SaveChangesAsync();
@@ -271,7 +266,8 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
             service.RevalueAsync(companyId, assetId, today.AddDays(1), fairValue + 10m, "Independent valuation"));
         Assert.Contains("posted, asset-specific, unreversed", draftHistoryFailure.Message);
         ctx.AssetRevaluations.Remove(draftHistoricalRevaluation);
-        ctx.JournalEntries.Remove(await ctx.JournalEntries.SingleAsync(x => x.Id == draftHistoricalRevaluationJournalId));
+        // Keep the empty draft journal as an unlinked test artifact. Journal-line
+        // history is append-only; the test must not delete posted or draft lines.
         await ctx.SaveChangesAsync();
 
         // A direct reversal sibling must also prevent the historical reserve replay
