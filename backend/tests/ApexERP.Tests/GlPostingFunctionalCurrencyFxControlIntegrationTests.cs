@@ -78,7 +78,8 @@ public sealed class GlPostingFunctionalCurrencyFxControlIntegrationTests
             await settings.SetAsync(companyId, "gl.fx.roundingTolerance", "0.05", null);
         }
 
-        async Task<JournalEntry> PostAsync(string reference)
+        async Task<JournalEntry> PostAsync(string reference, Guid? costCentreId = null,
+            Guid? fundCentreId = null, Guid? grantId = null, Guid? taxCodeId = null)
         {
             await using var context = db.NewContext(companyId, tenantId: tenantId);
             var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
@@ -86,10 +87,28 @@ public sealed class GlPostingFunctionalCurrencyFxControlIntegrationTests
                 "Functional-currency FX control regression", reference,
                 new[]
                 {
-                    new GlLineRequest(foreignAccountId, 10m, 0m, "EUR", 35m),
+                    new GlLineRequest(foreignAccountId, 10m, 0m, "EUR", 35m,
+                        costCentreId: costCentreId, fundCentreId: fundCentreId,
+                        grantId: grantId, taxCodeId: taxCodeId),
                     new GlLineRequest(functionalAccountId, 0m, 349.99m, "ZWG", 1m)
                 });
         }
+
+        var invalidCostCentre = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("GL-INVALID-COST-CENTRE", costCentreId: Guid.NewGuid()));
+        Assert.Contains("cost centre must belong", invalidCostCentre.Message);
+
+        var invalidFundCentre = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("GL-INVALID-FUND-CENTRE", fundCentreId: Guid.NewGuid()));
+        Assert.Contains("fund centre must belong", invalidFundCentre.Message);
+
+        var invalidGrant = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("GL-INVALID-GRANT", grantId: Guid.NewGuid()));
+        Assert.Contains("grant must belong", invalidGrant.Message);
+
+        var invalidTaxCode = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("GL-INVALID-TAX-CODE", taxCodeId: Guid.NewGuid()));
+        Assert.Contains("tax code must belong", invalidTaxCode.Message);
 
         var directQuoteJournal = await PostAsync("FX-FUNCTIONAL-DIRECT");
         var directRoundingLine = Assert.Single(directQuoteJournal.Lines.Where(x => x.GlAccountId == roundingAccountId));
