@@ -273,6 +273,24 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
             companyId, invoiceDate, invoiceDate.AddDays(20));
         Assert.Equal(15m, vatAfterCreditReversal.OutputVat);
         Assert.Empty(vatAfterCreditReversal.Exceptions);
+
+        // A direct GL reversal without the AR subledger pointer must still be found in
+        // the reversal period, even though the original invoice date is in an earlier period.
+        var unlinkedInvoice = await ar.CreateInvoiceAsync(companyId, customerId, invoiceDate,
+            "USD", 1m,
+            new[] { new ArInvoiceLineRequest("Unlinked reversal evidence", 1m, 100m, taxCodeId, revenue.Id) },
+            vatOutput.Id);
+        await ar.PostInvoiceAsync(companyId, unlinkedInvoice.Id, arControl.Id, vatOutput.Id);
+        var unlinkedReversalDate = new DateTime(2026, 2, 5, 0, 0, 0, DateTimeKind.Utc);
+        await gl.ReverseAsync(companyId, unlinkedInvoice.JournalEntryId!.Value,
+            unlinkedReversalDate, "Create an intentionally unlinked AR reversal for tax-period acceptance.");
+
+        var reversalPeriodReturn = await taxCompliance.GenerateVatReturnAsync(
+            companyId, new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 2, 28, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(0m, reversalPeriodReturn.OutputVat);
+        Assert.Contains(reversalPeriodReturn.Exceptions,
+            exception => exception.Contains(unlinkedInvoice.InvoiceNo, StringComparison.Ordinal));
     }
 
 }
