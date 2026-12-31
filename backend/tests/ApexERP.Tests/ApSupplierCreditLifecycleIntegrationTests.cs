@@ -599,6 +599,24 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
             f.CompanyId, f.SupplierReturnId, new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc)));
         note = await ap.PostSupplierCreditNoteAsync(f.CompanyId, note.Id, Guid.NewGuid());
 
+        var sourceInvoiceRate = await ctx.ApInvoices.Where(x => x.Id == f.ApInvoiceId)
+            .Select(x => x.ExchangeRate).SingleAsync();
+        Assert.Equal(1.2m, sourceInvoiceRate);
+        Assert.Equal(1.1m, note.ExchangeRate);
+        var taxCompliance = new TaxComplianceService(ctx);
+        var creditDateVat = await taxCompliance.GenerateVatReturnAsync(
+            f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 31));
+        Assert.Equal(13.2m, creditDateVat.InputVat);
+        Assert.DoesNotContain(creditDateVat.Exceptions ?? Array.Empty<string>(),
+            x => x.Contains(note.CreditNoteNo, StringComparison.Ordinal));
+        var creditDateWht = await taxCompliance.GenerateWhtReportAsync(
+            f.CompanyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 31));
+        var creditWhtLine = Assert.Single(creditDateWht.Lines.Where(x => x.InvoiceNo == note.CreditNoteNo));
+        Assert.Equal(-22m, creditWhtLine.GrossAmount);
+        Assert.Equal(-1.1m, creditWhtLine.WhtAmount);
+        Assert.DoesNotContain(creditDateWht.Exceptions ?? Array.Empty<string>(),
+            x => x.Contains(note.CreditNoteNo, StringComparison.Ordinal));
+
         var application = await ap.ApplySupplierCreditAsync(f.CompanyId, note.Id,
             f.TargetInvoiceId, 12m, new DateTime(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc), Guid.NewGuid());
         await ap.ValidateSupplierCreditApplicationEvidenceAsync(f.CompanyId,
