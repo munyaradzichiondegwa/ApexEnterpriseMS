@@ -545,6 +545,35 @@ public sealed class InventoryReconciliationIntegrationTests
             (await context.JournalEntries.SingleAsync(x => x.Id == postedWriteOff.JournalEntryId)).Status);
         Assert.False(await context.JournalEntries.AnyAsync(x => x.ReversalOfId == postedWriteOff.JournalEntryId));
         Assert.Equal(8m, (await context.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+
+        // A zero-carrying-value write-off still removes the physically inspected stock.
+        var zeroCostItemId = Guid.NewGuid();
+        context.InventoryItems.Add(new InventoryItem
+        {
+            Id = zeroCostItemId, CompanyId = companyId, Sku = "NRV-ZWL-ZERO",
+            Name = "Zero-cost damaged inventory", AssetAccountId = assetAccountId,
+            CogsAccountId = expenseAccountId, ValuationMethod = ValuationMethod.AVCO,
+            QuantityOnHand = 3m, AverageCost = 0m, IsActive = true
+        });
+        await context.SaveChangesAsync();
+        var zeroCostWriteOff = await service.AssessAsync(companyId, zeroCostItemId, date.AddDays(4),
+            estimatedSellingPrice: 0m, costsToSell: 0m, kind: "WriteOff",
+            writeOffQuantity: 2m, reason: "Zero-value damaged stock confirmed by count",
+            writeDownExpenseAccountId: expenseAccountId, userId: userId);
+        zeroCostWriteOff.Status = "Approved";
+        zeroCostWriteOff.ApprovedBy = Guid.NewGuid();
+        await context.SaveChangesAsync();
+
+        var postedZeroCostWriteOff = await service.PostAsync(companyId, zeroCostWriteOff.Id, userId);
+
+        Assert.Equal("Posted", postedZeroCostWriteOff.Status);
+        Assert.Null(postedZeroCostWriteOff.JournalEntryId);
+        Assert.Equal(1m, (await context.InventoryItems.SingleAsync(x => x.Id == zeroCostItemId)).QuantityOnHand);
+        var zeroCostMovement = await context.InventoryMovements.SingleAsync(x =>
+            x.CompanyId == companyId && x.InventoryItemId == zeroCostItemId &&
+            x.Reference == "WriteOff");
+        Assert.Equal(-2m, zeroCostMovement.Quantity);
+        Assert.Null(zeroCostMovement.JournalEntryId);
     }
 
 
