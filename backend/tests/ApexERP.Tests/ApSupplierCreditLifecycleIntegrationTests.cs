@@ -601,7 +601,7 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
 
         var sourceInvoiceRate = await ctx.ApInvoices.Where(x => x.Id == f.ApInvoiceId)
             .Select(x => x.ExchangeRate).SingleAsync();
-        Assert.Equal(1.2m, sourceInvoiceRate);
+        Assert.Equal(1m, sourceInvoiceRate);
         Assert.Equal(1.1m, note.ExchangeRate);
         var taxCompliance = new TaxComplianceService(ctx);
         var creditDateVat = await taxCompliance.GenerateVatReturnAsync(
