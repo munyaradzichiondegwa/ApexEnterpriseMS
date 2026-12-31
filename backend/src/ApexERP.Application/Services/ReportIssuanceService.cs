@@ -276,8 +276,63 @@ public sealed class ReportIssuanceService
         if (kind == "group")
             groupLimitationsClear = root.TryGetProperty("completionLimitations", out var limitations) &&
                 limitations.ValueKind == JsonValueKind.Array && limitations.GetArrayLength() == 0;
-        var complete = reconciliationComplete && policyCoverageComplete && groupLimitationsClear;
+        var companyDisclosureLimitations = kind == "company"
+            ? GetCompanyDisclosureLimitations(root)
+            : Array.Empty<string>();
+        var complete = reconciliationComplete && policyCoverageComplete && groupLimitationsClear &&
+            companyDisclosureLimitations.Count == 0;
         if (!complete)
-            throw new InvalidOperationException("Approval and publication are blocked until all statement reconciliations, source exceptions, required disclosure limitations and effective-dated framework accounting policies are resolved for the reporting jurisdiction.");
+        {
+            var disclosureDetail = companyDisclosureLimitations.Count == 0
+                ? string.Empty
+                : " Disclosure schedules: " + string.Join(" ", companyDisclosureLimitations);
+            throw new InvalidOperationException("Approval and publication are blocked until all statement reconciliations, source exceptions, required disclosure limitations and effective-dated framework accounting policies are resolved for the reporting jurisdiction." + disclosureDetail);
+        }
+    }
+
+    internal static IReadOnlyList<string> GetCompanyDisclosureLimitations(JsonElement root)
+    {
+        var limitations = new List<string>();
+        if (!root.TryGetProperty("statementPack", out var statementPack) ||
+            statementPack.ValueKind != JsonValueKind.Object ||
+            !statementPack.TryGetProperty("notes", out var notes) ||
+            notes.ValueKind != JsonValueKind.Object)
+            return new[] { "The sealed company statement pack is missing its notes-to-financial-statements schedules." };
+
+        if (!notes.TryGetProperty("financingLiabilityMovements", out var financingMovements) ||
+            financingMovements.ValueKind != JsonValueKind.Array)
+            limitations.Add("The IAS 7.44A–44E financing-liability movement schedule is missing.");
+        else
+        {
+            foreach (var movement in financingMovements.EnumerateArray())
+            {
+                var reconciled = movement.TryGetProperty("isReconciled", out var isReconciled) &&
+                    isReconciled.ValueKind == JsonValueKind.True;
+                var requiresExplanation = movement.TryGetProperty("requiresOtherChangeExplanation", out var requiresOther) &&
+                    requiresOther.ValueKind == JsonValueKind.True;
+                if (!reconciled)
+                    limitations.Add("A financing-liability movement does not reconcile to its posted ledger evidence.");
+                if (requiresExplanation)
+                    limitations.Add("A financing-liability non-cash movement still requires preparer explanation and independent review.");
+            }
+        }
+
+        if (!notes.TryGetProperty("propertyPlantEquipment", out var ppeMovements) ||
+            ppeMovements.ValueKind != JsonValueKind.Array)
+            limitations.Add("The property, plant and equipment movement schedule is missing.");
+        else if (ppeMovements.EnumerateArray().Any(x =>
+            !x.TryGetProperty("isReconciled", out var isReconciled) ||
+            isReconciled.ValueKind != JsonValueKind.True))
+            limitations.Add("One or more PPE cost, depreciation or component-transfer movements do not reconcile.");
+
+        if (!notes.TryGetProperty("supplierFinanceArrangements", out var supplierFinance) ||
+            supplierFinance.ValueKind != JsonValueKind.Array)
+            limitations.Add("The IAS 7.44F–44H supplier-finance disclosure schedule is missing.");
+        else if (supplierFinance.EnumerateArray().Any(x =>
+            !x.TryGetProperty("isComplete", out var isComplete) ||
+            isComplete.ValueKind != JsonValueKind.True))
+            limitations.Add("One or more registered supplier-finance arrangements have incomplete IAS 7.44H evidence.");
+
+        return limitations.Distinct(StringComparer.Ordinal).ToArray();
     }
 }
