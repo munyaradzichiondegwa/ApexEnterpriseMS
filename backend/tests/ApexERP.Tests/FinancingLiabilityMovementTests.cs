@@ -61,6 +61,19 @@ public class FinancingLiabilityMovementTests
     }
 
     [Fact]
+    public void Unallocated_financing_movement_blocks_reconciliation_even_without_ambiguous_cash_reference()
+    {
+        var movement = new FinancingLiabilityMovementLine(
+            "2100", "Borrowings", 100m, 0m, 0m, 0m, 100m, 0m,
+            System.Array.Empty<string>())
+        {
+            UnallocatedChanges = 15m
+        };
+
+        Assert.False(movement.IsReconciled);
+    }
+
+    [Fact]
     public void Mixed_cash_journal_blocks_reconciliation_even_when_totals_balance()
     {
         var movement = new FinancingLiabilityMovementLine(
