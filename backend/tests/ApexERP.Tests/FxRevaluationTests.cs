@@ -48,6 +48,26 @@ public sealed class FxRevaluationTests
             new DateTime(2026, 1, 2)));
     }
 
+    [Theory]
+    [InlineData(null, 7)]
+    [InlineData("", 7)]
+    [InlineData("7", 7)]
+    [InlineData("0", 0)]
+    [InlineData("30", 30)]
+    public void Fx_rate_maximum_age_uses_a_shared_validated_default(string? configuredValue, int expected)
+    {
+        Assert.Equal(expected, ExchangeRateResolver.ResolveMaximumAgeDays(configuredValue));
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("seven")]
+    public void Fx_rate_maximum_age_rejects_invalid_configuration(string configuredValue)
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            ExchangeRateResolver.ResolveMaximumAgeDays(configuredValue));
+    }
+
     [Fact]
     public void Revaluation_rejects_non_positive_closing_rates()
     {
