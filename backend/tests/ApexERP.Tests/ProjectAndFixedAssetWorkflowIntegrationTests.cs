@@ -389,6 +389,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var costCentreId = Guid.NewGuid();
         var assetId = Guid.NewGuid();
         var futureAssetId = Guid.NewGuid();
+        var notYetAvailableAssetId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -430,6 +431,15 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                     AcquisitionCost = 2400m, DepreciationMethod = DepreciationMethod.StraightLine,
                     UsefulLifeMonths = 24, ResidualValue = 0m, AccumulatedDepreciation = 0m,
                     CurrentNbv = 2400m, Status = AssetStatus.Active
+                },
+                new FixedAsset
+                {
+                    Id = notYetAvailableAssetId, CompanyId = companyId, AssetNo = "FA-NOT-READY",
+                    Name = "Acquired but not yet available", CategoryId = categoryId,
+                    AcquisitionDate = new DateTime(2026, 1, 1), AvailableForUseDate = new DateTime(2026, 12, 15),
+                    AcquisitionCost = 3600m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    UsefulLifeMonths = 36, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                    CurrentNbv = 3600m, Status = AssetStatus.Active
                 });
             await seed.SaveChangesAsync();
         }
@@ -441,6 +451,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             var entries = await service.RunMonthlyDepreciationAsync(companyId, new DateTime(2026, 12, 1));
             Assert.Single(entries);
             Assert.Equal(100m, entries[0].Amount);
+            Assert.DoesNotContain(entries, x => x.FixedAssetId == notYetAvailableAssetId);
             Assert.Equal(1100m, entries[0].NbvAfter);
         }
 
@@ -455,6 +466,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
         Assert.Equal(1100m, (await verify.FixedAssets.SingleAsync(a => a.Id == assetId)).CurrentNbv);
         Assert.Equal(2400m, (await verify.FixedAssets.SingleAsync(a => a.Id == futureAssetId)).CurrentNbv);
+        Assert.Equal(3600m, (await verify.FixedAssets.SingleAsync(a => a.Id == notYetAvailableAssetId)).CurrentNbv);
         Assert.Single(await verify.DepreciationEntries.ToListAsync());
         var depreciationJournal = await verify.JournalEntries.Include(x => x.Lines).SingleAsync();
         Assert.All(depreciationJournal.Lines, line => Assert.Equal(costCentreId, line.CostCentreId));
