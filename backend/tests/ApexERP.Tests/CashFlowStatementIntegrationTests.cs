@@ -584,15 +584,15 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Contains(unresolved.Exceptions, x => x.Contains("cash-flow policy choice", StringComparison.OrdinalIgnoreCase));
 
         var profileWithChoice = ApprovedIfrs18BusinessActivityProfile(
-            investsInAssets: true, interestReceivedCashFlowCategory: Ifrs18PresentationCategories.Financing);
+            investsInAssets: true, interestReceivedCashFlowCategory: Ifrs18PresentationCategories.Investing);
         var approvedChoice = CreateIfrs18CashFlowPresentation(profileWithChoice,
             new Ifrs18AccountPresentationLine(firstInterest.Id, firstInterest.Code, "Interest income A", Ifrs18PresentationCategories.Operating, 10m),
             new Ifrs18AccountPresentationLine(secondInterest.Id, secondInterest.Code, "Interest income B", Ifrs18PresentationCategories.Investing, 20m));
 
         var resolved = Ias7CashFlowCategoryResolver.Resolve(
             new[] { firstInterest, secondInterest }, new DateTime(2027, 1, 1), approvedChoice);
-        Assert.Equal(CashFlowCategory.Financing, resolved.Categories[firstInterest.Id]);
-        Assert.Equal(CashFlowCategory.Financing, resolved.Categories[secondInterest.Id]);
+        Assert.Equal(CashFlowCategory.Investing, resolved.Categories[firstInterest.Id]);
+        Assert.Equal(CashFlowCategory.Investing, resolved.Categories[secondInterest.Id]);
         Assert.Empty(resolved.Exceptions);
     }
 
