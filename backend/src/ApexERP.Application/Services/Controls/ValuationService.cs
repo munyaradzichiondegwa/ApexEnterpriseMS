@@ -343,7 +343,7 @@ namespace ApexERP.Application.Services
 
             var a = new InventoryNrvAssessment
             {
-                CompanyId = companyId, InventoryItemId = itemId, AssessmentDate = date.Date, Quantity = qty, UnitCost = item.AverageCost, EstimatedSellingPrice = estimatedSellingPrice,
+                CompanyId = companyId, InventoryItemId = itemId, AssessmentDate = date.Date, Quantity = qty, UnitCost = assessedUnitCost, EstimatedSellingPrice = estimatedSellingPrice,
                 CostsToSell = costsToSell, NetRealisableValue = nrv, WriteDownAmount = writeDown, Kind = kind, Reason = reason, PreparedBy = userId, CreatedBy = userId,
                 WriteDownExpenseAccountId = writeDownExpenseAccountId
             };
@@ -438,14 +438,22 @@ namespace ApexERP.Application.Services
                     if (left > 0m)
                         throw new InvalidOperationException("The FIFO cost layers no longer contain the assessed write-off quantity.");
                     item.QuantityOnHand -= a.Quantity;
+                    if (item.ValuationMethod == ValuationMethod.FIFO)
+                    {
+                        var remainingValue = currentLayers.Sum(layer => layer.RemainingQuantity * layer.UnitCost);
+                        item.AverageCost = item.QuantityOnHand <= 0m ? 0m :
+                            decimal.Round(remainingValue / item.QuantityOnHand, 6, MidpointRounding.AwayFromZero);
+                    }
                 }
                 else
                 {
                     var factor = currentCarryingValue <= 0m ? 1m :
                         (currentCarryingValue - a.WriteDownAmount) / currentCarryingValue;
-                    item.AverageCost = decimal.Round(item.AverageCost * factor, 6, MidpointRounding.AwayFromZero);
                     foreach (var layer in currentLayers)
                         layer.UnitCost = decimal.Round(layer.UnitCost * factor, 6, MidpointRounding.AwayFromZero);
+                    item.AverageCost = item.QuantityOnHand <= 0m ? 0m :
+                        decimal.Round((currentCarryingValue - a.WriteDownAmount) / item.QuantityOnHand,
+                            6, MidpointRounding.AwayFromZero);
                 }
                 Db.InventoryMovements.Add(new InventoryMovement
                 {
