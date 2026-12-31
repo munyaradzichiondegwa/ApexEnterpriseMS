@@ -29,12 +29,14 @@ public class FinancingLiabilityMovementTests
     {
         var movement = new FinancingLiabilityMovementLine(
             "2100", "Borrowings", 100m, 0m, 0m, -20m, 80m, 0m,
-            new[] { "J-001" })
+            System.Array.Empty<string>())
         {
+            UnallocatedChanges = -20m,
             AmbiguousCashSourceReferences = new[] { "J-001" }
         };
         Assert.False(movement.IsReconciled);
-        Assert.True(movement.RequiresOtherChangeExplanation);
+        Assert.False(movement.RequiresOtherChangeExplanation);
+        Assert.Equal(-20m, movement.UnallocatedChanges);
     }
 
     [Fact]
