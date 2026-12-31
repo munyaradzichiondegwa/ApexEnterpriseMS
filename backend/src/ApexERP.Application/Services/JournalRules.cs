@@ -61,6 +61,12 @@ namespace ApexERP.Application.Services
 
                 var debit = Round(l.Debit);
                 var credit = Round(l.Credit);
+                // Reject non-zero source amounts that disappear at the ledger's NUMERIC(20,6)
+                // storage scale. Otherwise a valid-looking source document can post a 0/0 line
+                // (or silently lose a sub-micro amount) after validation.
+                if ((l.Debit > 0m && debit == 0m) || (l.Credit > 0m && credit == 0m))
+                    throw new InvalidOperationException(
+                        $"Line {n}: the entered amount is below the ledger's six-decimal storage precision.");
                 var baseDebit = Round(debit * l.ExchangeRate);
                 var baseCredit = Round(credit * l.ExchangeRate);
 
