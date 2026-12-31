@@ -524,7 +524,7 @@ public sealed class GroupCashFlowStatementService
         // The residual isolates IAS 7's exchange-rate effect after every known cash transaction
         // has been translated at its transaction-date rate. Unclassified cash is shown separately.
         var fxEffect = cashAtEnd - cashAtStart - allCashMovements;
-        var difference = Math.Round(cashAtEnd - cashAtStart - netIncrease - fxEffect, 6);
+        var difference = JournalValidator.Round(cashAtEnd - cashAtStart - netIncrease - fxEffect);
 
         return new GroupCashFlowStatementResult(periodStart.Date, periodEnd.Date, target,
             operating, operatingTotal, investing, investingTotal, financing, financingTotal,
