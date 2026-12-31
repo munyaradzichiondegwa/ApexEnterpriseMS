@@ -88,8 +88,8 @@ public sealed class GlPostingFunctionalCurrencyFxControlIntegrationTests
                 new[]
                 {
                     new GlLineRequest(foreignAccountId, 10m, 0m, "EUR", 35m,
-                        costCentreId: costCentreId, fundCentreId: fundCentreId,
-                        grantId: grantId, taxCodeId: taxCodeId),
+                        CostCentreId: costCentreId, FundCentreId: fundCentreId,
+                        GrantId: grantId, TaxCodeId: taxCodeId),
                     new GlLineRequest(functionalAccountId, 0m, 349.99m, "ZWG", 1m)
                 });
         }
