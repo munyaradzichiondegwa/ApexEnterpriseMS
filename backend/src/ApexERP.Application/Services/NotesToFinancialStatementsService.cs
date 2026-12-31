@@ -748,23 +748,41 @@ namespace ApexERP.Application.Services
                     .Where(line => journalIds.Contains(line.JournalEntryId) && eligibleCashIds.Contains(line.GlAccountId))
                     .Select(line => line.JournalEntryId).Distinct().ToListAsync(ct)).ToHashSet();
 
-            // A cash line does not establish that every liability movement was cash.
-            var journalAccountSets = journalIds.Count == 0
-                ? new Dictionary<Guid, List<Guid>>()
-                : (await _db.JournalLines.Where(l => journalIds.Contains(l.JournalEntryId))
-                    .Select(l => new { l.JournalEntryId, l.GlAccountId }).ToListAsync(ct))
-                    .GroupBy(l => l.JournalEntryId)
-                    .ToDictionary(g => g.Key, g => g.Select(l => l.GlAccountId).Distinct().ToList());
-            bool IsUnambiguousCash(Guid journalId, Guid accountId) =>
-                FinancingJournalEvidence.IsUnambiguousCash(journalId, accountId,
-                    cashJournalIds, journalAccountSets, eligibleCashIds);
+            // Resolve mixed cash journals using every posted counterpart line's configured
+            // IAS 7 activity. This supports legitimate multi-activity journals while requiring
+            // the complete classified counterpart population to reconcile to actual cash movement.
+            var journalLineEvidence = journalIds.Count == 0
+                ? new List<(Guid JournalId, Guid AccountId, CashFlowCategory Category, decimal Debit, decimal Credit)>()
+                : (await (
+                    from line in _db.JournalLines
+                    join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                    where journalIds.Contains(line.JournalEntryId)
+                    select new { line.JournalEntryId, line.GlAccountId, account.CashFlowCategory, line.BaseDebit, line.BaseCredit }
+                ).ToListAsync(ct))
+                .Select(x => (x.JournalEntryId, x.GlAccountId, x.CashFlowCategory, x.BaseDebit, x.BaseCredit)).ToList();
+            var allocatedCashJournalIds = new HashSet<Guid>();
+            foreach (var journalId in cashJournalIds)
+            {
+                var lines = journalLineEvidence.Where(x => x.JournalId == journalId).ToList();
+                var cashMovement = lines.Where(x => eligibleCashIds.Contains(x.AccountId))
+                    .Sum(x => x.Credit - x.Debit);
+                var allocation = CashFlowActivityAllocationService.Resolve(
+                    lines.Where(x => !eligibleCashIds.Contains(x.AccountId))
+                        .Select(x => ((CashFlowCategory?)x.Category, x.Debit, x.Credit)),
+                    cashMovement);
+                if (allocation.IsValid) allocatedCashJournalIds.Add(journalId);
+            }
+            bool IsAllocatedCash(Guid journalId, Guid accountId) =>
+                allocatedCashJournalIds.Contains(journalId) &&
+                journalLineEvidence.Any(x => x.JournalId == journalId && x.AccountId == accountId &&
+                    x.Category == CashFlowCategory.Financing);
             var result = new List<FinancingLiabilityMovementLine>();
             foreach (var account in accounts)
             {
                 var opening = openingByCode.GetValueOrDefault(account.Code);
                 var closing = closingByCode.GetValueOrDefault(account.Code);
                 var accountRows = rows.Where(x => x.GlAccountId == account.Id).ToList();
-                var cashFlows = accountRows.Where(x => IsUnambiguousCash(x.JournalId, account.Id) &&
+                var cashFlows = accountRows.Where(x => IsAllocatedCash(x.JournalId, account.Id) &&
                         x.Source != JournalSource.FxRevaluation)
                     .Sum(x => x.BaseCredit - x.BaseDebit);
                 var fxChanges = accountRows.Where(x => x.Source == JournalSource.FxRevaluation)
@@ -773,7 +791,7 @@ namespace ApexERP.Application.Services
                         x.Source != JournalSource.FxRevaluation)
                     .Sum(x => x.BaseCredit - x.BaseDebit);
                 var unallocated = accountRows.Where(x => cashJournalIds.Contains(x.JournalId) &&
-                        !IsUnambiguousCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
+                        !IsAllocatedCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
                     .Sum(x => x.BaseCredit - x.BaseDebit);
                 var otherReferences = accountRows
                     .Where(x => !cashJournalIds.Contains(x.JournalId) && x.Source != JournalSource.FxRevaluation)
@@ -788,7 +806,7 @@ namespace ApexERP.Application.Services
                     UnallocatedChanges = unallocated,
                     AmbiguousCashSourceReferences = accountRows
                         .Where(x => cashJournalIds.Contains(x.JournalId) &&
-                            !IsUnambiguousCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
+                            !IsAllocatedCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
                         .Select(x => $"{x.EntryNo}").Distinct().OrderBy(x => x).ToList()
                 });
             }
