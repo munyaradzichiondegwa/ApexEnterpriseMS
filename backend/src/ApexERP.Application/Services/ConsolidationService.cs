@@ -88,7 +88,7 @@ namespace ApexERP.Application.Services
                     equityAccounts.Add(new ConsolidatedStatementLine("GROUP-RESULT",
                         "Current-period results and group equity attribution", retainedAndAttributionMovement));
                 var totalEquityAndNci = TotalGroupEquity + TotalNonControllingInterest;
-                var difference = Math.Round(TotalAssets - TotalLiabilities - totalEquityAndNci, 6);
+                var difference = JournalValidator.Round(TotalAssets - TotalLiabilities - totalEquityAndNci);
                 return new ConsolidatedStatementOfFinancialPosition(assets, liabilities, equityAccounts,
                     TotalAssets, TotalLiabilities, TotalGroupEquity, TotalNonControllingInterest,
                     totalEquityAndNci, difference, difference == 0m);
