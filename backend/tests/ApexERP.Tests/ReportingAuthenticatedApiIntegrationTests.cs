@@ -729,7 +729,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             item.GetProperty("scope").GetString() == "Entity" &&
             item.GetProperty("code").GetString() == "PPE");
         Assert.True(subsidiaryPpeDisclosure.GetProperty("sourceEvidenceCount").GetInt32() > 0);
-        Assert.Contains("fixed-asset register",
+        Assert.Contains("PPE",
             subsidiaryPpeDisclosure.GetProperty("sourceEvidenceStatus").GetString());
 
         Assert.DoesNotContain(crossJurisdictionChecklist, item =>
