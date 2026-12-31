@@ -118,6 +118,54 @@ public sealed class GlPostingFunctionalCurrencyFxControlIntegrationTests
         Assert.Equal("ZWG", inverseRoundingLine.Currency);
         Assert.Equal(0.01m, inverseRoundingLine.Credit);
 
+        await using (var config = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var settings = new SettingsService(config);
+            await settings.SetAsync(companyId, "gl.fx.rateTolerancePct", "not-a-number", null);
+        }
+        var invalidRateTolerance = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("FX-INVALID-RATE-TOLERANCE"));
+        Assert.Contains("valid non-negative percentage", invalidRateTolerance.Message);
+
+        await using (var config = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var settings = new SettingsService(config);
+            await settings.SetAsync(companyId, "gl.fx.rateTolerancePct", "0.5", null);
+            await settings.SetAsync(companyId, "gl.fx.rateMaxAgeDays", "-1", null);
+        }
+        var invalidRateAge = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("FX-INVALID-RATE-AGE"));
+        Assert.Contains("valid non-negative whole number", invalidRateAge.Message);
+
+        await using (var config = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var settings = new SettingsService(config);
+            await settings.SetAsync(companyId, "gl.fx.rateMaxAgeDays", "7", null);
+            await settings.SetAsync(companyId, "gl.fx.roundingTolerance", "-0.01", null);
+        }
+        var invalidRoundingTolerance = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("FX-INVALID-ROUNDING-TOLERANCE"));
+        Assert.Contains("valid non-negative amount", invalidRoundingTolerance.Message);
+
+        await using (var config = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var settings = new SettingsService(config);
+            await settings.SetAsync(companyId, "gl.fx.roundingTolerance", "0.05", null);
+            var account = await config.GlAccounts.SingleAsync(x => x.Id == roundingAccountId);
+            account.Type = GlAccountType.Asset;
+            await config.SaveChangesAsync();
+        }
+        var invalidRoundingAccount = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("FX-INVALID-ROUNDING-ACCOUNT"));
+        Assert.Contains("Income or Expense", invalidRoundingAccount.Message);
+
+        await using (var config = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var account = await config.GlAccounts.SingleAsync(x => x.Id == roundingAccountId);
+            account.Type = GlAccountType.Expense;
+            await config.SaveChangesAsync();
+        }
+
         await using (var rates = db.NewContext(companyId, tenantId: tenantId))
         {
             var inverse = await rates.ExchangeRates.SingleAsync(x =>
