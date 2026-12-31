@@ -1278,10 +1278,19 @@ namespace ApexERP.Application.Services
                     .Concat(assets.Where(x => x.ParentAssetId == asset.Id && x.DisposalDate.HasValue)
                         .Select(x => x.DisposalDate!.Value))
                     .ToList();
+                var availableForUseDate = (asset.AvailableForUseDate ?? asset.AcquisitionDate).Date;
+                var depreciationBeforeAvailableForUse = assetDepreciation.Any(x =>
+                    x.PeriodDate.Date < availableForUseDate);
                 var chronologyValid = eventDates.All(x => x.Date >= asset.AcquisitionDate.Date) &&
-                    (!asset.DisposalDate.HasValue || eventDates.All(x => x.Date <= asset.DisposalDate.Value.Date));
+                    (!asset.DisposalDate.HasValue || eventDates.All(x => x.Date <= asset.DisposalDate.Value.Date)) &&
+                    !depreciationBeforeAvailableForUse;
                 if (!chronologyValid)
                     exceptions.Add("A posted asset event falls outside the acquisition-to-disposal date window.");
+                if (depreciationBeforeAvailableForUse)
+                {
+                    journalEvidenceComplete = false;
+                    exceptions.Add("Depreciation was posted before the asset was available for use under IAS 16.");
+                }
 
                 var disposalEvidenceComplete = false;
                 if (asset.Status == AssetStatus.Disposed)
