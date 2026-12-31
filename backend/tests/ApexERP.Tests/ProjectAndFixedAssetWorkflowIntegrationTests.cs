@@ -435,6 +435,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                     Id = futureAssetId, CompanyId = companyId, AssetNo = "FA-FUTURE", Name = "Not yet acquired",
                     CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 12, 15),
                     AcquisitionCost = 2400m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    CostCentreId = costCentreId,
                     UsefulLifeMonths = 24, ResidualValue = 0m, AccumulatedDepreciation = 0m,
                     CurrentNbv = 2400m, Status = AssetStatus.Active
                 },
