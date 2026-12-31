@@ -438,20 +438,27 @@ namespace ApexERP.Application.Services
         /// <summary>Computes one period's depreciation charge for a single asset without persisting it.
         /// Straight-line: (Cost - Residual) / UsefulLifeMonths.
         /// Reducing-balance: NBV * (2 / UsefulLifeMonths) -- double-declining-balance rate, floored at residual.</summary>
-        public decimal CalculateMonthlyDepreciation(FixedAsset asset)
+        public decimal CalculateMonthlyDepreciation(FixedAsset asset, int depreciationPeriodsElapsed = 0)
         {
-            if (asset.UsefulLifeMonths <= 0)
-                throw new InvalidOperationException($"Asset {asset.AssetNo} has an invalid useful life.");
+            if (asset.UsefulLifeMonths <= 0 || depreciationPeriodsElapsed < 0 ||
+                depreciationPeriodsElapsed >= asset.UsefulLifeMonths && asset.CurrentNbv > asset.ResidualValue)
+                throw new InvalidOperationException($"Asset {asset.AssetNo} has an invalid useful life or elapsed depreciation period count.");
             if (!Enum.IsDefined(typeof(DepreciationMethod), asset.DepreciationMethod))
                 throw new InvalidOperationException($"Asset {asset.AssetNo} has an unsupported depreciation method.");
             if (asset.AcquisitionDate == default || asset.ResidualValue < 0m ||
-                asset.CurrentNbv < 0m || asset.CurrentNbv < asset.ResidualValue)
+                asset.AcquisitionCost < 0m || asset.CurrentNbv < 0m || asset.CurrentNbv < asset.ResidualValue)
                 throw new InvalidOperationException($"Asset {asset.AssetNo} has invalid carrying-value or acquisition data.");
             if (asset.Status != AssetStatus.Active || asset.CurrentNbv <= asset.ResidualValue) return 0m;
 
+            // Under the IAS 16 cost model, straight-line depreciation allocates the
+            // depreciable carrying amount over the remaining useful life. Using original
+            // acquisition cost here ignores subsequent revaluations, impairments and
+            // component transfers, and can materially under/overstate later charges.
+            var remainingLife = asset.UsefulLifeMonths - depreciationPeriodsElapsed;
             decimal charge = asset.DepreciationMethod switch
             {
-                DepreciationMethod.StraightLine => (asset.AcquisitionCost - asset.ResidualValue) / asset.UsefulLifeMonths,
+                DepreciationMethod.StraightLine =>
+                    (asset.CurrentNbv - asset.ResidualValue) / remainingLife,
                 DepreciationMethod.ReducingBalance => asset.CurrentNbv * (2m / asset.UsefulLifeMonths),
                 _ => 0m
             };
@@ -491,6 +498,14 @@ namespace ApexERP.Application.Services
                     c.CompanyId == companyId && costCentreIds.Contains(c.Id), token) != costCentreIds.Count)
                     throw new InvalidOperationException("Every depreciated asset cost centre must remain valid in this company.");
                 var entries = new List<DepreciationEntry>();
+                var assetIds = assets.Select(a => a.Id).ToList();
+                var elapsedDepreciationPeriods = assetIds.Count == 0
+                    ? new Dictionary<Guid, int>()
+                    : await _db.DepreciationEntries
+                        .Where(d => d.CompanyId == companyId && assetIds.Contains(d.FixedAssetId))
+                        .GroupBy(d => d.FixedAssetId)
+                        .Select(g => new { AssetId = g.Key, Count = g.Count() })
+                        .ToDictionaryAsync(x => x.AssetId, x => x.Count, token);
 
                 foreach (var group in assets.GroupBy(a => a.CategoryId))
                 {
@@ -508,7 +523,7 @@ namespace ApexERP.Application.Services
                             companyId, asset.Id, asset.AcquisitionDate, token);
                         if (periodDate.Date < latestAssetEventDate.Date)
                             throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
-                        var amount = CalculateMonthlyDepreciation(asset);
+                        var amount = CalculateMonthlyDepreciation(asset, elapsedDepreciationPeriods.GetValueOrDefault(asset.Id));
                         if (amount <= 0m) continue;
                         asset.AccumulatedDepreciation += amount;
                         asset.CurrentNbv -= amount;
