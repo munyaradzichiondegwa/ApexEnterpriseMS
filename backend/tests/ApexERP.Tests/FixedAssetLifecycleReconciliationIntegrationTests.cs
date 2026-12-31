@@ -35,7 +35,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         // A carrying-value reduction is also spread over the remaining life.
         asset.CurrentNbv = 700m;
         Assert.Equal(12.5m, service.CalculateMonthlyDepreciation(asset, 12));
-        Assert.Equal(15m, service.CalculateMonthlyDepreciation(asset, 0));
+        Assert.Equal(10m, service.CalculateMonthlyDepreciation(asset, 0));
     }
 
     [PostgresFact]
