@@ -40,7 +40,9 @@ public sealed class RealisedFxSettlementIntegrationTests
                 new CompanySetting { CompanyId = company, Key = "gl.fx.realisedGainAccountId", Value = gain.ToString() },
                 new CompanySetting { CompanyId = company, Key = "gl.fx.realisedLossAccountId", Value = loss.ToString() });
             seed.ExchangeRates.Add(new ExchangeRate { CompanyId = company, FromCurrency = "EUR", ToCurrency = "USD",
-                RateDate = date, Rate = 1.2m, RateSource = "test" });
+                RateDate = date, Rate = 1.2m, RateSource = "test",
+                SourceReference = "FX-REALIZED-TEST-001", ApprovedBy = Guid.NewGuid(),
+                ApprovedAt = date.AddHours(12) });
             seed.JournalEntries.AddRange(
                 new JournalEntry { Id = aj, CompanyId = company, PeriodId = period, EntryNo = "AR1", Reference = "AR1",
                     EntryDate = date, Source = JournalSource.AR, Status = JournalStatus.Posted, Lines = new List<JournalLine> {
@@ -90,7 +92,9 @@ public sealed class RealisedFxSettlementIntegrationTests
         await using (var rates = db.NewContext(company))
         {
             rates.ExchangeRates.Add(new ExchangeRate { CompanyId = company, FromCurrency = "EUR",
-                ToCurrency = "USD", RateDate = date.AddDays(1), Rate = 1.3m, RateSource = "final settlement test rate" });
+                ToCurrency = "USD", RateDate = date.AddDays(1), Rate = 1.3m,
+                RateSource = "final settlement test rate", SourceReference = "FX-REALIZED-TEST-002",
+                ApprovedBy = Guid.NewGuid(), ApprovedAt = date.AddDays(1).AddHours(12) });
             await rates.SaveChangesAsync();
         }
         await ars.ReceiveAndAllocateAsync(company, customer, date.AddDays(1), "EUR", 60m, PaymentMethod.BankTransfer,
