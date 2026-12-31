@@ -4214,6 +4214,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<DateTime>("AcquisitionDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("AvailableForUseDate")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("AssetNo")
                         .IsRequired()
                         .HasColumnType("text");
