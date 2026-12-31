@@ -35,6 +35,7 @@ namespace ApexERP.Application.Services
     {
         public bool RequiresOtherChangeExplanation => OtherChangeSourceReferences.Count > 0;
         public IReadOnlyList<string> AmbiguousCashSourceReferences { get; init; } = Array.Empty<string>();
+        public decimal UnallocatedChanges { get; init; }
         public bool IsReconciled => Math.Abs(ReconciliationDifference) < 0.01m && AmbiguousCashSourceReferences.Count == 0;
     }
 
@@ -771,16 +772,20 @@ namespace ApexERP.Application.Services
                 var otherChanges = accountRows.Where(x => !cashJournalIds.Contains(x.JournalId) &&
                         x.Source != JournalSource.FxRevaluation)
                     .Sum(x => x.BaseCredit - x.BaseDebit);
+                var unallocated = accountRows.Where(x => cashJournalIds.Contains(x.JournalId) &&
+                        !IsUnambiguousCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
+                    .Sum(x => x.BaseCredit - x.BaseDebit);
                 var otherReferences = accountRows
-                    .Where(x => !IsUnambiguousCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
+                    .Where(x => !cashJournalIds.Contains(x.JournalId) && x.Source != JournalSource.FxRevaluation)
                     .Select(x => $"{x.EntryNo} | {x.EntryDate:yyyy-MM-dd} | {x.Source} | {x.Reference ?? x.Description ?? "No journal description"}")
                     .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
 
                 result.Add(new FinancingLiabilityMovementLine(account.Code, account.Name,
                     opening, cashFlows, fxChanges, otherChanges, closing,
-                    Math.Round(opening + cashFlows + fxChanges + otherChanges - closing, 2),
+                    Math.Round(opening + cashFlows + fxChanges + otherChanges + unallocated - closing, 2),
                     otherReferences)
                 {
+                    UnallocatedChanges = unallocated,
                     AmbiguousCashSourceReferences = accountRows
                         .Where(x => cashJournalIds.Contains(x.JournalId) &&
                             !IsUnambiguousCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
