@@ -9,7 +9,8 @@ public sealed class FrameworkSourceScheduleEngineTests
         new(Guid.NewGuid(), "USD", new[] { "GL-TRIAL-BALANCE-2026", "SUBLEDGER-EXPORT-2026",
             "ACT-2026-001", "ACT-2026-001-SENS", "PRICE-2026-12-31", "CURVE-2026-12-31",
             "CURVE-2026-12-31-L", "VALUATION-2026-12-31", "VALUATION-2026-12-31-L",
-            "TAX-RECOVERABILITY-2026", "TAX-LOSS-UTILISATION-2026", "TAX-CREDIT-REGISTER-2026" },
+            "TAX-RECOVERABILITY-2026", "TAX-LOSS-UTILISATION-2026", "TAX-CREDIT-REGISTER-2026",
+            "TAX-RATE-ZW-2026", "TAX-RATE-US-2026" },
             "Approved IFRS measurement policy; reporting date 31 December 2026");
 
     [Fact]
@@ -136,12 +137,15 @@ public sealed class FrameworkSourceScheduleEngineTests
                     {
                         SourceReference = "GL-TRIAL-BALANCE-2026",
                         ProbableFutureTaxableProfit = true,
-                        RecoverabilityEvidenceReference = "TAX-RECOVERABILITY-2026"
+                        RecoverabilityEvidenceReference = "TAX-RECOVERABILITY-2026",
+                        TaxRateEvidenceReference = "TAX-RATE-ZW-2026"
                     },
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Taxable temporary difference",
-                    80m, 25m, false, 0m, 20m, 0m) { SourceReference = "GL-TRIAL-BALANCE-2026" },
+                    80m, 25m, false, 0m, 20m, 0m)
+                    { SourceReference = "GL-TRIAL-BALANCE-2026", TaxRateEvidenceReference = "TAX-RATE-ZW-2026" },
                 new TaxTemporaryDifference("US", "IRS", "USD", "US taxable temporary difference",
-                    40m, 21m, false, 0m, 8.4m, 0m) { SourceReference = "SUBLEDGER-EXPORT-2026" }
+                    40m, 21m, false, 0m, 8.4m, 0m)
+                    { SourceReference = "SUBLEDGER-EXPORT-2026", TaxRateEvidenceReference = "TAX-RATE-US-2026" }
             })
         {
             TaxLossUtilisationEvidenceReference = "TAX-LOSS-UTILISATION-2026",
@@ -183,6 +187,13 @@ public sealed class FrameworkSourceScheduleEngineTests
                 x with { SourceReference = "UNLINKED-TAX-SOURCE" }).ToArray()
         };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTemporaryDifferenceEvidence)
+            .DeferredTaxEvidenceComplete);
+        var missingTaxRateEvidence = input with
+        {
+            TemporaryDifferences = input.TemporaryDifferences.Select(x => x with
+                { TaxRateEvidenceReference = "UNLINKED-TAX-RATE" }).ToArray()
+        };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTaxRateEvidence)
             .DeferredTaxEvidenceComplete);
         var missingRecoverabilityEvidence = input with
         {
