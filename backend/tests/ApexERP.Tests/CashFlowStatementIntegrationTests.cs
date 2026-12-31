@@ -594,6 +594,18 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(CashFlowCategory.Investing, resolved.Categories[firstInterest.Id]);
         Assert.Equal(CashFlowCategory.Investing, resolved.Categories[secondInterest.Id]);
         Assert.Empty(resolved.Exceptions);
+
+        // A choice outside the related P&L categories must not be accepted.
+        var invalidChoice = CreateIfrs18CashFlowPresentation(
+            ApprovedIfrs18BusinessActivityProfile(investsInAssets: true,
+                interestReceivedCashFlowCategory: Ifrs18PresentationCategories.Financing),
+            new Ifrs18AccountPresentationLine(firstInterest.Id, firstInterest.Code, "Interest income A", Ifrs18PresentationCategories.Operating, 10m),
+            new Ifrs18AccountPresentationLine(secondInterest.Id, secondInterest.Code, "Interest income B", Ifrs18PresentationCategories.Investing, 20m));
+        var rejected = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { firstInterest, secondInterest }, new DateTime(2027, 1, 1), invalidChoice);
+        Assert.Equal(CashFlowCategory.NotApplicable, rejected.Categories[firstInterest.Id]);
+        Assert.Equal(CashFlowCategory.NotApplicable, rejected.Categories[secondInterest.Id]);
+        Assert.Contains(rejected.Exceptions, x => x.Contains("within those associated categories", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
