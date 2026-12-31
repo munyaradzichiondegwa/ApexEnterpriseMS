@@ -751,6 +751,16 @@ namespace ApexERP.Application.Services
                         .ToListAsync(token);
                     if (historicalJournals.Count != historicalJournalIds.Count)
                         throw new InvalidOperationException("A historical asset revaluation references a missing or inaccessible journal.");
+                    // Revaluation reserve and prior P&L loss are reconstructed from immutable
+                    // posted evidence only. A Draft/Pending, wrong-source, wrong-asset or
+                    // reversed journal must never influence the next measurement.
+                    if (historicalJournals.Any(x => x.Status != JournalStatus.Posted ||
+                        x.Source != JournalSource.Assets || x.Reference != asset.AssetNo ||
+                        x.ReversalOfId.HasValue))
+                        throw new InvalidOperationException("Historical asset revaluation evidence must reference posted, asset-specific, unreversed Assets journals.");
+                    if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                        x.ReversalOfId.HasValue && historicalJournalIds.Contains(x.ReversalOfId.Value), token))
+                        throw new InvalidOperationException("A historical asset revaluation journal has a direct reversal; reconcile or correct the revaluation history before posting another revaluation.");
                     var accountTypes = await _db.GlAccounts.Where(x => x.CompanyId == companyId &&
                         (x.Type == GlAccountType.Expense || x.Type == GlAccountType.Equity))
                         .Select(x => new { x.Id, x.Type }).ToListAsync(token);
