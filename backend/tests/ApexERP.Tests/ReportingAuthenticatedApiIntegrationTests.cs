@@ -333,19 +333,22 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 {
                     CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = new DateTime(2024, 12, 31), Rate = 1.4m,
-                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2024-12-31"
+                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2024-12-31",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2024, 12, 31, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = new DateTime(2025, 1, 1), Rate = 1.2m,
-                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2025-01-01"
+                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2025-01-01",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2025, 1, 1, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 1, 1), Rate = 1.5m,
-                    RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01"
+                    RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)
                 });
 
             Guid AddJournal(Guid companyId, Guid periodId, string number, DateTime date,
@@ -1179,19 +1182,22 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 {
                     CompanyId = parentId, FromCurrency = "CHF", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 1, 9), Rate = 1.1m,
-                    RateSource = "Historical transaction-date test quote", SourceReference = "API/FX/CHF-2026-01-09"
+                    RateSource = "Historical transaction-date test quote", SourceReference = "API/FX/CHF-2026-01-09",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 9, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = parentId, FromCurrency = "AUD", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 1, 31), Rate = 0.7m,
-                    RateSource = "Later-only historical-rate test quote", SourceReference = "API/FX/AUD-2026-01-31"
+                    RateSource = "Later-only historical-rate test quote", SourceReference = "API/FX/AUD-2026-01-31",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 31, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = parentId, FromCurrency = "GBP", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 2, 1), Rate = 1.25m,
-                    RateSource = "Future-only test quote", SourceReference = "API/FX/FUTURE-2026-02-01"
+                    RateSource = "Future-only test quote", SourceReference = "API/FX/FUTURE-2026-02-01",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 2, 1, 12, 0, 0, DateTimeKind.Utc)
                 });
             await historicalRateSeed.SaveChangesAsync();
         }
