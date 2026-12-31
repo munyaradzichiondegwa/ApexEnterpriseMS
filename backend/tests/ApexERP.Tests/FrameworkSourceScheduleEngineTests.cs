@@ -10,7 +10,7 @@ public sealed class FrameworkSourceScheduleEngineTests
             "ACT-2026-001", "ACT-2026-001-SENS", "PRICE-2026-12-31", "CURVE-2026-12-31",
             "CURVE-2026-12-31-L", "VALUATION-2026-12-31", "VALUATION-2026-12-31-L",
             "TAX-RECOVERABILITY-2026", "TAX-LOSS-UTILISATION-2026", "TAX-CREDIT-REGISTER-2026",
-            "TAX-RATE-ZW-2026", "TAX-RATE-US-2026" },
+            "TAX-RATE-ZW-2026", "TAX-RATE-US-2026", "TAX-RATE-CURRENT-2026" },
             "Approved IFRS measurement policy; reporting date 31 December 2026");
 
     [Fact]
@@ -150,6 +150,7 @@ public sealed class FrameworkSourceScheduleEngineTests
         {
             TaxLossUtilisationEvidenceReference = "TAX-LOSS-UTILISATION-2026",
             TaxCreditEvidenceReference = "TAX-CREDIT-REGISTER-2026",
+            CurrentTaxRateEvidenceReference = "TAX-RATE-CURRENT-2026",
             DeferredTaxRollForwards = new[]
             {
                 new DeferredTaxRollForward("ZW", "ZIMRA", "USD",
@@ -217,6 +218,8 @@ public sealed class FrameworkSourceScheduleEngineTests
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTaxLossEvidence).CurrentTaxReconciled);
         var missingTaxCreditEvidence = input with { TaxCreditEvidenceReference = "UNLINKED-TAX-CREDITS" };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTaxCreditEvidence).CurrentTaxReconciled);
+        var missingCurrentTaxRateEvidence = input with { CurrentTaxRateEvidenceReference = null };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingCurrentTaxRateEvidence).CurrentTaxReconciled);
     }
 
     [Fact]
