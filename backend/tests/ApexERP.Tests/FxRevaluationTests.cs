@@ -27,6 +27,28 @@ public sealed class FxRevaluationTests
     }
 
     [Fact]
+    public void Effective_rate_selection_ignores_unapproved_or_unreferenced_rates()
+    {
+        var unapproved = new ExchangeRate
+        {
+            Id = Guid.NewGuid(), FromCurrency = "EUR", ToCurrency = "USD",
+            RateDate = new DateTime(2026, 1, 2), Rate = 1.25m,
+            RateSource = "RBZ", SourceReference = "RBZ-2026-01-02"
+        };
+        var unreferenced = new ExchangeRate
+        {
+            Id = Guid.NewGuid(), FromCurrency = "EUR", ToCurrency = "USD",
+            RateDate = new DateTime(2026, 1, 2), Rate = 1.26m,
+            RateSource = "RBZ", ApprovedBy = Guid.NewGuid(),
+            ApprovedAt = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc)
+        };
+
+        Assert.Null(ExchangeRateResolver.SelectEffectiveRate(
+            new[] { unapproved, unreferenced }, Array.Empty<ExchangeRate>(),
+            new DateTime(2026, 1, 2)));
+    }
+
+    [Fact]
     public void Revaluation_rejects_non_positive_closing_rates()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() =>
@@ -38,7 +60,7 @@ public sealed class FxRevaluationTests
         var direct = new ExchangeRate
         {
             Id = Guid.NewGuid(), FromCurrency = "EUR", ToCurrency = "USD",
-            RateDate = new DateTime(2026, 1, 1), Rate = 1.10m
+            RateDate = new DateTime(2026, 1, 1), Rate = 1.10m, RateSource = "RBZ", SourceReference = "RBZ-2026-01-01", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)
         };
         var inverse = new ExchangeRate
         {
@@ -63,12 +85,12 @@ public sealed class FxRevaluationTests
         var systemDirect = new ExchangeRate
         {
             Id = Guid.NewGuid(), FromCurrency = "EUR", ToCurrency = "USD",
-            RateDate = new DateTime(2026, 1, 2), Rate = 1.10m
+            RateDate = new DateTime(2026, 1, 2), Rate = 1.10m, RateSource = "RBZ", SourceReference = "RBZ-2026-01-02", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc)
         };
         var manualInverse = new ExchangeRate
         {
             Id = Guid.NewGuid(), FromCurrency = "USD", ToCurrency = "EUR",
-            RateDate = new DateTime(2026, 1, 2), Rate = 0.82m, IsManualOverride = true
+            RateDate = new DateTime(2026, 1, 2), Rate = 0.82m, IsManualOverride = true, RateSource = "Approved manual override", SourceReference = "FX-OVERRIDE-001", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc)
         };
 
         var selected = ExchangeRateResolver.SelectEffectiveRate(
@@ -85,17 +107,17 @@ public sealed class FxRevaluationTests
         var manualDirect = new ExchangeRate
         {
             Id = Guid.NewGuid(), FromCurrency = "EUR", ToCurrency = "USD",
-            RateDate = new DateTime(2026, 1, 2), Rate = 1.20m, IsManualOverride = true
+            RateDate = new DateTime(2026, 1, 2), Rate = 1.20m, IsManualOverride = true, RateSource = "Approved manual override", SourceReference = "FX-OVERRIDE-002", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc)
         };
         var manualInverse = new ExchangeRate
         {
             Id = Guid.NewGuid(), FromCurrency = "USD", ToCurrency = "EUR",
-            RateDate = new DateTime(2026, 1, 2), Rate = 0.83m, IsManualOverride = true
+            RateDate = new DateTime(2026, 1, 2), Rate = 0.83m, IsManualOverride = true, RateSource = "Approved manual override", SourceReference = "FX-OVERRIDE-003", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc)
         };
         var future = new ExchangeRate
         {
             Id = Guid.NewGuid(), FromCurrency = "EUR", ToCurrency = "USD",
-            RateDate = new DateTime(2026, 1, 3), Rate = 1.30m, IsManualOverride = true
+            RateDate = new DateTime(2026, 1, 3), Rate = 1.30m, IsManualOverride = true, RateSource = "Approved manual override", SourceReference = "FX-OVERRIDE-004", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 3, 12, 0, 0, DateTimeKind.Utc)
         };
 
         var selected = ExchangeRateResolver.SelectEffectiveRate(
