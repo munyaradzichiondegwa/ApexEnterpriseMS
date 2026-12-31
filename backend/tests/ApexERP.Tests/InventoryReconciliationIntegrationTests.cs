@@ -547,4 +547,83 @@ public sealed class InventoryReconciliationIntegrationTests
         Assert.Equal(8m, (await context.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
     }
 
+
+    [PostgresFact]
+    public async Task IAS2_FIFO_NRV_assessment_uses_remaining_cost_layers_instead_of_item_AVCO()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var inventoryAccountId = Guid.NewGuid();
+        var writeDownExpenseAccountId = Guid.NewGuid();
+        var today = DateTime.UtcNow.Date;
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "FIFO NRV assessment tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "FIFO NRV assessment company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = inventoryAccountId, CompanyId = companyId, Code = "1300",
+                    Name = "Inventory", Type = GlAccountType.Asset, IsActive = true, IsPostable = true
+                },
+                new GlAccount
+                {
+                    Id = writeDownExpenseAccountId, CompanyId = companyId, Code = "5105",
+                    Name = "Inventory write-down", Type = GlAccountType.Expense,
+                    IsActive = true, IsPostable = true
+                });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "FIFO-NRV-001",
+                Name = "FIFO valuation stock", AssetAccountId = inventoryAccountId,
+                CogsAccountId = writeDownExpenseAccountId, ValuationMethod = ValuationMethod.FIFO,
+                QuantityOnHand = 10m, AverageCost = 2m, IsActive = true
+            });
+            seed.InventoryCostLayers.AddRange(
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId,
+                    ReceiptDate = today.AddDays(-2), OriginalQuantity = 4m,
+                    RemainingQuantity = 4m, UnitCost = 5m, SourceMovementId = Guid.NewGuid()
+                },
+                new InventoryCostLayer
+                {
+                    CompanyId = companyId, InventoryItemId = itemId,
+                    ReceiptDate = today.AddDays(-1), OriginalQuantity = 6m,
+                    RemainingQuantity = 6m, UnitCost = 10m, SourceMovementId = Guid.NewGuid()
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var governance = new GovernanceService(context, audit, settings);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new InventoryValuationService(context, gl, governance, audit);
+
+        var assessment = await service.AssessAsync(companyId, itemId, today,
+            estimatedSellingPrice: 8m, costsToSell: 1m, kind: "NrvWriteDown",
+            writeOffQuantity: null, reason: "IAS 2 FIFO lower of cost and NRV test",
+            writeDownExpenseAccountId, Guid.NewGuid());
+
+        // FIFO carrying value is (4 x 5) + (6 x 10) = 80; NRV is 7 per unit,
+        // so the required write-down is 80 - (10 x 7) = 10. The stale item-level
+        // AVCO field (2) would incorrectly produce no write-down.
+        Assert.Equal(10m, assessment.Quantity);
+        Assert.Equal(8m, assessment.UnitCost);
+        Assert.Equal(7m, assessment.NetRealisableValue);
+        Assert.Equal(10m, assessment.WriteDownAmount);
+        Assert.Equal("Draft", assessment.Status);
+    }
 }
