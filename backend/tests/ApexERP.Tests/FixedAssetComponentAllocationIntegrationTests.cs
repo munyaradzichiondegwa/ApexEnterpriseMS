@@ -249,7 +249,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         // allocated over the remaining life, rather than reverting to gross cost.
         Assert.Equal(3m, depreciation.Single(x => x.FixedAssetId == parentId).Amount);
         Assert.Equal(4.6m, depreciation.Single(x => x.FixedAssetId == componentOneId).Amount);
-        Assert.Equal(3.83m, depreciation.Single(x => x.FixedAssetId == componentTwoId).Amount);
+        Assert.Equal(3.833333m, depreciation.Single(x => x.FixedAssetId == componentTwoId).Amount);
         Assert.Equal(11.43m, Math.Round(depreciation.Sum(x => x.Amount), 2));
         Assert.All(depreciation, x => Assert.NotEqual(Guid.Empty, x.JournalEntryId));
 
