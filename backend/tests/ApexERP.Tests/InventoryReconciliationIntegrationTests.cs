@@ -615,7 +615,7 @@ public sealed class InventoryReconciliationIntegrationTests
         var assessment = await service.AssessAsync(companyId, itemId, today,
             estimatedSellingPrice: 8m, costsToSell: 1m, kind: "NrvWriteDown",
             writeOffQuantity: null, reason: "IAS 2 FIFO lower of cost and NRV test",
-            writeDownExpenseAccountId, Guid.NewGuid());
+            writeDownExpenseAccountId: writeDownExpenseAccountId, userId: Guid.NewGuid());
 
         // FIFO carrying value is (4 x 5) + (6 x 10) = 80; NRV is 7 per unit,
         // so the required write-down is 80 - (10 x 7) = 10. The stale item-level
