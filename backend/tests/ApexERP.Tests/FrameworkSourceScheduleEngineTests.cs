@@ -8,7 +8,8 @@ public sealed class FrameworkSourceScheduleEngineTests
     private static SourceScheduleBasis Basis() =>
         new(Guid.NewGuid(), "USD", new[] { "GL-TRIAL-BALANCE-2026", "SUBLEDGER-EXPORT-2026",
             "ACT-2026-001", "ACT-2026-001-SENS", "PRICE-2026-12-31", "CURVE-2026-12-31",
-            "CURVE-2026-12-31-L", "VALUATION-2026-12-31", "VALUATION-2026-12-31-L" },
+            "CURVE-2026-12-31-L", "VALUATION-2026-12-31", "VALUATION-2026-12-31-L",
+            "TAX-RECOVERABILITY-2026" },
             "Approved IFRS measurement policy; reporting date 31 December 2026");
 
     [Fact]
@@ -131,7 +132,12 @@ public sealed class FrameworkSourceScheduleEngineTests
             new[]
             {
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Deductible temporary difference",
-                    100m, 25m, true, 20m, 0m, 5m) { SourceReference = "GL-TRIAL-BALANCE-2026" },
+                    100m, 25m, true, 20m, 0m, 5m)
+                    {
+                        SourceReference = "GL-TRIAL-BALANCE-2026",
+                        ProbableFutureTaxableProfit = true,
+                        RecoverabilityEvidenceReference = "TAX-RECOVERABILITY-2026"
+                    },
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Taxable temporary difference",
                     80m, 25m, false, 0m, 20m, 0m) { SourceReference = "GL-TRIAL-BALANCE-2026" },
                 new TaxTemporaryDifference("US", "IRS", "USD", "US taxable temporary difference",
@@ -175,6 +181,22 @@ public sealed class FrameworkSourceScheduleEngineTests
                 x with { SourceReference = "UNLINKED-TAX-SOURCE" }).ToArray()
         };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTemporaryDifferenceEvidence)
+            .DeferredTaxEvidenceComplete);
+        var missingRecoverabilityEvidence = input with
+        {
+            TemporaryDifferences = input.TemporaryDifferences.Select(x => x.IsDeductible
+                ? x with { RecoverabilityEvidenceReference = "UNLINKED-RECOVERABILITY" }
+                : x).ToArray()
+        };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingRecoverabilityEvidence)
+            .DeferredTaxEvidenceComplete);
+        var unsupportedRecoverabilityAssessment = input with
+        {
+            TemporaryDifferences = input.TemporaryDifferences.Select(x => x.IsDeductible
+                ? x with { ProbableFutureTaxableProfit = false }
+                : x).ToArray()
+        };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(unsupportedRecoverabilityAssessment)
             .DeferredTaxEvidenceComplete);
         var mismatch = input with { CurrentTax = input.CurrentTax with { ClosingPayableReported = 150m } };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch).CurrentTaxReconciled);
