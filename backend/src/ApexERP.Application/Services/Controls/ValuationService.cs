@@ -409,21 +409,41 @@ namespace ApexERP.Application.Services
                         Math.Abs(currentWriteDown - a.WriteDownAmount) > 0.000001m)
                         throw new InvalidOperationException("Inventory quantity or carrying cost changed after the NRV assessment; reassess before posting.");
                 }
-                if (a.WriteDownAmount <= 0m) { a.Status = "Posted"; await Db.SaveChangesAsync(token); return a; }
-                var functionalCurrency = await Db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId && Db.CurrentCompanyId == companyId)
-                    .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
-                if (string.IsNullOrWhiteSpace(functionalCurrency) ||
-                    functionalCurrency.Trim().Length != 3 ||
-                    functionalCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z'))
-                    throw new InvalidOperationException("A valid company functional currency is required for inventory valuation posting.");
-                functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+                if (a.WriteDownAmount <= 0m && a.Kind != "WriteOff")
+                {
+                    a.Status = "Posted";
+                    await Db.SaveChangesAsync(token);
+                    return a;
+                }
 
-                var je = await Gl.PostAsync(companyId, a.AssessmentDate, JournalSource.Inventory, $"{a.Kind}: {item.Name}", $"INV-{a.Kind}-{a.Id.ToString("N")[..8]}",
-                    new[]
-                    {
-                        new GlLineRequest(a.WriteDownExpenseAccountId!.Value, a.WriteDownAmount, 0, functionalCurrency, 1m, null, a.Reason),
-                        new GlLineRequest(item.AssetAccountId, 0, a.WriteDownAmount, functionalCurrency, 1m, null, "Inventory written down")
-                    }, token, userId);
+                // A physical write-off is a quantity event even when the stock has zero
+                // carrying value. A zero-value posting must not suppress the stock movement.
+                // For FIFO, the movement unit cost is the exact cost of the layers consumed,
+                // not the weighted average of the layers left behind.
+                var movementUnitCost = a.Kind == "WriteOff"
+                    ? a.WriteDownAmount / a.Quantity
+                    : item.AverageCost;
+                JournalEntry? je = null;
+                if (a.WriteDownAmount > 0m)
+                {
+                    var functionalCurrency = await Db.Companies.IgnoreQueryFilters()
+                        .Where(c => c.Id == companyId && Db.CurrentCompanyId == companyId)
+                        .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                    if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+                        functionalCurrency.Trim().Length != 3 ||
+                        functionalCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z'))
+                        throw new InvalidOperationException("A valid company functional currency is required for inventory valuation posting.");
+                    functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+
+                    je = await Gl.PostAsync(companyId, a.AssessmentDate,
+                        JournalSource.Inventory, $"{a.Kind}: {item.Name}",
+                        $"INV-{a.Kind}-{a.Id.ToString("N")[..8]}",
+                        new[]
+                        {
+                            new GlLineRequest(a.WriteDownExpenseAccountId!.Value, a.WriteDownAmount, 0, functionalCurrency, 1m, null, a.Reason),
+                            new GlLineRequest(item.AssetAccountId, 0, a.WriteDownAmount, functionalCurrency, 1m, null, "Inventory written down")
+                        }, token, userId);
+                }
 
                 if (a.Kind == "WriteOff")
                 {
@@ -486,10 +506,10 @@ namespace ApexERP.Application.Services
                 Db.InventoryMovements.Add(new InventoryMovement
                 {
                     CompanyId = companyId, InventoryItemId = item.Id, MovementDate = a.AssessmentDate, MovementType = MovementType.Adjustment,
-                    Quantity = a.Kind == "WriteOff" ? -a.Quantity : 0m, UnitCost = item.AverageCost, Reference = a.Kind, JournalEntryId = je.Id
+                    Quantity = a.Kind == "WriteOff" ? -a.Quantity : 0m, UnitCost = movementUnitCost, Reference = a.Kind, JournalEntryId = je?.Id
                 });
-                a.Status = "Posted"; a.JournalEntryId = je.Id;
-                Audit.Record(companyId, userId, "InventoryAssessment.Posted", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { je.EntryNo });
+                a.Status = "Posted"; a.JournalEntryId = je?.Id;
+                Audit.Record(companyId, userId, "InventoryAssessment.Posted", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { journalEntryNo = je?.EntryNo, movementUnitCost });
                 await Db.SaveChangesAsync(token); return a;
             }, ct);
 
