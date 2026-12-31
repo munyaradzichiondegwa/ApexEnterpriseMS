@@ -93,6 +93,13 @@ public sealed class CashForecastIntegrationTests
             seed.ApInvoices.Add(new ApInvoice { CompanyId = companyId, SupplierId = supplier.Id,
                 InvoiceNo = "FUTURE-AP", InvoiceDate = new DateTime(2026, 12, 10), DueDate = new DateTime(2026, 12, 15),
                 Outstanding = 200m, Total = 200m, Status = InvoiceStatus.Posted });
+            // A stale outstanding amount on a paid invoice must not become a forecast flow.
+            seed.ArInvoices.Add(new ArInvoice { CompanyId = companyId, CustomerId = customer.Id,
+                InvoiceNo = "PAID-AR", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
+                Outstanding = 100m, Total = 100m, ExchangeRate = 1m, Status = InvoiceStatus.Paid });
+            seed.ApInvoices.Add(new ApInvoice { CompanyId = companyId, SupplierId = supplier.Id,
+                InvoiceNo = "PAID-AP", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
+                Outstanding = 200m, Total = 200m, ExchangeRate = 1m, Status = InvoiceStatus.Paid });
             await seed.SaveChangesAsync();
         }
 
