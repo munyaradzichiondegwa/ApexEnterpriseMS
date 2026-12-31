@@ -364,27 +364,25 @@ namespace ApexERP.Application.Services
                 var fxRate = 1m;
                 if (!string.Equals(run.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
                 {
-                    var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                        r.FromCurrency == run.Currency && r.ToCurrency == functionalCurrency &&
-                        r.RateDate <= entryDate && r.Rate > 0 &&
-                        r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
-                        !string.IsNullOrWhiteSpace(r.RateSource) &&
-                        !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrWhiteSpace(r.SourceReference)).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
-                    if (direct != null) fxRate = direct.Rate;
-                    else
-                    {
-                        var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                            r.FromCurrency == functionalCurrency && r.ToCurrency == run.Currency &&
-                            r.RateDate <= entryDate && r.Rate > 0 &&
-                        r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
-                        !string.IsNullOrWhiteSpace(r.RateSource) &&
-                        !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrWhiteSpace(r.SourceReference)).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
-                        if (inverse == null)
-                            throw new InvalidOperationException($"No payroll exchange rate is configured from {run.Currency} to {functionalCurrency} for {entryDate:yyyy-MM-dd}.");
-                        fxRate = 1m / inverse.Rate;
-                    }
+                    var configuredMaxAge = await _db.CompanySettings
+                        .Where(setting => setting.CompanyId == companyId && setting.Key == "gl.fx.rateMaxAgeDays")
+                        .Select(setting => setting.Value).SingleOrDefaultAsync(token);
+                    var maxAgeDays = ExchangeRateResolver.ResolveMaximumAgeDays(configuredMaxAge);
+                    var rates = await _db.ExchangeRates.Where(rate => rate.CompanyId == companyId &&
+                        rate.RateDate <= entryDate.Date && rate.RateDate >= entryDate.Date.AddDays(-maxAgeDays) &&
+                        rate.Rate > 0m &&
+                        ((rate.FromCurrency.ToUpper() == run.Currency.ToUpper() &&
+                          rate.ToCurrency.ToUpper() == functionalCurrency) ||
+                         (rate.FromCurrency.ToUpper() == functionalCurrency &&
+                          rate.ToCurrency.ToUpper() == run.Currency.ToUpper())))
+                        .ToListAsync(token);
+                    var selectedRate = ExchangeRateResolver.SelectEffectiveRate(
+                        rates.Where(rate => rate.FromCurrency.Equals(run.Currency, StringComparison.OrdinalIgnoreCase)),
+                        rates.Where(rate => rate.FromCurrency.Equals(functionalCurrency, StringComparison.OrdinalIgnoreCase)),
+                        entryDate.Date);
+                    if (selectedRate == null)
+                        throw new InvalidOperationException($"No approved payroll exchange rate is configured from {run.Currency} to {functionalCurrency} within {maxAgeDays} days of {entryDate:yyyy-MM-dd}.");
+                    fxRate = selectedRate.IsInverse ? 1m / selectedRate.Rate.Rate : selectedRate.Rate.Rate;
                 }
 
                 var glLines = new List<GlLineRequest>();
