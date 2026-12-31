@@ -58,12 +58,18 @@ namespace ApexERP.Domain.Controls
         {
             var effective = versions.Where(x => x.EffectiveFrom.Date <= asOf.Date).ToList();
             if (effective.Count == 0)
-                throw new InvalidOperationException("No approved loss-rate matrix is effective on the reporting date.");
+                throw new InvalidOperationException("No loss-rate matrix is effective on the reporting date.");
             var latestEffectiveDate = effective.Max(x => x.EffectiveFrom);
-            return effective.Where(x => x.EffectiveFrom == latestEffectiveDate)
-                .OrderBy(x => x.FromDays)
-                .Select(x => (x.FromDays, x.ToDays, x.LossRatePct))
-                .ToList();
+            var selected = effective.Where(x => x.EffectiveFrom == latestEffectiveDate)
+                .OrderBy(x => x.FromDays).ToList();
+            if (selected.Count == 0 || selected[0].FromDays != 0 ||
+                selected.Any(x => x.FromDays < 0 || x.ToDays < x.FromDays ||
+                    x.LossRatePct < 0m || x.LossRatePct > 100m))
+                throw new InvalidOperationException("The effective IFRS 9 loss-rate matrix is invalid.");
+            for (var i = 1; i < selected.Count; i++)
+                if (selected[i].FromDays != selected[i - 1].ToDays + 1)
+                    throw new InvalidOperationException("The effective IFRS 9 loss-rate matrix contains gaps or overlaps.");
+            return selected.Select(x => (x.FromDays, x.ToDays, x.LossRatePct)).ToList();
         }
 
         /// <summary>Credit exposure check (spec 17): open balance plus the new sale against the limit or an unexpired override.</summary>
