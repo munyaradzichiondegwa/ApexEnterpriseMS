@@ -52,7 +52,7 @@ public class DividendFxIntegrationTests
                 CompanyId = companyId, FromCurrency = "USD", ToCurrency = "ZWG",
                 RateDate = declarationDate, Rate = 26m,
                 RateSource = "Approved transaction-date spot rate",
-                SourceReference = "DIVIDEND-FX-2026-12-20"
+                SourceReference = "DIVIDEND-FX-2026-12-20", ApprovedBy = Guid.NewGuid(), ApprovedAt = declarationDate.AddHours(12)
             });
             await seed.SaveChangesAsync();
         }
