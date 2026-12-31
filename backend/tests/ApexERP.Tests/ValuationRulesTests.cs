@@ -24,6 +24,35 @@ public sealed class ValuationRulesTests
             ValuationRules.NormaliseInvoiceNo("AB"));
         Assert.Equal(string.Empty, ValuationRules.NormaliseInvoiceNo("000"));
     }
+    [Fact]
+    public void IFRS9_ECL_selects_the_latest_complete_matrix_effective_on_the_reporting_date()
+    {
+        var versions = new[]
+        {
+            (new DateTime(2026, 1, 1), 0, 30, 1m),
+            (new DateTime(2026, 1, 1), 31, 9999, 5m),
+            (new DateTime(2026, 7, 1), 0, 30, 2m),
+            (new DateTime(2026, 7, 1), 31, 9999, 10m),
+            (new DateTime(2027, 1, 1), 0, 30, 3m)
+        };
+
+        var selected = ValuationRules.SelectEffectiveLossRateMatrix(
+            versions, new DateTime(2026, 12, 31));
+
+        Assert.Equal(2, selected.Count);
+        Assert.Equal((0, 30, 2m), selected[0]);
+        Assert.Equal((31, 9999, 10m), selected[1]);
+    }
+
+    [Fact]
+    public void IFRS9_ECL_requires_a_matrix_effective_on_or_before_the_reporting_date()
+    {
+        var futureOnly = new[] { (new DateTime(2027, 1, 1), 0, 9999, 5m) };
+
+        Assert.Throws<InvalidOperationException>(() =>
+            ValuationRules.SelectEffectiveLossRateMatrix(futureOnly, new DateTime(2026, 12, 31)));
+    }
+
     [Theory]
     [InlineData(10d, 5d, 3d, 1d, 30d)]
     [InlineData(10d, 5d, 1d, 2d, 50d)]
