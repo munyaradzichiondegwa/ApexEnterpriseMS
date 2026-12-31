@@ -643,9 +643,12 @@ namespace ApexERP.Application.Services
         public static async Task<decimal> GetCashBalanceAsync(
             ApexErpDbContext db, Guid companyId, DateTime asOf, CancellationToken ct = default)
         {
+            // Match the IAS 7 entity/group eligibility rule: operational bank flags alone
+            // do not make a non-asset or otherwise unclassified ledger account cash.
             var cashAccountIds = await db.GlAccounts
                 .Where(account => account.CompanyId == companyId &&
-                    (account.IsBankAccount || account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents))
+                    account.Type == GlAccountType.Asset &&
+                    account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
                 .Select(account => account.Id)
                 .ToListAsync(ct);
             if (cashAccountIds.Count == 0) return 0m;
