@@ -176,8 +176,10 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> RecordSupplierFinanceProviderPayment(
             Guid liabilityId, RecordSupplierFinanceProviderPaymentRequest request, CancellationToken ct)
         {
-            if (request.Amount <= 0m || request.PaymentDate == default || string.IsNullOrWhiteSpace(request.ProviderReference))
-                return BadRequest(new { error = "A positive amount, payment date and provider reference are required." });
+            if (request.Amount <= 0m || request.PaymentDate == default ||
+                string.IsNullOrWhiteSpace(request.ProviderReference) ||
+                string.IsNullOrWhiteSpace(request.EvidenceReference))
+                return BadRequest(new { error = "A positive amount, payment date, provider reference and provider-settlement evidence reference are required." });
             try
             {
                 return await _db.InTransactionAsync<IActionResult>(async token =>
