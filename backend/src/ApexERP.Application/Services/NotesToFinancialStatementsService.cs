@@ -87,6 +87,17 @@ namespace ApexERP.Application.Services
     /// (contingent liabilities, subsequent events) which are inherently qualitative and captured via
     /// FinancialStatementNote for the preparer to complete.
     /// </summary>
+    internal static class FinancingJournalEvidence
+    {
+        internal static bool IsUnambiguousCash(Guid journalId, Guid liabilityAccountId,
+            IReadOnlySet<Guid> cashJournalIds, IReadOnlyDictionary<Guid, List<Guid>> journalAccountSets,
+            IReadOnlySet<Guid> eligibleCashIds) =>
+            cashJournalIds.Contains(journalId) &&
+            journalAccountSets.TryGetValue(journalId, out var ids) &&
+            ids.Contains(liabilityAccountId) && ids.Any(eligibleCashIds.Contains) &&
+            ids.All(id => id == liabilityAccountId || eligibleCashIds.Contains(id));
+    }
+
     public class NotesToFinancialStatementsService
     {
         private readonly ApexErpDbContext _db;
@@ -744,8 +755,8 @@ namespace ApexERP.Application.Services
                     .GroupBy(l => l.JournalEntryId)
                     .ToDictionary(g => g.Key, g => g.Select(l => l.GlAccountId).Distinct().ToList());
             bool IsUnambiguousCash(Guid journalId, Guid accountId) =>
-                cashJournalIds.Contains(journalId) && journalAccountSets.TryGetValue(journalId, out var ids) &&
-                ids.All(id => id == accountId || eligibleCashIds.Contains(id));
+                FinancingJournalEvidence.IsUnambiguousCash(journalId, accountId,
+                    cashJournalIds, journalAccountSets, eligibleCashIds);
             var result = new List<FinancingLiabilityMovementLine>();
             foreach (var account in accounts)
             {
