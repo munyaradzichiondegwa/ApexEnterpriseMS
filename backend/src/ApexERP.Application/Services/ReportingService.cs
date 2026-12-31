@@ -60,6 +60,7 @@ namespace ApexERP.Application.Services
                 .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
                 .ToListAsync(ct);
 
+            EnsureCompanyAccountOwnership(companyId, accounts, movementsByAccount.Select(x => x.AccountId));
             var lookup = movementsByAccount.ToDictionary(m => m.AccountId, m => (m.Debit, m.Credit));
 
             var result = new List<TrialBalanceLine>();
@@ -97,6 +98,7 @@ namespace ApexERP.Application.Services
                 .GroupBy(l => l.GlAccountId)
                 .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
                 .ToListAsync(ct);
+            EnsureCompanyAccountOwnership(companyId, accounts, movements.Select(x => x.AccountId));
             var lookup = movements.ToDictionary(m => m.AccountId, m => (m.Debit, m.Credit));
 
             var incomeLines = new List<TrialBalanceLine>();
@@ -150,6 +152,16 @@ namespace ApexERP.Application.Services
                 .Select(a => new OciLine(a.Name, a.OciCategory, movements.FirstOrDefault(m => m.AccountId == a.Id)?.Net ?? 0m))
                 .Where(l => l.Amount != 0)
                 .ToList();
+        }
+
+        private static void EnsureCompanyAccountOwnership(
+            Guid companyId, IReadOnlyCollection<GlAccount> companyAccounts, IEnumerable<Guid> movementAccountIds)
+        {
+            var allowed = companyAccounts.Select(x => x.Id).ToHashSet();
+            var foreignOrMissing = movementAccountIds.Where(id => !allowed.Contains(id)).Distinct().ToList();
+            if (foreignOrMissing.Count != 0)
+                throw new InvalidOperationException(
+                    $"Financial reporting for company {companyId} found {foreignOrMissing.Count} posted ledger account reference(s) outside its own chart of accounts; the report is blocked.");
         }
 
         public async Task<BalanceSheetResult> GetBalanceSheetAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
