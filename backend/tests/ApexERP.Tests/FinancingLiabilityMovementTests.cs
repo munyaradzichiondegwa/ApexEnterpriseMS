@@ -23,4 +23,17 @@ public class FinancingLiabilityMovementTests
             System.Array.Empty<string>());
         Assert.False(movement.RequiresOtherChangeExplanation);
     }
+
+    [Fact]
+    public void Mixed_cash_journal_blocks_reconciliation_even_when_totals_balance()
+    {
+        var movement = new FinancingLiabilityMovementLine(
+            "2100", "Borrowings", 100m, 0m, 0m, -20m, 80m, 0m,
+            new[] { "J-001" })
+        {
+            AmbiguousCashSourceReferences = new[] { "J-001" }
+        };
+        Assert.False(movement.IsReconciled);
+        Assert.True(movement.RequiresOtherChangeExplanation);
+    }
 }
