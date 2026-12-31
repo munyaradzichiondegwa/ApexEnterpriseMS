@@ -236,12 +236,21 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
         Assert.IsType<BadRequestObjectResult>(missingEvidence);
         Assert.False(interceptor.Inserted);
 
-        var result = await controller.RecordSupplierFinanceProviderPayment(
+        var concurrentOverpayment = await controller.RecordSupplierFinanceProviderPayment(
+            liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
+                80m, invoiceDate.AddDays(5), "pay-def", "PROVIDER-STATEMENT-002"), CancellationToken.None);
+
+        // A separate database writer inserts 25 while the controller has already checked the
+        // cumulative amount. The database liability-row lock must reject the now-over-ceiling
+        // 25 + 80 settlement, and the API must translate that guard into a client conflict.
+        Assert.IsType<BadRequestObjectResult>(concurrentOverpayment);
+        Assert.True(interceptor.Inserted);
+
+        var duplicateReference = await controller.RecordSupplierFinanceProviderPayment(
             liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
                 25m, invoiceDate.AddDays(5), "pay-abc", "PROVIDER-STATEMENT-001"), CancellationToken.None);
+        Assert.IsType<ConflictObjectResult>(duplicateReference);
 
-        Assert.IsType<ConflictObjectResult>(result);
-        Assert.True(interceptor.Inserted);
         await using var verify = db.NewContext(companyId, userId);
         var payments = await verify.SupplierFinanceProviderPayments
             .Where(x => x.CompanyId == companyId && x.SupplierFinanceLiabilityId == liabilityId)
