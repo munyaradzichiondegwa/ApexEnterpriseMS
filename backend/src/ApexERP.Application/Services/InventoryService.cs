@@ -244,11 +244,11 @@ namespace ApexERP.Application.Services
                     var existingValue = item.QuantityOnHand * item.AverageCost;
                     var incomingValue = quantity * unitCost;
                     var newQty = item.QuantityOnHand + quantity;
-                    item.AverageCost = newQty == 0m ? 0m : Math.Round((existingValue + incomingValue) / newQty, 6);
+                    item.AverageCost = newQty == 0m ? 0m : JournalValidator.Round((existingValue + incomingValue) / newQty);
                 }
 
                 item.QuantityOnHand += quantity;
-                var totalValue = Math.Round(quantity * unitCost, 6);
+                var totalValue = JournalValidator.Round(quantity * unitCost);
                 var offsetAccountId = type == MovementType.CustomerReturn
                     ? customerReturnCogsAccountId!.Value
                     : await ResolveReceiptOffsetAccountAsync(companyId, item, type, token);
@@ -297,7 +297,7 @@ namespace ApexERP.Application.Services
                     var previousQuantity = existingBalance.QuantityOnHand;
                     var newQuantity = previousQuantity + quantity;
                     existingBalance.UnitCost = newQuantity > 0m
-                        ? Math.Round((previousQuantity * existingBalance.UnitCost + quantity * unitCost) / newQuantity, 6)
+                        ? JournalValidator.Round((previousQuantity * existingBalance.UnitCost + quantity * unitCost) / newQuantity)
                         : unitCost;
                     existingBalance.QuantityOnHand = newQuantity;
                 }
@@ -545,11 +545,11 @@ namespace ApexERP.Application.Services
                     : sourceMovementId.HasValue ? new List<Guid> { sourceMovementId.Value } : null;
                 var avcoUnitCost = (warehouseId.HasValue || hasWarehouseMovements) &&
                     availableInSelectedLocation > 0m
-                    ? Math.Round(selectedLocationValue / availableInSelectedLocation, 6)
+                    ? JournalValidator.Round(selectedLocationValue / availableInSelectedLocation)
                     : item.AverageCost;
                 var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
                     ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token, fifoSourceMovementIds)
-                    : Math.Round(quantity * avcoUnitCost, 6);
+                    : JournalValidator.Round(quantity * avcoUnitCost);
                 item.QuantityOnHand -= quantity;
                 var traceRemaining = quantity;
                 foreach (var traceBalance in traceBalances)
@@ -564,7 +564,7 @@ namespace ApexERP.Application.Services
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                     MovementDate = date, MovementType = type, Quantity = -quantity,
-                    UnitCost = Math.Round(costOfIssue / quantity, 6), Reference = reference,
+                    UnitCost = JournalValidator.Round(costOfIssue / quantity), Reference = reference,
                     CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId,
                     SalesOrderId = salesOrderId, DeliveryNoteId = deliveryNoteId, DeliveryNoteLineId = deliveryNoteLineId
                 };
@@ -602,8 +602,7 @@ namespace ApexERP.Application.Services
                 string.IsNullOrWhiteSpace(reference) || postedBy == Guid.Empty)
                 throw new InvalidOperationException("Supplier-return PPV requires valid company, quantity, costs, date, reference and posting user.");
 
-            var variance = Math.Round(quantity * (receiptUnitCost - inventoryCarryingUnitCost), 6,
-                MidpointRounding.AwayFromZero);
+            var variance = JournalValidator.Round(quantity * (receiptUnitCost - inventoryCarryingUnitCost));
             if (Math.Abs(variance) <= 0.000001m)
                 return Task.FromResult<Guid?>(null);
 
@@ -676,7 +675,7 @@ namespace ApexERP.Application.Services
             if (remainingToConsume > 0)
                 throw new InvalidOperationException("FIFO cost layers insufficient to cost the full issue quantity (data integrity issue).");
 
-            return Math.Round(totalCost, 6);
+            return JournalValidator.Round(totalCost);
         }
 
         private Task<decimal> WeightedAverageAfterReceiptAsync(InventoryItem item, decimal qty, decimal unitCost, CancellationToken ct)
@@ -684,7 +683,7 @@ namespace ApexERP.Application.Services
             var existingValue = item.QuantityOnHand * item.AverageCost;
             var incomingValue = qty * unitCost;
             var newQty = item.QuantityOnHand + qty;
-            return Task.FromResult(newQty == 0 ? 0 : Math.Round((existingValue + incomingValue) / newQty, 6));
+            return Task.FromResult(newQty == 0 ? 0 : JournalValidator.Round((existingValue + incomingValue) / newQty));
         }
 
         private static JournalSource MapSource(MovementType type) => type switch
@@ -1279,8 +1278,8 @@ namespace ApexERP.Application.Services
                             {
                                 var combinedQuantity = previousDestinationQuantity.QuantityOnHand + movedQuantity;
                                 previousDestinationQuantity.UnitCost = combinedQuantity > 0m
-                                    ? Math.Round((previousDestinationQuantity.QuantityOnHand * previousDestinationQuantity.UnitCost +
-                                        movedQuantity * sourceBalance.UnitCost) / combinedQuantity, 6)
+                                    ? JournalValidator.Round((previousDestinationQuantity.QuantityOnHand * previousDestinationQuantity.UnitCost +
+                                        movedQuantity * sourceBalance.UnitCost) / combinedQuantity)
                                     : sourceBalance.UnitCost;
                                 previousDestinationQuantity.QuantityOnHand = combinedQuantity;
                             }
@@ -1319,10 +1318,10 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
-                    transferredValue = Math.Round(quantity * item.AverageCost, 6);
+                    transferredValue = JournalValidator.Round(quantity * item.AverageCost);
                 }
 
-                var unitCost = Math.Round(transferredValue / quantity, 6);
+                var unitCost = JournalValidator.Round(transferredValue / quantity);
                 outbound.UnitCost = unitCost;
                 inbound.UnitCost = unitCost;
                 _db.InventoryMovements.AddRange(outbound, inbound);
@@ -1483,7 +1482,7 @@ namespace ApexERP.Application.Services
                             CreatedBy = allocatedBy
                         });
                     }
-                    unitCost = Math.Round(movedValue / quantity, 6);
+                    unitCost = JournalValidator.Round(movedValue / quantity);
                 }
                 else
                 {
@@ -1564,8 +1563,8 @@ namespace ApexERP.Application.Services
                             else
                             {
                                 var combined = destinationBalance.QuantityOnHand + moved;
-                                destinationBalance.UnitCost = Math.Round((destinationBalance.QuantityOnHand *
-                                    destinationBalance.UnitCost + moved * sourceBalance.UnitCost) / combined, 6);
+                                destinationBalance.UnitCost = JournalValidator.Round((destinationBalance.QuantityOnHand *
+                                    destinationBalance.UnitCost + moved * sourceBalance.UnitCost) / combined);
                                 destinationBalance.QuantityOnHand = combined;
                             }
                         }
