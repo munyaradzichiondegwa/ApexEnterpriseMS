@@ -766,7 +766,7 @@ namespace ApexERP.Application.Services
                     where journalIds.Contains(line.JournalEntryId)
                     select new { line.JournalEntryId, line.GlAccountId, account.CashFlowCategory, line.BaseDebit, line.BaseCredit }
                 ).ToListAsync(ct))
-                .Select(x => (x.JournalEntryId, x.GlAccountId, x.CashFlowCategory, x.BaseDebit, x.BaseCredit)).ToList();
+                .Select(x => (JournalId: x.JournalEntryId, AccountId: x.GlAccountId, Category: x.CashFlowCategory, Debit: x.BaseDebit, Credit: x.BaseCredit)).ToList();
             var allocatedFinancingAccountsByJournal = cashJournalIds.ToDictionary(journalId => journalId,
                 journalId => FinancingJournalEvidence.ResolveAllocatedFinancingLiabilityAccounts(
                     journalLineEvidence.Where(x => x.JournalId == journalId)
