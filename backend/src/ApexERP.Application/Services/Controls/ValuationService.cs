@@ -893,7 +893,7 @@ namespace ApexERP.Application.Services
         private async Task<EclProvisionRun> CalculateCoreAsync(Guid companyId, DateTime asOf, Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
         {
             var rateVersions = await Db.EclLossRates.AsNoTracking()
-                .Where(r => r.CompanyId == companyId && r.IsActive && r.EffectiveFrom.Date <= asOf.Date)
+                .Where(r => r.CompanyId == companyId && r.EffectiveFrom.Date <= asOf.Date)
                 .Select(r => new { r.EffectiveFrom, r.FromDays, r.ToDays, r.LossRatePct })
                 .ToListAsync(ct);
             var selectedMatrix = ValuationRules.SelectEffectiveLossRateMatrix(
