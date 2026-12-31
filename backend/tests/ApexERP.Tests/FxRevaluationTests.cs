@@ -66,7 +66,8 @@ public sealed class FxRevaluationTests
         {
             Id = Guid.NewGuid(), FromCurrency = "USD", ToCurrency = "EUR",
             RateDate = new DateTime(2026, 1, 2), Rate = 0.80m,
-            RateSource = "Reserve Bank of Zimbabwe", SourceReference = "RBZ daily rate bulletin 2026-01-02"
+            RateSource = "Reserve Bank of Zimbabwe", SourceReference = "RBZ daily rate bulletin 2026-01-02",
+            ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc)
         };
 
         var selected = ExchangeRateResolver.SelectEffectiveRate(
@@ -134,13 +135,17 @@ public sealed class FxRevaluationTests
         var systemRate = new ExchangeRate
         {
             Id = Guid.NewGuid(), FromCurrency = "EUR", ToCurrency = "USD",
-            RateDate = new DateTime(2026, 1, 2, 16, 30, 0, DateTimeKind.Utc), Rate = 1.10m
+            RateDate = new DateTime(2026, 1, 2, 16, 30, 0, DateTimeKind.Utc), Rate = 1.10m,
+            RateSource = "RBZ", SourceReference = "RBZ-2026-01-02", ApprovedBy = Guid.NewGuid(),
+            ApprovedAt = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc)
         };
         var manualOverride = new ExchangeRate
         {
             Id = Guid.NewGuid(), FromCurrency = "EUR", ToCurrency = "USD",
             RateDate = new DateTime(2026, 1, 2, 9, 0, 0, DateTimeKind.Utc),
-            Rate = 1.12m, IsManualOverride = true
+            Rate = 1.12m, IsManualOverride = true, RateSource = "Approved manual override",
+            SourceReference = "FX-OVERRIDE-005", ApprovedBy = Guid.NewGuid(),
+            ApprovedAt = new DateTime(2026, 1, 2, 12, 0, 0, DateTimeKind.Utc)
         };
 
         var selected = ExchangeRateResolver.SelectEffectiveRate(
