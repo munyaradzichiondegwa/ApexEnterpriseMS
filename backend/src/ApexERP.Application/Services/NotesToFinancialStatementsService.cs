@@ -204,7 +204,7 @@ namespace ApexERP.Application.Services
             {
                 FinancingLiabilityMovements = financingLiabilityMovements,
                 FinancingLiabilityMovementStatus = financingLiabilityMovements.Any(x => !x.IsReconciled)
-                    ? "One or more financing-liability roll-forwards do not reconcile to the posted general ledger. Financial statement approval must be blocked pending investigation."
+                    ? "One or more financing-liability roll-forwards have a ledger difference or ambiguous mixed cash/non-cash journal evidence. Financial statement approval must be blocked pending source-level allocation and investigation."
                     : financingLiabilityMovements.Any(x => x.RequiresOtherChangeExplanation)
                         ? "Opening and closing balances reconcile to the general ledger. Other non-cash movements are sourced to posted journals but require preparer explanation and independent review before approval."
                         : "Opening and closing balances reconcile to the general ledger; no other movements were identified.",
