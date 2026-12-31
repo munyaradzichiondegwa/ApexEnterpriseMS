@@ -95,6 +95,10 @@ public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal Account
     public bool NoTemporaryDifferencesConfirmed { get; init; }
     /// <summary>Evidence reference supporting the documented nil temporary-difference assessment.</summary>
     public string? NoTemporaryDifferencesEvidenceReference { get; init; }
+    /// <summary>Controlled tax-loss carryforward schedule supporting any utilisation in the current-tax computation.</summary>
+    public string? TaxLossUtilisationEvidenceReference { get; init; }
+    /// <summary>Controlled tax-credit schedule supporting credits deducted from current tax.</summary>
+    public string? TaxCreditEvidenceReference { get; init; }
 }
 public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string TaxAuthority, string Currency,
     decimal GrossDeferredTaxAsset, decimal UnrecognisedAmount, decimal NetDeferredTaxAsset,
@@ -284,6 +288,15 @@ public static class FrameworkSourceScheduleEngine
             throw new InvalidOperationException("Current-tax payable, receivable, expense, payment, refund, credit and closing amounts must be non-negative.");
         if (receivable.AppliedAgainstPayable > roll.WithholdingCredits)
             throw new InvalidOperationException("Current-tax receivable applied against payable cannot exceed the total current-tax credits applied to the payable roll-forward.");
+        var currentTaxEvidenceComplete =
+            (input.TaxLossUtilised == 0m ||
+                (!string.IsNullOrWhiteSpace(input.TaxLossUtilisationEvidenceReference) &&
+                 input.Basis.SourceEvidenceReferences.Contains(
+                     input.TaxLossUtilisationEvidenceReference, StringComparer.Ordinal))) &&
+            (input.TaxCredits == 0m ||
+                (!string.IsNullOrWhiteSpace(input.TaxCreditEvidenceReference) &&
+                 input.Basis.SourceEvidenceReferences.Contains(
+                     input.TaxCreditEvidenceReference, StringComparer.Ordinal)));
         var currentExpenseDifference = Math.Round(currentTax - roll.CurrentTaxExpense, 2, MidpointRounding.ToEven);
         var currentClosing = roll.OpeningPayable + roll.CurrentTaxExpense + roll.PriorPeriodAdjustment -
             roll.TaxPaid - roll.WithholdingCredits;
@@ -394,7 +407,7 @@ public static class FrameworkSourceScheduleEngine
         return new TaxScheduleResult(taxable, Math.Round(currentTax, 2, MidpointRounding.ToEven),
             currentExpenseDifference, currentDifference, deferred,
             Math.Abs(currentExpenseDifference) <= 0.01m && Math.Abs(currentDifference) <= 0.01m &&
-                currentClosing >= 0m && currentReceivableReconciled, complete)
+                currentClosing >= 0m && currentReceivableReconciled && currentTaxEvidenceComplete, complete)
         {
             SourceEvidenceReferences = input.Basis.SourceEvidenceReferences,
             CurrentTaxPayableClosing = currentClosing,
