@@ -81,6 +81,88 @@ public sealed class Ifrs18CashFlowCategoryAdjustmentTests
     }
 
     [Fact]
+    public void Capitalised_interest_paid_is_financing_for_an_entity_without_a_specified_main_business_activity()
+    {
+        var expenseId = Guid.NewGuid();
+        var capitalisedInterestLiabilityId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var expense = new GlAccount
+        {
+            Id = expenseId, CompanyId = companyId, Code = "6100",
+            Name = "Interest expense", Type = GlAccountType.Expense,
+            CashFlowCategory = CashFlowCategory.InterestPaid
+        };
+        var capitalisedInterest = new GlAccount
+        {
+            Id = capitalisedInterestLiabilityId, CompanyId = companyId, Code = "2150",
+            Name = "Capitalised interest payable", Type = GlAccountType.Liability,
+            CashFlowCategory = CashFlowCategory.CapitalisedInterestPaid
+        };
+        var presentation = SpecialNaturePresentation(expenseId,
+            new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
+            Ifrs18PresentationCategories.Financing);
+        presentation = presentation with
+        {
+            BusinessActivityProfile = presentation.BusinessActivityProfile! with
+            {
+                InvestsInAssetsAsMainBusinessActivity = false,
+                ProvidesFinancingToCustomersAsMainBusinessActivity = false
+            }
+        };
+
+        var result = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { expense, capitalisedInterest }, new DateTime(2027, 6, 30),
+            presentation, requireIfrs18Profile: true);
+
+        Assert.Equal(CashFlowCategory.Financing, result.Categories[capitalisedInterestLiabilityId]);
+        Assert.Empty(result.Exceptions);
+    }
+
+    [Fact]
+    public void Capitalised_interest_paid_follows_the_single_related_ifrs18_interest_expense_category()
+    {
+        var expenseId = Guid.NewGuid();
+        var capitalisedInterestLiabilityId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var expense = new GlAccount
+        {
+            Id = expenseId, CompanyId = companyId, Code = "6100",
+            Name = "Interest expense", Type = GlAccountType.Expense,
+            CashFlowCategory = CashFlowCategory.InterestPaid
+        };
+        var capitalisedInterest = new GlAccount
+        {
+            Id = capitalisedInterestLiabilityId, CompanyId = companyId, Code = "2150",
+            Name = "Capitalised interest payable", Type = GlAccountType.Liability,
+            CashFlowCategory = CashFlowCategory.CapitalisedInterestPaid
+        };
+        var presentation = SpecialNaturePresentation(expenseId,
+            new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
+            Ifrs18PresentationCategories.Financing);
+
+        var result = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { expense, capitalisedInterest }, new DateTime(2027, 6, 30),
+            presentation, requireIfrs18Profile: true);
+
+        Assert.Equal(CashFlowCategory.Financing, result.Categories[capitalisedInterestLiabilityId]);
+        Assert.Empty(result.Exceptions);
+
+        var conflictingPolicy = presentation with
+        {
+            BusinessActivityProfile = presentation.BusinessActivityProfile! with
+            {
+                InterestPaidCashFlowCategory = Ifrs18PresentationCategories.Operating
+            }
+        };
+        var rejected = Ias7CashFlowCategoryResolver.Resolve(
+            new[] { expense, capitalisedInterest }, new DateTime(2027, 6, 30),
+            conflictingPolicy, requireIfrs18Profile: true);
+
+        Assert.Equal(CashFlowCategory.NotApplicable, rejected.Categories[capitalisedInterestLiabilityId]);
+        Assert.Contains(rejected.Exceptions, x => x.Contains("conflicts", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void Ias7_special_nature_requires_presentation_to_cover_the_journal_date()
     {
         var accountId = Guid.NewGuid();
