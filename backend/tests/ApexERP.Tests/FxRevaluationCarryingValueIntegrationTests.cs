@@ -114,6 +114,25 @@ public sealed class FxRevaluationCarryingValueIntegrationTests
             await seed.SaveChangesAsync();
         }
 
+        // Unapproved rates must not drive a statutory closing-rate remeasurement.
+        await using (var unapprovedContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var service = new FxRevaluationService(unapprovedContext,
+                new GlPostingService(unapprovedContext, new AuditService(unapprovedContext), new JournalControlOptions()));
+            var unapprovedPreview = await service.PreviewAsync(companyId, asOfDate);
+            Assert.Contains("EUR", unapprovedPreview.MissingRates);
+            Assert.Empty(unapprovedPreview.Lines);
+        }
+
+        await using (var approveContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var rate = await approveContext.ExchangeRates.SingleAsync(x =>
+                x.CompanyId == companyId && x.FromCurrency == "EUR" && x.ToCurrency == "USD");
+            rate.ApprovedBy = Guid.NewGuid();
+            rate.ApprovedAt = new DateTime(2026, 12, 29, 12, 0, 0, DateTimeKind.Utc);
+            await approveContext.SaveChangesAsync();
+        }
+
         await using (var previewContext = db.NewContext(companyId, tenantId: tenantId))
         {
             var service = new FxRevaluationService(previewContext,
