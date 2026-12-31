@@ -285,7 +285,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 Name = "EUR reporting equipment", CategoryId = subsidiaryAssetCategoryId,
                 AcquisitionDate = new DateTime(2026, 1, 8), AcquisitionCost = 100m,
                 DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
-                ResidualValue = 0m, AccumulatedDepreciation = 10m, CurrentNbv = 110m,
+                ResidualValue = 0m, AccumulatedDepreciation = 10m, CumulativeRevaluationSurplus = 20m, CurrentNbv = 110m,
                 Status = AssetStatus.Active
             });
             seed.InventoryItems.AddRange(
