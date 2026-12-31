@@ -243,6 +243,110 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
         Assert.Equal("PAY-ABC", payments[0].ProviderReference);
     }
 
+    [PostgresFact]
+    public async Task Provider_payment_is_rejected_when_the_original_ap_journal_has_been_reversed()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var arrangementId = Guid.NewGuid();
+        var liabilityId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var originalJournalId = Guid.NewGuid();
+        var reversalJournalId = Guid.NewGuid();
+        var invoiceDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        await using (var seed = db.NewContext(companyId, userId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Supplier finance reversed source",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Suppliers.Add(new Supplier
+            {
+                Id = supplierId, CompanyId = companyId, Code = "SF-REV-001",
+                Name = "Supplier finance reversal supplier", Currency = "USD", IsActive = true
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = ApexERP.Domain.Common.PeriodStatus.Open
+            });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = originalJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "AP-SF-REV-ORIGINAL", EntryDate = invoiceDate,
+                    Source = ApexERP.Domain.Common.JournalSource.AP, Reference = "AP-SF-REV-001",
+                    Status = ApexERP.Domain.Common.JournalStatus.Reversed
+                },
+                new JournalEntry
+                {
+                    Id = reversalJournalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "AP-SF-REV-REVERSAL", EntryDate = invoiceDate.AddDays(2),
+                    Source = ApexERP.Domain.Common.JournalSource.AP, Reference = "AP-SF-REV-001",
+                    Status = ApexERP.Domain.Common.JournalStatus.Posted,
+                    ReversalOfId = originalJournalId
+                });
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                Id = invoiceId, CompanyId = companyId, InvoiceNo = "AP-SF-REV-001",
+                SupplierId = supplierId, InvoiceDate = invoiceDate, DueDate = invoiceDate.AddDays(30),
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
+                Outstanding = 100m, WhtAmount = 0m, Status = InvoiceStatus.Posted,
+                JournalEntryId = originalJournalId
+            });
+            seed.SupplierFinanceArrangements.Add(new SupplierFinanceArrangement
+            {
+                Id = arrangementId, CompanyId = companyId, ArrangementReference = "SF-REV-001",
+                FinanceProviderName = "Provider", TermsAndConditions = "Test terms",
+                EffectiveFrom = invoiceDate.AddDays(-1), IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var seedLiability = db.NewContext(companyId, userId))
+        {
+            seedLiability.SupplierFinanceLiabilities.Add(new SupplierFinanceLiability
+            {
+                Id = liabilityId, CompanyId = companyId, ArrangementId = arrangementId,
+                ApInvoiceId = invoiceId, EntityPaymentDueDate = invoiceDate.AddDays(45),
+                StatementOfFinancialPositionLineItem = "Trade and other payables"
+            });
+            await seedLiability.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, userId);
+        var controller = new ApController(context, null!, null!, null!, null!, null!, null!)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("sub", userId.ToString())
+                    }, "integration-test"))
+                }
+            }
+        };
+
+        var result = await controller.RecordSupplierFinanceProviderPayment(
+            liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
+                25m, invoiceDate.AddDays(5), "PAY-AFTER-REVERSAL"), CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result);
+        await using var verify = db.NewContext(companyId, userId);
+        Assert.Empty(await verify.SupplierFinanceProviderPayments
+            .Where(x => x.CompanyId == companyId && x.SupplierFinanceLiabilityId == liabilityId)
+            .ToListAsync());
+    }
+
     private sealed class ConcurrentProviderPaymentInsertInterceptor(
         string connectionString, Guid companyId, Guid liabilityId, DateTime paymentDate) : SaveChangesInterceptor
     {
