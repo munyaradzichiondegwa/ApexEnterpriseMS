@@ -100,6 +100,12 @@ public sealed class CashForecastIntegrationTests
             seed.ApInvoices.Add(new ApInvoice { CompanyId = companyId, SupplierId = supplier.Id,
                 InvoiceNo = "PAID-AP", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
                 Outstanding = 200m, Total = 200m, ExchangeRate = 1m, Status = InvoiceStatus.Paid });
+            seed.ArInvoices.Add(new ArInvoice { CompanyId = companyId, CustomerId = customer.Id,
+                InvoiceNo = "OPEN-AR", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
+                Outstanding = 40m, Total = 40m, ExchangeRate = 1.5m, Status = InvoiceStatus.Posted });
+            seed.ApInvoices.Add(new ApInvoice { CompanyId = companyId, SupplierId = supplier.Id,
+                InvoiceNo = "PARTIAL-AP", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
+                Outstanding = 30m, Total = 50m, ExchangeRate = 2m, Status = InvoiceStatus.Partial });
             await seed.SaveChangesAsync();
         }
 
@@ -115,7 +121,10 @@ public sealed class CashForecastIntegrationTests
 
         Assert.Equal("USD", json.RootElement.GetProperty("Currency").GetString());
         Assert.Equal(425m, json.RootElement.GetProperty("OpeningCash").GetDecimal());
-        foreach (var week in json.RootElement.GetProperty("Weeks").EnumerateArray())
+        var weeks = json.RootElement.GetProperty("Weeks").EnumerateArray().ToArray();
+        Assert.Equal(60m, weeks[0].GetProperty("Inflow").GetDecimal());
+        Assert.Equal(60m, weeks[0].GetProperty("Outflow").GetDecimal());
+        foreach (var week in weeks.Skip(1))
         {
             Assert.Equal(0m, week.GetProperty("Inflow").GetDecimal());
             Assert.Equal(0m, week.GetProperty("Outflow").GetDecimal());
