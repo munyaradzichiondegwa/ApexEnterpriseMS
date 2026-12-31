@@ -1,3 +1,10 @@
+using System.Security.Claims;
+using ApexERP.API.Controllers;
+using ApexERP.Domain.Entities;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Npgsql;
 using Xunit;
@@ -124,5 +131,129 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
         Assert.Equal(0L, reader.GetInt64(0));
         Assert.Equal(1L, reader.GetInt64(1));
         Assert.Equal(0L, reader.GetInt64(2));
+    }
+
+
+    [PostgresFact]
+    public async Task Concurrent_case_only_provider_reference_collision_returns_conflict_and_keeps_one_payment()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var arrangementId = Guid.NewGuid();
+        var liabilityId = Guid.NewGuid();
+        var invoiceDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var dueDate = invoiceDate.AddDays(30);
+
+        await using (var seed = db.NewContext(companyId, userId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Supplier finance concurrent reference",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Suppliers.Add(new Supplier
+            {
+                Id = supplierId, CompanyId = companyId, Code = "SF-RACE-001",
+                Name = "Supplier finance race supplier", Currency = "USD", IsActive = true
+            });
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                Id = invoiceId, CompanyId = companyId, InvoiceNo = "AP-SF-RACE-001",
+                SupplierId = supplierId, InvoiceDate = invoiceDate, DueDate = dueDate,
+                Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
+                Outstanding = 100m, WhtAmount = 0m
+            });
+            seed.SupplierFinanceArrangements.Add(new SupplierFinanceArrangement
+            {
+                Id = arrangementId, CompanyId = companyId, ArrangementReference = "SF-RACE-001",
+                FinanceProviderName = "Provider", TermsAndConditions = "Test terms",
+                EffectiveFrom = invoiceDate.AddDays(-1), IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var seedLiability = db.NewContext(companyId, userId))
+        {
+            seedLiability.SupplierFinanceLiabilities.Add(new SupplierFinanceLiability
+            {
+                Id = liabilityId, CompanyId = companyId, ArrangementId = arrangementId,
+                ApInvoiceId = invoiceId, EntityPaymentDueDate = dueDate,
+                StatementOfFinancialPositionLineItem = "Trade and other payables"
+            });
+            await seedLiability.SaveChangesAsync();
+        }
+
+        var interceptor = new ConcurrentProviderPaymentInsertInterceptor(
+            db.ConnectionString, companyId, liabilityId, invoiceDate.AddDays(5));
+        var options = new DbContextOptionsBuilder<ApexErpDbContext>()
+            .UseNpgsql(db.ConnectionString)
+            .AddInterceptors(interceptor)
+            .Options;
+        await using var actionContext = new ApexErpDbContext(options)
+        {
+            CurrentCompanyId = companyId,
+            CurrentUserId = userId
+        };
+        var controller = new ApController(actionContext, null!, null!, null!, null!, null!, null!)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("sub", userId.ToString())
+                    }, "integration-test"))
+                }
+            }
+        };
+
+        var result = await controller.RecordSupplierFinanceProviderPayment(
+            liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
+                25m, invoiceDate.AddDays(5), "pay-abc"), CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result);
+        Assert.True(interceptor.Inserted);
+        await using var verify = db.NewContext(companyId, userId);
+        var payments = await verify.SupplierFinanceProviderPayments
+            .Where(x => x.CompanyId == companyId && x.SupplierFinanceLiabilityId == liabilityId)
+            .ToListAsync();
+        Assert.Single(payments);
+        Assert.Equal("PAY-ABC", payments[0].ProviderReference);
+    }
+
+    private sealed class ConcurrentProviderPaymentInsertInterceptor(
+        string connectionString, Guid companyId, Guid liabilityId, DateTime paymentDate) : SaveChangesInterceptor
+    {
+        private int _inserted;
+        public bool Inserted => Volatile.Read(ref _inserted) == 1;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.CompareExchange(ref _inserted, 1, 0) == 0)
+            {
+                await using var connection = new NpgsqlConnection(connectionString);
+                await connection.OpenAsync(cancellationToken);
+                await using var command = connection.CreateCommand();
+                command.CommandText = """
+                    INSERT INTO public."SupplierFinanceProviderPayments"
+                        ("Id", "CompanyId", "SupplierFinanceLiabilityId", "Amount", "PaymentDate",
+                         "ProviderReference", "CreatedAt")
+                    VALUES (@id, @companyId, @liabilityId, 25, @paymentDate, 'PAY-ABC', NOW());
+                    """;
+                command.Parameters.AddWithValue("id", Guid.NewGuid());
+                command.Parameters.AddWithValue("companyId", companyId);
+                command.Parameters.AddWithValue("liabilityId", liabilityId);
+                command.Parameters.AddWithValue("paymentDate", paymentDate);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+            return result;
+        }
     }
 }

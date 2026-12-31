@@ -7,6 +7,7 @@ using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace ApexERP.API.Controllers
 {
@@ -177,35 +178,45 @@ namespace ApexERP.API.Controllers
         {
             if (request.Amount <= 0m || request.PaymentDate == default || string.IsNullOrWhiteSpace(request.ProviderReference))
                 return BadRequest(new { error = "A positive amount, payment date and provider reference are required." });
-            return await _db.InTransactionAsync<IActionResult>(async token =>
+            try
             {
-                var liability = await _db.SupplierFinanceLiabilities.FirstOrDefaultAsync(x =>
-                    x.Id == liabilityId && x.CompanyId == CompanyId, token);
-                if (liability == null) return NotFound(new { error = "Supplier-finance liability not found." });
-                var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
-                    x.Id == liability.ApInvoiceId && x.CompanyId == CompanyId, token);
-                if (invoice == null) return Conflict(new { error = "The linked AP invoice is no longer available in this company." });
-                if (request.PaymentDate.Date < invoice.InvoiceDate.Date)
-                    return BadRequest(new { error = "Provider payment date cannot precede the supplier invoice date." });
-                var existing = await _db.SupplierFinanceProviderPayments.Where(x =>
-                    x.CompanyId == CompanyId && x.SupplierFinanceLiabilityId == liability.Id).ToListAsync(token);
-                if (existing.Any(x => x.ProviderReference.Equals(request.ProviderReference.Trim(), StringComparison.OrdinalIgnoreCase)))
-                    return Conflict(new { error = "This provider payment reference has already been recorded for the liability." });
-                var supplierPayable = invoice.Total - invoice.WhtAmount;
-                if (existing.Sum(x => x.Amount) + request.Amount > supplierPayable + 0.000001m)
-                    return BadRequest(new { error = "Cumulative provider payments cannot exceed the invoice supplier-payable amount after withholding tax." });
-                var payment = new SupplierFinanceProviderPayment
+                return await _db.InTransactionAsync<IActionResult>(async token =>
                 {
-                    CompanyId = CompanyId, SupplierFinanceLiabilityId = liability.Id,
-                    Amount = request.Amount, PaymentDate = request.PaymentDate,
-                    ProviderReference = request.ProviderReference.Trim(),
-                    EvidenceReference = string.IsNullOrWhiteSpace(request.EvidenceReference) ? null : request.EvidenceReference.Trim(),
-                    CreatedBy = UserId
-                };
-                _db.SupplierFinanceProviderPayments.Add(payment);
-                await _db.SaveChangesAsync(token);
-                return Ok(new { payment.Id, payment.SupplierFinanceLiabilityId, payment.Amount, payment.PaymentDate });
-            }, ct);
+                    var liability = await _db.SupplierFinanceLiabilities.FirstOrDefaultAsync(x =>
+                        x.Id == liabilityId && x.CompanyId == CompanyId, token);
+                    if (liability == null) return NotFound(new { error = "Supplier-finance liability not found." });
+                    var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                        x.Id == liability.ApInvoiceId && x.CompanyId == CompanyId, token);
+                    if (invoice == null) return Conflict(new { error = "The linked AP invoice is no longer available in this company." });
+                    if (request.PaymentDate.Date < invoice.InvoiceDate.Date)
+                        return BadRequest(new { error = "Provider payment date cannot precede the supplier invoice date." });
+                    var existing = await _db.SupplierFinanceProviderPayments.Where(x =>
+                        x.CompanyId == CompanyId && x.SupplierFinanceLiabilityId == liability.Id).ToListAsync(token);
+                    if (existing.Any(x => x.ProviderReference.Equals(request.ProviderReference.Trim(), StringComparison.OrdinalIgnoreCase)))
+                        return Conflict(new { error = "This provider payment reference has already been recorded for the liability." });
+                    var supplierPayable = invoice.Total - invoice.WhtAmount;
+                    if (existing.Sum(x => x.Amount) + request.Amount > supplierPayable + 0.000001m)
+                        return BadRequest(new { error = "Cumulative provider payments cannot exceed the invoice supplier-payable amount after withholding tax." });
+                    var payment = new SupplierFinanceProviderPayment
+                    {
+                        CompanyId = CompanyId, SupplierFinanceLiabilityId = liability.Id,
+                        Amount = request.Amount, PaymentDate = request.PaymentDate,
+                        ProviderReference = request.ProviderReference.Trim(),
+                        EvidenceReference = string.IsNullOrWhiteSpace(request.EvidenceReference) ? null : request.EvidenceReference.Trim(),
+                        CreatedBy = UserId
+                    };
+                    _db.SupplierFinanceProviderPayments.Add(payment);
+                    await _db.SaveChangesAsync(token);
+                    return Ok(new { payment.Id, payment.SupplierFinanceLiabilityId, payment.Amount, payment.PaymentDate });
+                }, ct);
+            }
+            catch (DbUpdateException exception) when (
+                exception.GetBaseException() is PostgresException postgres &&
+                postgres.SqlState == "23505" &&
+                postgres.ConstraintName == "UX_SupplierFinanceProviderPayments_Company_Liability_Ref_CI")
+            {
+                return Conflict(new { error = "This provider payment reference has already been recorded for the liability." });
+            }
         }
 
         [HttpGet("supplier-finance/disclosures")]

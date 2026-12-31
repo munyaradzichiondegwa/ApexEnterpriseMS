@@ -49,6 +49,17 @@ namespace ApexERP.Application.Services
             return payments.Any(x => x.Amount > 0m &&
                 !string.Equals(x.InvoiceCurrency?.Trim(), functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase));
         }
+
+        internal static decimal SumFunctionalCurrencyProviderPayments(
+            string functionalCurrency, IEnumerable<(string InvoiceCurrency, decimal Amount)> payments)
+        {
+            if (string.IsNullOrWhiteSpace(functionalCurrency))
+                throw new ArgumentException("A company functional currency is required.", nameof(functionalCurrency));
+            var currency = functionalCurrency.Trim();
+            return payments.Where(x => x.Amount > 0m &&
+                    string.Equals(x.InvoiceCurrency?.Trim(), currency, StringComparison.OrdinalIgnoreCase))
+                .Sum(x => x.Amount);
+        }
     }
 
     /// <summary>IAS 7.44F–44H supplier-finance disclosure, with AP balances kept distinct from provider financing balances.</summary>
@@ -706,9 +717,18 @@ namespace ApexERP.Application.Services
                     decimal Outstanding(Dictionary<string, decimal> balances) =>
                         selected.Sum(x => invoiceById.TryGetValue(x.ApInvoiceId, out var invoice)
                             ? balances.GetValueOrDefault(invoice.InvoiceNo) : 0m);
-                    decimal PaidByProvider(DateTime asOfExclusive) => hasUnconvertedForeignCurrencyProviderPayments
-                        ? 0m
-                        : selectedPayments.Where(x => x.PaymentDate < asOfExclusive).Sum(x => x.Amount);
+                    var selectedPaymentCurrencies = selectedPayments.Select(payment =>
+                    {
+                        var liability = selected.FirstOrDefault(x => x.Id == payment.SupplierFinanceLiabilityId);
+                        var invoiceCurrency = liability is not null &&
+                            invoiceById.TryGetValue(liability.ApInvoiceId, out var linkedInvoice)
+                                ? linkedInvoice.Currency : string.Empty;
+                        return (payment.PaymentDate, InvoiceCurrency: invoiceCurrency, payment.Amount);
+                    }).ToArray();
+                    decimal PaidByProvider(DateTime asOfExclusive) =>
+                        SupplierFinanceDisclosureEvidence.SumFunctionalCurrencyProviderPayments(companyCurrency,
+                            selectedPaymentCurrencies.Where(x => x.PaymentDate < asOfExclusive)
+                                .Select(x => (x.InvoiceCurrency, x.Amount)));
                     var exceptions = arrangementExceptions.Distinct(StringComparer.Ordinal).ToArray();
                     lines.Add(new SupplierFinanceArrangementDisclosureLine(
                         arrangement.ArrangementReference, arrangement.FinanceProviderName,

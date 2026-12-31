@@ -37,4 +37,26 @@ public class SupplierFinanceDisclosureEvidenceTests
                 " ",
                 System.Array.Empty<(string InvoiceCurrency, decimal Amount)>()));
     }
+
+    [Fact]
+    public void Unconverted_foreign_currency_payment_does_not_suppress_functional_currency_payments_in_the_same_line_item()
+    {
+        var amount = SupplierFinanceDisclosureEvidence.SumFunctionalCurrencyProviderPayments(
+            "USD",
+            new[]
+            {
+                (InvoiceCurrency: "USD", Amount: 125m),
+                (InvoiceCurrency: "ZWL", Amount: 25m),
+                (InvoiceCurrency: "usd", Amount: 50m)
+            });
+
+        Assert.Equal(175m, amount);
+    }
+
+    [Fact]
+    public void Foreign_currency_provider_payments_are_withheld_from_functional_currency_totals()
+    {
+        Assert.Equal(0m, SupplierFinanceDisclosureEvidence.SumFunctionalCurrencyProviderPayments(
+            "USD", new[] { (InvoiceCurrency: "ZWL", Amount: 25m) }));
+    }
 }
