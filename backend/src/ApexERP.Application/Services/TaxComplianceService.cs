@@ -81,7 +81,11 @@ namespace ApexERP.Application.Services
             var invoices = await _db.ArInvoices.AsNoTracking()
                 .Where(x => x.CompanyId == companyId &&
                     ((x.InvoiceDate >= start && x.InvoiceDate < endExclusive) ||
-                     x.Status == InvoiceStatus.Cancelled))
+                     x.Status == InvoiceStatus.Cancelled ||
+                     (x.JournalEntryId.HasValue && _db.JournalEntries.Any(reversal =>
+                         reversal.CompanyId == companyId &&
+                         reversal.ReversalOfId == x.JournalEntryId &&
+                         reversal.EntryDate >= start && reversal.EntryDate < endExclusive))))
                 .ToListAsync(ct);
             var journalIds = invoices.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
@@ -380,12 +384,20 @@ namespace ApexERP.Application.Services
             var invoices = await _db.ApInvoices.AsNoTracking().Include(x => x.Supplier)
                 .Where(x => x.CompanyId == companyId &&
                     (x.InvoiceDate >= start && x.InvoiceDate < endExclusive ||
-                     x.ReversalJournalEntryId.HasValue))
+                     x.ReversalJournalEntryId.HasValue ||
+                     (x.JournalEntryId.HasValue && _db.JournalEntries.Any(reversal =>
+                         reversal.CompanyId == companyId &&
+                         reversal.ReversalOfId == x.JournalEntryId &&
+                         reversal.EntryDate >= start && reversal.EntryDate < endExclusive))))
                 .ToListAsync(ct);
             var creditNotes = await _db.ApSupplierCreditNotes.AsNoTracking().Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId &&
                     (x.CreditNoteDate >= start && x.CreditNoteDate < endExclusive ||
-                     x.ReversalJournalEntryId.HasValue))
+                     x.ReversalJournalEntryId.HasValue ||
+                     (x.JournalEntryId.HasValue && _db.JournalEntries.Any(reversal =>
+                         reversal.CompanyId == companyId &&
+                         reversal.ReversalOfId == x.JournalEntryId &&
+                         reversal.EntryDate >= start && reversal.EntryDate < endExclusive))))
                 .ToListAsync(ct);
             var invoiceIds = creditNotes.Select(x => x.ApInvoiceId).Distinct().ToArray();
             var sourceInvoices = invoiceIds.Length == 0
