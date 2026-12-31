@@ -52,17 +52,17 @@ namespace ApexERP.Application.Services
                 var supplierName = invoice.Supplier?.Name ?? "Unknown";
                 if (item.IncludeOriginal && invoice.WhtAmount > 0m)
                     result.Add(new WhtReportLine(supplierName, invoice.InvoiceNo, invoice.Subtotal,
-                        invoice.Subtotal > 0m ? Math.Round(invoice.WhtAmount / invoice.Subtotal, 6) : 0m,
+                        invoice.Subtotal > 0m ? JournalValidator.Round(invoice.WhtAmount / invoice.Subtotal) : 0m,
                         invoice.WhtAmount));
                 if (item.IncludeReversal && invoice.WhtAmount > 0m)
                     result.Add(new WhtReportLine(supplierName, invoice.InvoiceNo, -invoice.Subtotal,
-                        invoice.Subtotal > 0m ? Math.Round(invoice.WhtAmount / invoice.Subtotal, 6) : 0m,
+                        invoice.Subtotal > 0m ? JournalValidator.Round(invoice.WhtAmount / invoice.Subtotal) : 0m,
                         -invoice.WhtAmount, true));
             }
             foreach (var item in apTax.SupplierCredits)
             {
                 var note = item.CreditNote;
-                var rate = note.Subtotal > 0m ? Math.Round(note.WhtAmount / note.Subtotal, 6) : 0m;
+                var rate = note.Subtotal > 0m ? JournalValidator.Round(note.WhtAmount / note.Subtotal) : 0m;
                 if (item.IncludeOriginal && note.WhtAmount > 0m)
                     result.Add(new WhtReportLine(item.SupplierName, note.CreditNoteNo,
                         -note.Subtotal, rate, -note.WhtAmount));
@@ -722,7 +722,7 @@ namespace ApexERP.Application.Services
         {
             var invoicedBase = foreignAmount * invoicedRate;
             var settledBase = foreignAmount * settlementRate;
-            return Math.Round(settledBase - invoicedBase, 6); // positive = gain, negative = loss
+            return JournalValidator.Round(settledBase - invoicedBase); // positive = gain, negative = loss
         }
     }
 }
