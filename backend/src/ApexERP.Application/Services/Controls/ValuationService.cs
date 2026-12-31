@@ -298,7 +298,7 @@ namespace ApexERP.Application.Services
             if (estimatedSellingPrice < 0m || costsToSell < 0m)
                 throw new InvalidOperationException("Estimated selling price and costs to sell cannot be negative.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
-            await Db.AcquireTransactionLockAsync($"inventory-valuation:{companyId:N}:{itemId:N}", ct);
+            await Db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", ct);
             var item = await Db.InventoryItems.FirstOrDefaultAsync(i => i.Id == itemId && i.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Item not found.");
             if (item.QuantityOnHand <= 0) throw new InvalidOperationException("There is no stock to assess.");
             await EnsureAccountsAsync(companyId, ct, writeDownExpenseAccountId);
@@ -369,7 +369,7 @@ namespace ApexERP.Application.Services
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
-                await Db.AcquireTransactionLockAsync($"inventory-valuation:{companyId:N}:{a.InventoryItemId:N}", token);
+                await Db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{a.InventoryItemId:N}", token);
                 var item = await Db.InventoryItems.FirstAsync(i => i.Id == a.InventoryItemId && i.CompanyId == companyId, token);
                 var currentLayers = item.ValuationMethod == ValuationMethod.FIFO
                     ? await Db.InventoryCostLayers.Where(l => l.CompanyId == companyId &&
