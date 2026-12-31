@@ -287,8 +287,8 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         var reversedHistoryFailure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.RevalueAsync(companyId, assetId, today.AddDays(2), fairValue + 10m, "Independent valuation"));
         Assert.Contains("direct reversal", reversedHistoryFailure.Message);
-        ctx.JournalEntries.Remove(await ctx.JournalEntries.SingleAsync(x => x.Id == revaluationReversalId));
-        await ctx.SaveChangesAsync();
+        // Posted reversal evidence is immutable; retain this empty fixture journal.
+
 
         var forgedRevaluationJournalId = Guid.NewGuid();
         ctx.JournalEntries.Add(new JournalEntry
