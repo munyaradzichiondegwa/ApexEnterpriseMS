@@ -171,6 +171,7 @@ namespace ApexERP.Tests
             var fundCentreId = Guid.NewGuid();
             var overBudgetPoId = Guid.NewGuid();
             var validPoId = Guid.NewGuid();
+            var baseCurrencyPoId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
@@ -179,7 +180,7 @@ namespace ApexERP.Tests
                     Id = companyId,
                     Name = "Public Entity",
                     BaseCurrency = "USD",
-                    FunctionalCurrency = "USD"
+                    FunctionalCurrency = "ZWG"
                 });
                 seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "V-001", Name = "Test Supplier" });
                 seed.FundCentres.Add(new FundCentre
@@ -202,7 +203,7 @@ namespace ApexERP.Tests
                         IssueDate = new DateTime(2026, 1, 1),
                         Status = PurchaseOrderStatus.Draft,
                         Total = 125m,
-                        Currency = "USD",
+                        Currency = "ZWG",
                         FundCentreId = fundCentreId
                     },
                     new PurchaseOrder
@@ -214,6 +215,18 @@ namespace ApexERP.Tests
                         IssueDate = new DateTime(2026, 1, 2),
                         Status = PurchaseOrderStatus.Draft,
                         Total = 80m,
+                        Currency = "ZWG",
+                        FundCentreId = fundCentreId
+                    },
+                    new PurchaseOrder
+                    {
+                        Id = baseCurrencyPoId,
+                        CompanyId = companyId,
+                        VendorId = vendorId,
+                        PoNo = "PO-BASE-CURRENCY",
+                        IssueDate = new DateTime(2026, 1, 3),
+                        Status = PurchaseOrderStatus.Approved,
+                        Total = 10m,
                         Currency = "USD",
                         FundCentreId = fundCentreId
                     });
@@ -258,6 +271,12 @@ namespace ApexERP.Tests
 
             await using (var verify = db.NewContext(companyId, Guid.NewGuid()))
             {
+                var currencyMismatchService = new PublicSectorService(verify, new AuditService(verify));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    currencyMismatchService.CommitAsync(companyId, fundCentreId, baseCurrencyPoId,
+                        10m, false, null, Guid.NewGuid()));
+                Assert.Empty(await verify.Commitments.Where(x => x.PurchaseOrderId == baseCurrencyPoId).ToListAsync());
+
                 var commitment = await verify.Commitments.SingleAsync(x => x.PurchaseOrderId == validPoId);
                 Assert.Equal(80m, commitment.Amount);
                 Assert.Equal(CommitmentStatus.Active, commitment.Status);
@@ -1294,7 +1313,7 @@ namespace ApexERP.Tests
             Assert.Equal(15, approved.Holidays.Count);
 
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
-                new AuditService(ctx), calendars);
+                new AuditService(ctx), calendars, utcNow: () => new DateTime(2026, 12, 28, 10, 0, 0, DateTimeKind.Utc));
             var closing = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.FromHours(2));
             var opening = new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2));
             var tender = await tenderService.CreateRegulatedTenderAsync(companyId, "National competitive tender",
@@ -3024,20 +3043,20 @@ namespace ApexERP.Tests
                     new JournalEntry { Id = apInvoice2JournalId, CompanyId = companyId, EntryNo = "JE-AP-INV-2", Description = "AP invoice 2", EntryDate = effectiveDate, PeriodId = periodId, Source = JournalSource.AP, Status = JournalStatus.Posted },
                     new JournalEntry { Id = apPaymentJournalId, CompanyId = companyId, EntryNo = "JE-AP-PAY", Description = "AP payment", EntryDate = effectiveDate, PeriodId = periodId, Source = JournalSource.AP, Status = JournalStatus.Posted });
                 seed.JournalLines.AddRange(
-                    new JournalLine { JournalEntryId = arInvoiceJournalId, GlAccountId = revenueGlId, FundCentreId = fundCentreId, CostCentreId = costCentreId, Credit = 60m, Debit = 0m, BaseCredit = 60m, BaseDebit = 0m },
-                    new JournalLine { JournalEntryId = arInvoiceJournalId, GlAccountId = revenueGl2Id, FundCentreId = fundCentreId, Credit = 40m, Debit = 0m, BaseCredit = 40m, BaseDebit = 0m },
-                    new JournalLine { JournalEntryId = arInvoiceJournalId, GlAccountId = arControlGlId, Debit = 100m, Credit = 0m, BaseDebit = 100m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = arInvoice2JournalId, GlAccountId = revenueGl2Id, FundCentreId = fundCentreId, Credit = 60m, Debit = 0m, BaseCredit = 60m, BaseDebit = 0m },
-                    new JournalLine { JournalEntryId = arInvoice2JournalId, GlAccountId = arControlGlId, Debit = 60m, Credit = 0m, BaseDebit = 60m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = arReceiptJournalId, GlAccountId = bankGlId, Debit = 130m, Credit = 0m, BaseDebit = 130m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = arReceiptJournalId, GlAccountId = arControlGlId, Debit = 0m, Credit = 130m, BaseDebit = 0m, BaseCredit = 130m },
-                    new JournalLine { JournalEntryId = apInvoiceJournalId, GlAccountId = expenseGlId, FundCentreId = fundCentreId, CostCentreId = costCentreId, Debit = 120m, Credit = 0m, BaseDebit = 120m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = apInvoiceJournalId, GlAccountId = expenseGl2Id, FundCentreId = fundCentreId, Debit = 80m, Credit = 0m, BaseDebit = 80m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = apInvoiceJournalId, GlAccountId = apControlGlId, Debit = 0m, Credit = 200m, BaseDebit = 0m, BaseCredit = 200m },
-                    new JournalLine { JournalEntryId = apInvoice2JournalId, GlAccountId = expenseGl2Id, FundCentreId = fundCentreId, Debit = 120m, Credit = 0m, BaseDebit = 120m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = apInvoice2JournalId, GlAccountId = apControlGlId, Debit = 0m, Credit = 120m, BaseDebit = 0m, BaseCredit = 120m },
-                    new JournalLine { JournalEntryId = apPaymentJournalId, GlAccountId = apControlGlId, Debit = 260m, Credit = 0m, BaseDebit = 260m, BaseCredit = 0m },
-                    new JournalLine { JournalEntryId = apPaymentJournalId, GlAccountId = bankGlId, Debit = 0m, Credit = 260m, BaseDebit = 0m, BaseCredit = 260m });
+                    new JournalLine { JournalEntryId = arInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = revenueGlId, FundCentreId = fundCentreId, CostCentreId = costCentreId, Credit = 60m, Debit = 0m, BaseCredit = 60m, BaseDebit = 0m },
+                    new JournalLine { JournalEntryId = arInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = revenueGl2Id, FundCentreId = fundCentreId, Credit = 40m, Debit = 0m, BaseCredit = 40m, BaseDebit = 0m },
+                    new JournalLine { JournalEntryId = arInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = arControlGlId, Debit = 100m, Credit = 0m, BaseDebit = 100m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = arInvoice2JournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = revenueGl2Id, FundCentreId = fundCentreId, Credit = 60m, Debit = 0m, BaseCredit = 60m, BaseDebit = 0m },
+                    new JournalLine { JournalEntryId = arInvoice2JournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = arControlGlId, Debit = 60m, Credit = 0m, BaseDebit = 60m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = arReceiptJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = bankGlId, Debit = 130m, Credit = 0m, BaseDebit = 130m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = arReceiptJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = arControlGlId, Debit = 0m, Credit = 130m, BaseDebit = 0m, BaseCredit = 130m },
+                    new JournalLine { JournalEntryId = apInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = expenseGlId, FundCentreId = fundCentreId, CostCentreId = costCentreId, Debit = 120m, Credit = 0m, BaseDebit = 120m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = apInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = expenseGl2Id, FundCentreId = fundCentreId, Debit = 80m, Credit = 0m, BaseDebit = 80m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = apInvoiceJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = apControlGlId, Debit = 0m, Credit = 200m, BaseDebit = 0m, BaseCredit = 200m },
+                    new JournalLine { JournalEntryId = apInvoice2JournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = expenseGl2Id, FundCentreId = fundCentreId, Debit = 120m, Credit = 0m, BaseDebit = 120m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = apInvoice2JournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = apControlGlId, Debit = 0m, Credit = 120m, BaseDebit = 0m, BaseCredit = 120m },
+                    new JournalLine { JournalEntryId = apPaymentJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = apControlGlId, Debit = 260m, Credit = 0m, BaseDebit = 260m, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = apPaymentJournalId, Currency = "USD", ExchangeRate = 1m, GlAccountId = bankGlId, Debit = 0m, Credit = 260m, BaseDebit = 0m, BaseCredit = 260m });
                 seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId, Code = "C-SETTLE", Name = "Settlement Customer", Currency = "USD", ArAccountId = arControlGlId });
                 seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyId, Code = "S-SETTLE", Name = "Settlement Supplier", Currency = "USD", ApAccountId = apControlGlId });
                 seed.ArInvoices.Add(new ArInvoice
@@ -5538,7 +5557,7 @@ namespace ApexERP.Tests
                     Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
                     PoNo = "PO-FX-UNPROVEN", IssueDate = new DateTime(2026, 1, 1),
                     Status = PurchaseOrderStatus.Approved, Total = 100m,
-                    Currency = "ZWG", FundCentreId = fundCentreId
+                    Currency = "USD", FundCentreId = fundCentreId
                 });
                 await seed.SaveChangesAsync();
             }
@@ -5548,7 +5567,7 @@ namespace ApexERP.Tests
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CommitAsync(companyId, fundCentreId, purchaseOrderId, 100m,
                     false, null, Guid.NewGuid()));
-            Assert.Contains("base currency", error.Message.ToLowerInvariant());
+            Assert.Contains("functional currency", error.Message.ToLowerInvariant());
             Assert.Empty(await ctx.Commitments.Where(x => x.PurchaseOrderId == purchaseOrderId).ToListAsync());
             Assert.Empty(await ctx.CommitmentLedgerEntries.Where(x => x.SourceReference == "PO-FX-UNPROVEN").ToListAsync());
         }
@@ -6359,11 +6378,30 @@ namespace ApexERP.Tests
             Assert.Equal(decision.Id, decisionReplay.Id);
 
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
-                new AuditService(ctx), calendar, lifecycle);
+                new AuditService(ctx), calendar, lifecycle,
+                utcNow: () => new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.SubmitBidAsync(companyId, tenderIdValue, lateVendorId, 100m));
             var eligibleBid = await tenderService.SubmitBidAsync(companyId, tenderIdValue, vendorId, 100m);
             Assert.False(eligibleBid.IsLateRejected);
+
+            var lateTender = new TenderNotice
+            {
+                CompanyId = companyId,
+                TenderNo = "TND-PREQUAL-LATE-001",
+                Title = "Controlled late-bid test",
+                SubmissionDeadline = new DateTime(2026, 12, 29, 8, 0, 0, DateTimeKind.Utc),
+                Status = TenderStatus.Open,
+                CreatedBy = issuerId
+            };
+            ctx.TenderNotices.Add(lateTender);
+            await ctx.SaveChangesAsync();
+            var afterDeadlineTenderService = new TenderService(ctx, new ApprovalChainService(ctx),
+                new AuditService(ctx), calendar, lifecycle,
+                utcNow: () => new DateTime(2026, 12, 30, 10, 0, 0, DateTimeKind.Utc));
+            var lateBid = await afterDeadlineTenderService.SubmitBidAsync(
+                companyId, lateTender.Id, lateVendorId, 100m);
+            Assert.True(lateBid.IsLateRejected);
 
             var progressedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderIdValue);
             progressedTender.Status = TenderStatus.Evaluation;

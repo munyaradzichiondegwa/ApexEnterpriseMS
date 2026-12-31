@@ -82,6 +82,18 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
 
     private async Task ApplyApprovedRulesAsync(Guid companyId, StatutoryPackDocument document, CancellationToken ct)
     {
+        // Share the same per-company/code/currency locks as manual statutory-rate proposals
+        // and approvals. Acquire every affected key in deterministic order before mutating
+        // any effective-dated rate so a pack cannot overlap a concurrent manual approval.
+        var statutoryLockKeys = new[] { "AIDS_LEVY", "CORPORATE_INCOME_TAX", "NSSA_EMPLOYEE", "NSSA_EMPLOYER" }
+            .SelectMany(code => new[] { "USD", "ZWG" }
+                .Select(currency => $"payroll-statutory-rate:{companyId:N}:{code}:{currency}"))
+            .OrderBy(key => key, StringComparer.Ordinal);
+        foreach (var key in statutoryLockKeys)
+            await _db.AcquireTransactionLockAsync(key, ct);
+        foreach (var currency in new[] { "USD", "ZWG" }.OrderBy(x => x, StringComparer.Ordinal))
+            await _db.AcquireTransactionLockAsync($"payroll-paye-bands:{companyId:N}:{currency}", ct);
+
         using var parsed = JsonDocument.Parse(document.RulesJson);
         if (!parsed.RootElement.TryGetProperty("paye", out var paye) || paye.ValueKind != JsonValueKind.Object)
             return;
@@ -109,9 +121,12 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
             }).OrderBy(x => x.Lower).ToList();
             if (bands.Count == 0 || bands[0].Lower != 0m ||
                 bands.Any(x => x.Lower < 0m || x.Rate is < 0m or > 1m || x.Deduct < 0m ||
-                    (x.Upper.HasValue && x.Upper.Value < x.Lower)) ||
-                bands.Take(bands.Count - 1).Any(x => !x.Upper.HasValue))
-                throw new InvalidOperationException($"PAYE bands for {currency} are incomplete or invalid.");
+                    (x.Upper.HasValue && x.Upper.Value <= x.Lower)) ||
+                bands.Take(bands.Count - 1).Any(x => !x.Upper.HasValue) ||
+                bands[^1].Upper.HasValue ||
+                Enumerable.Range(1, Math.Max(0, bands.Count - 1)).Any(index =>
+                    !bands[index - 1].Upper.HasValue || bands[index].Lower <= bands[index - 1].Upper!.Value))
+                throw new InvalidOperationException($"PAYE bands for {currency} are incomplete, overlapping or invalid.");
 
             if (await _db.PayeTaxBands.AnyAsync(b => b.CompanyId == companyId && b.Currency == currency &&
                 b.EffectiveFrom == document.EffectiveFrom, ct))
@@ -120,15 +135,28 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
             var previousBands = await _db.PayeTaxBands.Where(b => b.CompanyId == companyId && b.Currency == currency &&
                 b.EffectiveFrom < document.EffectiveFrom && (!b.EffectiveTo.HasValue || b.EffectiveTo >= document.EffectiveFrom)).ToListAsync(ct);
             foreach (var previous in previousBands)
-                previous.EffectiveTo = document.EffectiveFrom.AddDays(-1);
+                previous.EffectiveTo = document.EffectiveFrom.Date.AddDays(-1);
+
+            var nextPayeSchedule = await _db.PayeTaxBands.Where(b => b.CompanyId == companyId &&
+                    b.Currency == currency && b.EffectiveFrom > document.EffectiveFrom)
+                .OrderBy(b => b.EffectiveFrom).Select(b => (DateTime?)b.EffectiveFrom).FirstOrDefaultAsync(ct);
+            var payeEffectiveTo = document.EffectiveTo?.Date;
+            if (nextPayeSchedule.HasValue)
+            {
+                var beforeNextSchedule = nextPayeSchedule.Value.Date.AddDays(-1);
+                if (!payeEffectiveTo.HasValue || payeEffectiveTo.Value > beforeNextSchedule)
+                    payeEffectiveTo = beforeNextSchedule;
+            }
+            if (payeEffectiveTo.HasValue && payeEffectiveTo.Value < document.EffectiveFrom.Date)
+                throw new InvalidOperationException($"PAYE schedule for {currency} has an invalid effective range.");
 
             foreach (var band in bands)
             {
                 _db.PayeTaxBands.Add(new PayeTaxBand
                 {
                     CompanyId = companyId, Currency = currency, LowerBound = band.Lower, UpperBound = band.Upper,
-                    Rate = band.Rate, Deduct = band.Deduct, EffectiveFrom = document.EffectiveFrom,
-                    EffectiveTo = document.EffectiveTo, CreatedBy = document.CreatedBy
+                    Rate = band.Rate, Deduct = band.Deduct, EffectiveFrom = document.EffectiveFrom.Date,
+                    EffectiveTo = payeEffectiveTo, CreatedBy = document.CreatedBy
                 });
             }
 
@@ -140,7 +168,16 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
                 r.Code == "AIDS_LEVY" && r.Currency == currency && r.EffectiveFrom < document.EffectiveFrom &&
                 (!r.EffectiveTo.HasValue || r.EffectiveTo >= document.EffectiveFrom)).ToListAsync(ct);
             foreach (var previous in previousLevyRates)
-                previous.EffectiveTo = document.EffectiveFrom.AddDays(-1);
+                previous.EffectiveTo = document.EffectiveFrom.Date.AddDays(-1);
+            var nextLevyRateStart = await _db.StatutoryRates.Where(r => r.CompanyId == companyId &&
+                    r.Code == "AIDS_LEVY" && r.Currency == currency && r.EffectiveFrom > document.EffectiveFrom)
+                .OrderBy(r => r.EffectiveFrom).Select(r => (DateTime?)r.EffectiveFrom).FirstOrDefaultAsync(ct);
+            var levyEffectiveTo = document.EffectiveTo?.Date;
+            if (nextLevyRateStart.HasValue &&
+                (!levyEffectiveTo.HasValue || levyEffectiveTo.Value > nextLevyRateStart.Value.Date.AddDays(-1)))
+                levyEffectiveTo = nextLevyRateStart.Value.Date.AddDays(-1);
+            if (levyEffectiveTo.HasValue && levyEffectiveTo.Value < document.EffectiveFrom.Date)
+                throw new InvalidOperationException($"AIDS Levy effective range for {currency} is invalid.");
 
             var source = document.Sources.FirstOrDefault(x => x.Authority.Contains("NSSA", StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException("An official NSSA source reference is required for a complete payroll statutory pack.");
@@ -157,8 +194,9 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
                 ? (nssaTo.ValueKind == JsonValueKind.Null ? null : DateTime.Parse(nssaTo.GetString()!, CultureInfo.InvariantCulture).Date)
                 : document.EffectiveTo;
             if (employeeRate is < 0m or > 1m || employerRate is < 0m or > 1m ||
-                (nssaCeiling.HasValue && nssaCeiling.Value <= 0m))
-                throw new InvalidOperationException($"NSSA rates or ceiling for {currency} are invalid.");
+                (nssaCeiling.HasValue && nssaCeiling.Value <= 0m) ||
+                (nssaEffectiveTo.HasValue && nssaEffectiveTo.Value.Date < nssaEffectiveFrom.Date))
+                throw new InvalidOperationException($"NSSA rates, ceiling or effective range for {currency} are invalid.");
 
             foreach (var code in new[] { "NSSA_EMPLOYEE", "NSSA_EMPLOYER" })
             {
@@ -169,14 +207,23 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
                     r.Code == code && r.Currency == currency && r.EffectiveFrom < nssaEffectiveFrom &&
                     (!r.EffectiveTo.HasValue || r.EffectiveTo >= nssaEffectiveFrom)).ToListAsync(ct);
                 foreach (var previous in previousRates)
-                    previous.EffectiveTo = nssaEffectiveFrom.AddDays(-1);
+                    previous.EffectiveTo = nssaEffectiveFrom.Date.AddDays(-1);
+                var nextRateStart = await _db.StatutoryRates.Where(r => r.CompanyId == companyId &&
+                        r.Code == code && r.Currency == currency && r.EffectiveFrom > nssaEffectiveFrom)
+                    .OrderBy(r => r.EffectiveFrom).Select(r => (DateTime?)r.EffectiveFrom).FirstOrDefaultAsync(ct);
+                var rateEffectiveTo = nssaEffectiveTo?.Date;
+                if (nextRateStart.HasValue &&
+                    (!rateEffectiveTo.HasValue || rateEffectiveTo.Value > nextRateStart.Value.Date.AddDays(-1)))
+                    rateEffectiveTo = nextRateStart.Value.Date.AddDays(-1);
+                if (rateEffectiveTo.HasValue && rateEffectiveTo.Value < nssaEffectiveFrom.Date)
+                    throw new InvalidOperationException($"The {code} effective range for {currency} is invalid.");
 
                 _db.StatutoryRates.Add(new StatutoryRate
                 {
                     CompanyId = companyId, Code = code,
                     RatePct = (code == "NSSA_EMPLOYEE" ? employeeRate : employerRate) * 100m,
-                    Ceiling = nssaCeiling, Currency = currency, EffectiveFrom = nssaEffectiveFrom,
-                    EffectiveTo = nssaEffectiveTo, SourceReference = source.Title + " — " + source.Url,
+                    Ceiling = nssaCeiling, Currency = currency, EffectiveFrom = nssaEffectiveFrom.Date,
+                    EffectiveTo = rateEffectiveTo, SourceReference = source.Title + " — " + source.Url,
                     CreatedBy = document.CreatedBy, ApprovedBy = document.ApprovedBy
                 });
             }
@@ -184,7 +231,7 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
             _db.StatutoryRates.Add(new StatutoryRate
             {
                 CompanyId = companyId, Code = "AIDS_LEVY", RatePct = levyRate * 100m,
-                Currency = currency, EffectiveFrom = document.EffectiveFrom, EffectiveTo = document.EffectiveTo,
+                Currency = currency, EffectiveFrom = document.EffectiveFrom.Date, EffectiveTo = levyEffectiveTo,
                 SourceReference = document.Sources.FirstOrDefault(x => x.Title.Contains(currency, StringComparison.OrdinalIgnoreCase))?.Url
                     ?? document.Sources.First().Url,
                 CreatedBy = document.CreatedBy, ApprovedBy = document.ApprovedBy
@@ -200,12 +247,21 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
             t.Type == TaxType.VAT && t.EffectiveFrom == document.EffectiveFrom, ct))
             throw new InvalidOperationException("A standard VAT tax code already exists with this effective date.");
         foreach (var previous in existingVatCodes)
-            previous.EffectiveTo = document.EffectiveFrom.AddDays(-1);
+            previous.EffectiveTo = document.EffectiveFrom.Date.AddDays(-1);
+        var nextVatStart = await _db.TaxCodes.Where(t => t.CompanyId == companyId &&
+                t.Code == "VAT_STANDARD" && t.Type == TaxType.VAT && t.EffectiveFrom > document.EffectiveFrom)
+            .OrderBy(t => t.EffectiveFrom).Select(t => (DateTime?)t.EffectiveFrom).FirstOrDefaultAsync(ct);
+        var vatEffectiveTo = document.EffectiveTo?.Date;
+        if (nextVatStart.HasValue &&
+            (!vatEffectiveTo.HasValue || vatEffectiveTo.Value > nextVatStart.Value.Date.AddDays(-1)))
+            vatEffectiveTo = nextVatStart.Value.Date.AddDays(-1);
+        if (vatEffectiveTo.HasValue && vatEffectiveTo.Value < document.EffectiveFrom.Date)
+            throw new InvalidOperationException("The standard VAT effective range is invalid.");
         _db.TaxCodes.Add(new TaxCode
         {
             CompanyId = companyId, Code = "VAT_STANDARD", Name = "Standard VAT",
             Rate = vatRate, Type = TaxType.VAT, IsActive = true,
-            EffectiveFrom = document.EffectiveFrom, EffectiveTo = document.EffectiveTo, CreatedBy = document.CreatedBy
+            EffectiveFrom = document.EffectiveFrom.Date, EffectiveTo = vatEffectiveTo, CreatedBy = document.CreatedBy
         });
 
         var corporateRate = parsed.RootElement.GetProperty("corporateIncomeTax")
@@ -221,11 +277,20 @@ public sealed class ZimbabweStatutoryPackActivationAdapter : IStatutoryPackActiv
                 r.Code == "CORPORATE_INCOME_TAX" && r.Currency == currency && r.EffectiveFrom < document.EffectiveFrom &&
                 (!r.EffectiveTo.HasValue || r.EffectiveTo >= document.EffectiveFrom)).ToListAsync(ct);
             foreach (var previous in previousRates)
-                previous.EffectiveTo = document.EffectiveFrom.AddDays(-1);
+                previous.EffectiveTo = document.EffectiveFrom.Date.AddDays(-1);
+            var nextCorporateRateStart = await _db.StatutoryRates.Where(r => r.CompanyId == companyId &&
+                    r.Code == "CORPORATE_INCOME_TAX" && r.Currency == currency && r.EffectiveFrom > document.EffectiveFrom)
+                .OrderBy(r => r.EffectiveFrom).Select(r => (DateTime?)r.EffectiveFrom).FirstOrDefaultAsync(ct);
+            var corporateEffectiveTo = document.EffectiveTo?.Date;
+            if (nextCorporateRateStart.HasValue &&
+                (!corporateEffectiveTo.HasValue || corporateEffectiveTo.Value > nextCorporateRateStart.Value.Date.AddDays(-1)))
+                corporateEffectiveTo = nextCorporateRateStart.Value.Date.AddDays(-1);
+            if (corporateEffectiveTo.HasValue && corporateEffectiveTo.Value < document.EffectiveFrom.Date)
+                throw new InvalidOperationException($"Corporate income-tax effective range for {currency} is invalid.");
             _db.StatutoryRates.Add(new StatutoryRate
             {
                 CompanyId = companyId, Code = "CORPORATE_INCOME_TAX", RatePct = corporateRate * 100m,
-                Currency = currency, EffectiveFrom = document.EffectiveFrom, EffectiveTo = document.EffectiveTo,
+                Currency = currency, EffectiveFrom = document.EffectiveFrom.Date, EffectiveTo = corporateEffectiveTo,
                 SourceReference = corporateSource.Title + " — " + corporateSource.Url,
                 CreatedBy = document.CreatedBy, ApprovedBy = document.ApprovedBy
             });

@@ -83,6 +83,9 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ApSupplierCreditApplication> ApSupplierCreditApplications => Set<ApSupplierCreditApplication>();
         public DbSet<ApInvoiceLine> ApInvoiceLines => Set<ApInvoiceLine>();
         public DbSet<ApPayment> ApPayments => Set<ApPayment>();
+        public DbSet<SupplierFinanceArrangement> SupplierFinanceArrangements => Set<SupplierFinanceArrangement>();
+        public DbSet<SupplierFinanceLiability> SupplierFinanceLiabilities => Set<SupplierFinanceLiability>();
+        public DbSet<SupplierFinanceProviderPayment> SupplierFinanceProviderPayments => Set<SupplierFinanceProviderPayment>();
         public DbSet<ZimbabweDswtWithholdingRecord> ZimbabweDswtWithholdingRecords => Set<ZimbabweDswtWithholdingRecord>();
         public DbSet<ZimbabweDswtFiling> ZimbabweDswtFilings => Set<ZimbabweDswtFiling>();
         public DbSet<ZimbabweElectronicCommerceOperator> ZimbabweElectronicCommerceOperators => Set<ZimbabweElectronicCommerceOperator>();
@@ -305,7 +308,8 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<FixedAssetComponentAllocation>().HasIndex(x => new { x.CompanyId, x.ParentAssetId, x.Status });
 
             modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.CreditNoteNo }).IsUnique();
-            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.ApInvoiceId });
+            modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierReturnId, x.ApInvoiceId })
+                .IsUnique().HasFilter("\"Status\" <> 2");
             modelBuilder.Entity<ApSupplierCreditNote>().HasIndex(x => new { x.CompanyId, x.SupplierId, x.Status, x.CreditNoteDate });
             modelBuilder.Entity<ApSupplierCreditNote>().Property(x => x.Currency).HasMaxLength(3);
             modelBuilder.Entity<ApSupplierCreditNote>().HasOne<Supplier>().WithMany()
@@ -811,6 +815,13 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ArInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
             modelBuilder.Entity<ApInvoice>().HasIndex(i => new { i.CompanyId, i.InvoiceNo }).IsUnique();
             modelBuilder.Entity<ApInvoice>().HasIndex(i => i.ReversalJournalEntryId).IsUnique();
+            modelBuilder.Entity<SupplierFinanceArrangement>().HasIndex(x => new { x.CompanyId, x.ArrangementReference }).IsUnique();
+            modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => new { x.CompanyId, x.ApInvoiceId }).IsUnique();
+            modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => x.ArrangementId);
+            modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => x.ApInvoiceId);
+            modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => new { x.CompanyId, x.ArrangementId });
+            modelBuilder.Entity<SupplierFinanceProviderPayment>().HasIndex(x => x.SupplierFinanceLiabilityId);
+            modelBuilder.Entity<SupplierFinanceProviderPayment>().ToTable(t => t.HasCheckConstraint("CK_SupplierFinanceProviderPayments_Amount", "\"Amount\" > 0"));
             modelBuilder.Entity<JournalEntry>().HasIndex(j => new { j.CompanyId, j.EntryNo }).IsUnique();
 
             // ---- Integrity safeguards (repository audit findings 4, 5, 8; design doc "essential database safeguards") ----
@@ -1113,7 +1124,6 @@ namespace ApexERP.Infrastructure.Data
                 .OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<Vendor>().Property(v => v.IsBlacklisted).HasDefaultValue(false);
-            modelBuilder.Entity<PayrollRun>().Property(p => p.Currency).HasDefaultValue("USD");
             modelBuilder.Entity<PayrollRun>()
                 .HasMany(p => p.Lines)
                 .WithOne()

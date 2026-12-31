@@ -356,6 +356,15 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal("6400", expense.AccountCode);
         Assert.Equal(250m, expense.PostedExpense);
 
+        // A lifetime budget is not comparable to partial-life actuals, even with direct attribution.
+        var project = await ctx.Projects.SingleAsync(x => x.Id == projectId);
+        project.Status = ProjectStatus.Active;
+        await ctx.SaveChangesAsync();
+        var openReport = await reporting.GetProjectGlBridgeAsync(companyId, projectId);
+        Assert.False(openReport.Comparable);
+        Assert.Equal(250m, openReport.PostedGlExpense);
+        Assert.Null(openReport.BudgetVariance);
+
         var original = await ctx.JournalEntries.SingleAsync(x => x.Reference == "PROJECT-DIRECT-001");
         var originalAttribution = await ctx.JournalLines
             .Where(line => line.JournalEntryId == original.Id)
@@ -380,6 +389,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var costCentreId = Guid.NewGuid();
         var assetId = Guid.NewGuid();
         var futureAssetId = Guid.NewGuid();
+        var notYetAvailableAssetId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -389,6 +399,12 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             {
                 CompanyId = companyId, Year = 2026, PeriodNo = 12,
                 StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2027, PeriodNo = 1,
+                StartDate = new DateTime(2027, 1, 1), EndDate = new DateTime(2027, 1, 31),
+                Status = PeriodStatus.Open
             });
             seed.CostCentres.Add(new CostCentre
             {
@@ -405,6 +421,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
                 AccumulatedDepreciationAccountId = accumulatedDepreciationAccountId
             });
+            // Keep the depreciation population on one cost centre so the journal attribution assertion
+            // verifies both sides of every generated journal line, rather than treating an unallocated asset as allocated.
             seed.FixedAssets.AddRange(
                 new FixedAsset
                 {
@@ -419,8 +437,19 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                     Id = futureAssetId, CompanyId = companyId, AssetNo = "FA-FUTURE", Name = "Not yet acquired",
                     CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 12, 15),
                     AcquisitionCost = 2400m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    CostCentreId = costCentreId,
                     UsefulLifeMonths = 24, ResidualValue = 0m, AccumulatedDepreciation = 0m,
                     CurrentNbv = 2400m, Status = AssetStatus.Active
+                },
+                new FixedAsset
+                {
+                    Id = notYetAvailableAssetId, CompanyId = companyId, AssetNo = "FA-NOT-READY",
+                    Name = "Acquired but not yet available", CategoryId = categoryId,
+                    AcquisitionDate = new DateTime(2026, 1, 1), AvailableForUseDate = new DateTime(2026, 12, 15),
+                    AcquisitionCost = 3600m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    CostCentreId = costCentreId,
+                    UsefulLifeMonths = 36, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                    CurrentNbv = 3600m, Status = AssetStatus.Active
                 });
             await seed.SaveChangesAsync();
         }
@@ -432,6 +461,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             var entries = await service.RunMonthlyDepreciationAsync(companyId, new DateTime(2026, 12, 1));
             Assert.Single(entries);
             Assert.Equal(100m, entries[0].Amount);
+            Assert.DoesNotContain(entries, x => x.FixedAssetId == notYetAvailableAssetId);
             Assert.Equal(1100m, entries[0].NbvAfter);
         }
 
@@ -443,12 +473,24 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 service.RunMonthlyDepreciationAsync(companyId, new DateTime(2026, 12, 31)));
         }
 
+        await using (var january = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var audit = new AuditService(january);
+            var service = new FixedAssetService(january, new GlPostingService(january, audit, new JournalControlOptions()));
+            var januaryEntries = await service.RunMonthlyDepreciationAsync(companyId, new DateTime(2027, 1, 1));
+            Assert.Equal(3, januaryEntries.Count);
+            Assert.Contains(januaryEntries, x => x.FixedAssetId == notYetAvailableAssetId && x.Amount == 100m);
+        }
+
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
-        Assert.Equal(1100m, (await verify.FixedAssets.SingleAsync(a => a.Id == assetId)).CurrentNbv);
-        Assert.Equal(2400m, (await verify.FixedAssets.SingleAsync(a => a.Id == futureAssetId)).CurrentNbv);
-        Assert.Single(await verify.DepreciationEntries.ToListAsync());
-        var depreciationJournal = await verify.JournalEntries.Include(x => x.Lines).SingleAsync();
-        Assert.All(depreciationJournal.Lines, line => Assert.Equal(costCentreId, line.CostCentreId));
+        Assert.Equal(1000m, (await verify.FixedAssets.SingleAsync(a => a.Id == assetId)).CurrentNbv);
+        Assert.Equal(2300m, (await verify.FixedAssets.SingleAsync(a => a.Id == futureAssetId)).CurrentNbv);
+        Assert.Equal(3500m, (await verify.FixedAssets.SingleAsync(a => a.Id == notYetAvailableAssetId)).CurrentNbv);
+        Assert.Equal(4, (await verify.DepreciationEntries.ToListAsync()).Count);
+        var depreciationJournals = await verify.JournalEntries.Include(x => x.Lines).ToListAsync();
+        Assert.Equal(2, depreciationJournals.Count);
+        Assert.All(depreciationJournals.SelectMany(x => x.Lines),
+            line => Assert.Equal(costCentreId, line.CostCentreId));
     }
 
     [PostgresFact]
@@ -587,6 +629,17 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             service.AllocateApprovedTimesheetLabourAsync(companyId, winningTimesheetId, payrollRunId, 1m, allocatorId));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.AllocateApprovedTimesheetLabourAsync(companyId, thirdTimesheetId, payrollRunId, 400.01m, allocatorId));
+        ctx.ProjectCostJournals.Add(new ProjectCostJournal
+        {
+            CompanyId = companyId, ProjectId = projectId, SourceType = "Timesheet",
+            SourceId = thirdTimesheetId, CostDate = new DateTime(2026, 12, 12),
+            Amount = 100m, DebitAccountId = salaryExpenseId, CreditAccountId = payrollControlId,
+            Status = "Draft", PreparedBy = preparerId
+        });
+        await ctx.SaveChangesAsync();
+        var duplicateCost = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateApprovedTimesheetLabourAsync(companyId, thirdTimesheetId, payrollRunId, 400.01m, allocatorId));
+        Assert.Contains("project-cost journal", duplicateCost.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(600m, await ctx.JournalEntries.Include(x => x.Lines)
             .Where(x => x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-") && x.Status == JournalStatus.Posted && x.ReversalOfId == null)
             .SelectMany(x => x.Lines)
@@ -596,6 +649,11 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var reversal = await posting.ReverseAsync(companyId, allocatedJournal.Id,
             allocatedJournal.EntryDate.Date, "Correct approved labour allocation", userId: allocatorId);
         Assert.Equal(allocatedJournal.Id, reversal.ReversalOfId);
+        var persistedReversal = await ctx.JournalEntries.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == reversal.Id);
+        var reversedWipLine = Assert.Single(persistedReversal.Lines.Where(x => x.GlAccountId == wipAccountId));
+        Assert.Equal(projectId, reversedWipLine.ProjectId);
+
         var correctedAllocation = await service.AllocateApprovedTimesheetLabourAsync(
             companyId, winningTimesheetId, payrollRunId, 600m, allocatorId);
         Assert.NotEqual(allocatedJournal.Id, correctedAllocation.Id);
@@ -644,8 +702,20 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             StringComparison.OrdinalIgnoreCase);
     }
 
+    [PostgresFact]
+    public async Task Project_labour_reconciliation_rejects_payroll_from_another_period_reference()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectLabourReconciliationAsync(db, JournalSource.Payroll, "PAYROLL-202611-USD");
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var reconciliation = new ReconciliationService(ctx, null!, null!, null!, new AuditService(ctx));
+        var run = await reconciliation.RunAsync(scenario.CompanyId, "Project",
+            new DateTime(2026, 12, 31), Guid.NewGuid());
+        Assert.Equal("Unreconciled", run.Status);
+    }
+
     private static async Task<ProjectLabourScenario> SeedProjectLabourReconciliationAsync(
-        TestDb db, JournalSource allocationSource)
+        TestDb db, JournalSource allocationSource, string payrollReference = "PAYROLL-202612-USD")
     {
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
@@ -724,7 +794,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             Id = payrollJournalId, CompanyId = companyId, EntryNo = "JE-PAYROLL-RECON",
             Description = "Original posted payroll source", EntryDate = new DateTime(2026, 12, 31),
             PeriodId = periodId, Source = JournalSource.Payroll, Status = JournalStatus.Posted,
-            Reference = "PAYROLL-202612-RECON",
+            Reference = payrollReference,
             Lines = new List<JournalLine>
             {
                 new JournalLine { GlAccountId = salaryAccountId, Debit = 1000m, Currency = "USD",

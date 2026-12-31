@@ -250,6 +250,12 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
 
         // The credit-note effect remains in a historical balance before its exact reversal,
         // then returns to the original invoice VAT liability from the reversal's effective date.
+        var taxCompliance = new TaxComplianceService(context);
+        var vatBeforeCreditReversal = await taxCompliance.GenerateVatReturnAsync(
+            companyId, invoiceDate, invoiceDate.AddDays(20));
+        Assert.Equal(12m, vatBeforeCreditReversal.OutputVat);
+        Assert.Empty(vatBeforeCreditReversal.Exceptions);
+
         var creditNoteReversal = await gl.ReverseAsync(companyId, creditNoteJournalId,
             invoiceDate.AddDays(4), "Reverse the posted credit note for lifecycle acceptance.");
         Assert.Equal(creditNoteJournalId, creditNoteReversal.ReversalOfId);
@@ -263,6 +269,29 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
         Assert.Equal(15m, afterCreditNoteReversal.SubledgerTotal);
         Assert.Equal(15m, afterCreditNoteReversal.GlTotal);
         Assert.Equal(0m, afterCreditNoteReversal.Difference);
+        var vatAfterCreditReversal = await taxCompliance.GenerateVatReturnAsync(
+            companyId, invoiceDate, invoiceDate.AddDays(20));
+        Assert.Equal(15m, vatAfterCreditReversal.OutputVat);
+        Assert.Empty(vatAfterCreditReversal.Exceptions);
+
+        // A direct GL reversal without the AR subledger pointer must still be found in
+        // the reversal period, even though the original invoice date is in an earlier period.
+        var ar = new ArService(context, gl);
+        var unlinkedInvoice = await ar.CreateInvoiceAsync(companyId, customerId, invoiceDate,
+            "USD", 1m,
+            new[] { new ArInvoiceLineRequest("Unlinked reversal evidence", 1m, 100m, taxCodeId, revenue.Id) },
+            vatOutput.Id);
+        await ar.PostInvoiceAsync(companyId, unlinkedInvoice.Id, arControl.Id, vatOutput.Id);
+        var unlinkedReversalDate = new DateTime(2026, 2, 5, 0, 0, 0, DateTimeKind.Utc);
+        await gl.ReverseAsync(companyId, unlinkedInvoice.JournalEntryId!.Value,
+            unlinkedReversalDate, "Create an intentionally unlinked AR reversal for tax-period acceptance.");
+
+        var reversalPeriodReturn = await taxCompliance.GenerateVatReturnAsync(
+            companyId, new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 2, 28, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(0m, reversalPeriodReturn.OutputVat);
+        Assert.Contains(reversalPeriodReturn.Exceptions,
+            exception => exception.Contains(unlinkedInvoice.InvoiceNo, StringComparison.Ordinal));
     }
 
 }

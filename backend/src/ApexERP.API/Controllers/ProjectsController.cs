@@ -45,29 +45,35 @@ namespace ApexERP.API.Controllers
             if (string.IsNullOrWhiteSpace(p.ProjectNo) || string.IsNullOrWhiteSpace(p.Name) ||
                 p.StartDate == default || p.Budget < 0m)
                 return BadRequest(new { error = "Project number, name, start date and a non-negative budget are required." });
-            if (!await _db.Users.AnyAsync(u => u.Id == p.ManagerId && u.CompanyId == CompanyId && u.IsActive, ct))
-                return BadRequest(new { error = "The project manager must be an active user in this company." });
-            if (await _db.Projects.AnyAsync(x => x.CompanyId == CompanyId && x.ProjectNo == p.ProjectNo.Trim(), ct))
-                return Conflict(new { error = "The project number already exists in this company." });
-            if (p.EndDate.HasValue && p.EndDate.Value.Date < p.StartDate.Date)
-                return BadRequest(new { error = "The project end date cannot precede its start date." });
-            if (p.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
-                x.Id == p.CostCentreId.Value && x.CompanyId == CompanyId, ct))
-                return BadRequest(new { error = "The project cost centre must belong to this company." });
-            if (p.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
-                x.Id == p.GrantId.Value && x.CompanyId == CompanyId && x.Status == GrantStatus.Active, ct))
-                return BadRequest(new { error = "The project grant must be active and belong to this company." });
 
-            p.CompanyId = CompanyId;
-            p.ProjectNo = p.ProjectNo.Trim();
-            p.Name = p.Name.Trim();
-            p.Status = ProjectStatus.Planning;
-            _db.Projects.Add(p);
-            await _db.SaveChangesAsync(ct);
-            _audit.Record(CompanyId, UserId, "Project.Created", "Projects", nameof(Project), p.Id,
-                before: null, after: new { p.ProjectNo, p.Name, p.ManagerId, p.StartDate, p.EndDate, p.Budget });
-            await _db.SaveChangesAsync(ct);
-            return Ok(p);
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                // Project budgets use the company's functional-currency measurement basis.
+                // Acquire the shared lock before reading manager, grant or cost-centre records.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                if (!await _db.Users.AnyAsync(u => u.Id == p.ManagerId && u.CompanyId == CompanyId && u.IsActive, token))
+                    return BadRequest(new { error = "The project manager must be an active user in this company." });
+                if (await _db.Projects.AnyAsync(x => x.CompanyId == CompanyId && x.ProjectNo == p.ProjectNo.Trim(), token))
+                    return Conflict(new { error = "The project number already exists in this company." });
+                if (p.EndDate.HasValue && p.EndDate.Value.Date < p.StartDate.Date)
+                    return BadRequest(new { error = "The project end date cannot precede its start date." });
+                if (p.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
+                    x.Id == p.CostCentreId.Value && x.CompanyId == CompanyId, token))
+                    return BadRequest(new { error = "The project cost centre must belong to this company." });
+                if (p.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                    x.Id == p.GrantId.Value && x.CompanyId == CompanyId && x.Status == GrantStatus.Active, token))
+                    return BadRequest(new { error = "The project grant must be active and belong to this company." });
+
+                p.CompanyId = CompanyId;
+                p.ProjectNo = p.ProjectNo.Trim();
+                p.Name = p.Name.Trim();
+                p.Status = ProjectStatus.Planning;
+                _db.Projects.Add(p);
+                _audit.Record(CompanyId, UserId, "Project.Created", "Projects", nameof(Project), p.Id,
+                    before: null, after: new { p.ProjectNo, p.Name, p.ManagerId, p.StartDate, p.EndDate, p.Budget });
+                await _db.SaveChangesAsync(token);
+                return Ok(p);
+            }, ct);
         }
 
         [HttpGet("{id}/tasks")]

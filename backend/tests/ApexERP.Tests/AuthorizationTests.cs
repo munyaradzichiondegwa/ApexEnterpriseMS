@@ -731,6 +731,40 @@ namespace ApexERP.Tests
         }
 
         [Fact]
+        public void AP_subledger_reversals_require_the_independent_GL_reversal_permission()
+        {
+            var createPayment = Find(typeof(ApController), nameof(ApController.CreatePayment));
+            var reverseActions = new[]
+            {
+                nameof(ApController.ReverseInvoice),
+                nameof(ApController.ReversePayment),
+                nameof(ApController.ReverseSupplierCreditApplication),
+                nameof(ApController.ReverseSupplierCreditNote)
+            };
+
+            Assert.Equal(Permissions.ApPaymentsCreate, Permission(createPayment));
+            foreach (var action in reverseActions)
+                Assert.Equal(Permissions.GlJournalsReverse,
+                    Permission(Find(typeof(ApController), action)));
+
+            Assert.Equal(Permissions.GlJournalsReverse,
+                Permission(Find(typeof(AutomationController), nameof(AutomationController.ReverseDue))));
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ApPaymentsCreate },
+                Permissions.GlJournalsReverse));
+            Assert.True(PermissionEvaluator.Has(new HashSet<string> { Permissions.GlJournalsReverse },
+                Permissions.GlJournalsReverse));
+        }
+
+        [Fact]
+        public void Bank_account_mapping_and_eligible_GL_lookup_require_cashbook_write_authority()
+        {
+            Assert.Equal(Permissions.CashBankWrite,
+                Permission(Find(typeof(CashBankController), nameof(CashBankController.CreateAccount))));
+            Assert.Equal(Permissions.CashBankWrite,
+                Permission(Find(typeof(CashBankController), nameof(CashBankController.GetEligibleBankGlAccounts))));
+        }
+
+        [Fact]
         public void Posting_and_reporting_actions_in_other_modules_are_protected()
         {
             Assert.Equal("ar.invoices.post", Permission(Find(typeof(ArController), nameof(ArController.PostInvoice))));

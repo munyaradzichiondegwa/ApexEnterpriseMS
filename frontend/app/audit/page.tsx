@@ -5,6 +5,7 @@ import AppShell from "@/components/AppShell";
 import { AccountSelect } from "@/components/Pickers";
 import { Badge, DataTable, Loading, Notice, PageHeader, Panel, Section, Stat, Tabs, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtDateTime, fmtMoney, today } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 
@@ -84,6 +85,7 @@ function SelfTests() {
 }
 
 function Trace() {
+  const { user } = useAuth();
   const [account, setAccount] = useState("");
   const [from, setFrom] = useState(`${new Date().getUTCFullYear()}-01-01`);
   const [to, setTo] = useState(today());
@@ -121,10 +123,10 @@ function Trace() {
         </form>
         {activity && (
           <div className="mt-4">
-            <p className="text-sm text-slate-600 mb-2">{activity.account?.code} - {activity.account?.name}. Opening balance {fmtMoney(activity.openingBalance)}. {activity.total} posting(s).</p>
+            <p className="text-sm text-slate-600 mb-2">{activity.account?.code} - {activity.account?.name}. Opening balance {fmtMoney(activity.openingBalance, user?.functionalCurrency)}. {activity.total} posting(s).</p>
             <DataTable caption="Account postings" exportName="account-postings" rowKey={(r) => r.id + r.entryNo + r.baseDebit + r.baseCredit} rows={(activity.items ?? []) as Row[]} columns={[
               { header: "Date", cell: (r) => fmtDate(r.entryDate), csv: (r) => fmtDate(r.entryDate) }, { header: "Entry", cell: (r) => <button className="text-brand-700 underline" onClick={() => openJournal(r.id)}>{r.entryNo}</button>, csv: (r) => r.entryNo },
-              { header: "Source", cell: (r) => r.source }, { header: "Description", cell: (r) => r.description }, { header: "Debit", align: "right", cell: (r) => fmtMoney(r.baseDebit), csv: (r) => r.baseDebit }, { header: "Credit", align: "right", cell: (r) => fmtMoney(r.baseCredit), csv: (r) => r.baseCredit }]} />
+              { header: "Source", cell: (r) => r.source }, { header: "Description", cell: (r) => r.description }, { header: "Debit", align: "right", cell: (r) => fmtMoney(r.baseDebit, user?.functionalCurrency), csv: (r) => r.baseDebit }, { header: "Credit", align: "right", cell: (r) => fmtMoney(r.baseCredit, user?.functionalCurrency), csv: (r) => r.baseCredit }]} />
             <div className="flex gap-2 mt-3">
               <button className="btn-secondary text-sm" disabled={page <= 1 || act.busy} onClick={() => loadActivity(page - 1)}>Previous</button>
               <button className="btn-secondary text-sm" disabled={page * 50 >= activity.total || act.busy} onClick={() => loadActivity(page + 1)}>Next</button>
@@ -133,7 +135,7 @@ function Trace() {
       </Section>
       {journal && (
         <Section title={`Journal ${journal.entryNo}`} description={`${journal.description ?? ""} Posted ${fmtDate(journal.entryDate)} from ${journal.source}. Status: ${journal.status}.`}>
-          <DataTable caption="Journal lines" rowKey={(r) => r.glAccountId + r.baseDebit + r.baseCredit} rows={(journal.lines ?? []) as Row[]} columns={[{ header: "Account", cell: (r) => r.account }, { header: "Debit", align: "right", cell: (r) => fmtMoney(r.baseDebit) }, { header: "Credit", align: "right", cell: (r) => fmtMoney(r.baseCredit) }]} />
+          <DataTable caption="Journal lines" rowKey={(r) => r.glAccountId + r.baseDebit + r.baseCredit} rows={(journal.lines ?? []) as Row[]} columns={[{ header: "Account", cell: (r) => r.account }, { header: "Debit", align: "right", cell: (r) => fmtMoney(r.baseDebit, user?.functionalCurrency) }, { header: "Credit", align: "right", cell: (r) => fmtMoney(r.baseCredit, user?.functionalCurrency) }]} />
           {journal.sourceDocument && <p className="text-sm mt-3">Source document: <strong>{journal.sourceDocument.type}</strong> {journal.sourceDocument.invoiceNo ?? journal.sourceDocument.receiptNo}</p>}
           <h3 className="font-semibold mt-5 mb-2">Audit trail</h3>
           <DataTable caption="Audit trail" rowKey={(r) => r.timestamp + r.action} rows={(journal.auditTrail ?? []) as Row[]} columns={[{ header: "When", cell: (r) => fmtDateTime(r.timestamp) }, { header: "Action", cell: (r) => r.action }, { header: "User", cell: (r) => r.userId ?? "system" }, { header: "From IP", cell: (r) => r.ipAddress ?? "" }]} />

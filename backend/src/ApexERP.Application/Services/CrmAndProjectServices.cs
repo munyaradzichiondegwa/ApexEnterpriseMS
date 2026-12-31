@@ -50,7 +50,23 @@ namespace ApexERP.Application.Services
             return lead;
         }
 
-        public async Task<SalesOrder> CreateSalesOrderAsync(Guid companyId, Guid customerId, DateTime orderDate,
+        public Task<SalesOrder> CreateSalesOrderAsync(Guid companyId, Guid customerId, DateTime orderDate,
+            IEnumerable<SalesOrderLineRequest> lines, CancellationToken ct = default)
+        {
+            var requestedLines = lines?.ToList();
+            if (requestedLines == null || requestedLines.Count == 0 ||
+                requestedLines.Any(l => l.InventoryItemId == Guid.Empty || l.Quantity <= 0m || l.UnitPrice < 0m))
+                throw new InvalidOperationException("A sales order requires at least one valid item line with positive quantity and non-negative unit price.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                // Sales orders are currency-bearing records in the company-configuration guard.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateSalesOrderCoreAsync(companyId, customerId, orderDate, requestedLines, token);
+            }, ct);
+        }
+
+        private async Task<SalesOrder> CreateSalesOrderCoreAsync(Guid companyId, Guid customerId, DateTime orderDate,
             IEnumerable<SalesOrderLineRequest> lines, CancellationToken ct = default)
         {
             var requestedLines = lines.ToList();
@@ -102,6 +118,8 @@ namespace ApexERP.Application.Services
         {
             return await _db.InTransactionAsync(async token =>
             {
+                // Global lock order: accounting configuration before the sales-order document lock.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // The order-state check, invoice creation and order transition form one atomic
                 // operation. Serialise retries across API instances so two concurrent requests
                 // cannot both convert the same confirmed order into separate AR invoices.
@@ -158,21 +176,26 @@ namespace ApexERP.Application.Services
                 var fxRate = 1m;
                 if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
                 {
-                    var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                        r.FromCurrency == invoiceCurrency && r.ToCurrency == functionalCurrency &&
-                        r.RateDate <= order.OrderDate.Date && r.Rate > 0)
-                        .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
-                    if (direct != null) fxRate = direct.Rate;
-                    else
-                    {
-                        var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                            r.FromCurrency == functionalCurrency && r.ToCurrency == invoiceCurrency &&
-                            r.RateDate <= order.OrderDate.Date && r.Rate > 0)
-                            .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
-                        if (inverse == null)
-                            throw new InvalidOperationException($"No exchange rate is configured from {invoiceCurrency} to {functionalCurrency} for the invoice date.");
-                        fxRate = 1m / inverse.Rate;
-                    }
+                    var configuredMaxAge = await _db.CompanySettings
+                        .Where(setting => setting.CompanyId == companyId && setting.Key == "gl.fx.rateMaxAgeDays")
+                        .Select(setting => setting.Value).SingleOrDefaultAsync(token);
+                    var maxAgeDays = ExchangeRateResolver.ResolveMaximumAgeDays(configuredMaxAge);
+                    var rates = await _db.ExchangeRates.Where(rate => rate.CompanyId == companyId &&
+                        rate.RateDate <= order.OrderDate.Date &&
+                        rate.RateDate >= order.OrderDate.Date.AddDays(-maxAgeDays) &&
+                        rate.Rate > 0m &&
+                        ((rate.FromCurrency.ToUpper() == invoiceCurrency.ToUpper() &&
+                          rate.ToCurrency.ToUpper() == functionalCurrency) ||
+                         (rate.FromCurrency.ToUpper() == functionalCurrency &&
+                          rate.ToCurrency.ToUpper() == invoiceCurrency.ToUpper())))
+                        .ToListAsync(token);
+                    var selectedRate = ExchangeRateResolver.SelectEffectiveRate(
+                        rates.Where(rate => rate.FromCurrency.Equals(invoiceCurrency, StringComparison.OrdinalIgnoreCase)),
+                        rates.Where(rate => rate.FromCurrency.Equals(functionalCurrency, StringComparison.OrdinalIgnoreCase)),
+                        order.OrderDate.Date);
+                    if (selectedRate == null)
+                        throw new InvalidOperationException($"No approved exchange rate is configured from {invoiceCurrency} to {functionalCurrency} within {maxAgeDays} days of the invoice date.");
+                    fxRate = selectedRate.IsInverse ? 1m / selectedRate.Rate.Rate : selectedRate.Rate.Rate;
                 }
 
                 var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, order.OrderDate,
@@ -233,6 +256,7 @@ namespace ApexERP.Application.Services
 
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-resource-plan:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
@@ -261,6 +285,25 @@ namespace ApexERP.Application.Services
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
                     x.Id == warehouseId.Value && x.CompanyId == companyId && x.IsActive, token))
                     throw new InvalidOperationException("The resource warehouse is not active in this company.");
+
+                // Actuals are reconciled from employee timesheets, project stock issues or
+                // vendor receipts/returns. Those source records do not carry a resource-plan
+                // identifier, so overlapping plans for the same source identity would claim
+                // the same actual activity twice. Serialize on the project plan lock above and
+                // reject overlapping active/completed allocations until source-level splitting
+                // is explicitly supported.
+                var overlappingResourcePlan = await _db.ProjectResourcePlans.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId &&
+                    (x.Status == "Draft" || x.Status == "Approved" || x.Status == "Completed") &&
+                    (!endDate.HasValue || x.StartDate.Date <= endDate.Value.Date) &&
+                    (!x.EndDate.HasValue || x.EndDate.Value.Date >= startDate.Date) &&
+                    ((normalizedType == "Employee" && x.ResourceType == "Employee" && x.EmployeeId == employeeId) ||
+                     (normalizedType == "InventoryItem" && x.ResourceType == "InventoryItem" &&
+                        x.InventoryItemId == inventoryItemId && x.WarehouseId == warehouseId) ||
+                     (normalizedType == "Vendor" && x.ResourceType == "Vendor" &&
+                        x.VendorId == vendorId && x.WarehouseId == warehouseId)), token);
+                if (overlappingResourcePlan)
+                    throw new InvalidOperationException("This employee, inventory item/warehouse or vendor/warehouse already has a resource plan whose delivery dates overlap; split source activity by non-overlapping periods so actuals cannot be claimed twice.");
 
                 var existingPlans = await _db.ProjectResourcePlans.Where(x =>
                     x.CompanyId == companyId && x.ProjectId == projectId &&
@@ -379,6 +422,19 @@ namespace ApexERP.Application.Services
                         join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
                         join po in _db.PurchaseOrders on receipt.PurchaseOrderId equals po.Id
                         where receipt.CompanyId == companyId && po.CompanyId == companyId &&
+                            line.InventoryMovementId.HasValue &&
+                            _db.InventoryMovements.Any(m => m.CompanyId == companyId &&
+                                m.Id == line.InventoryMovementId.Value &&
+                                m.InventoryItemId == line.InventoryItemId &&
+                                m.WarehouseId == receipt.WarehouseId &&
+                                m.MovementType == MovementType.GRN && m.Reference == receipt.GrnNo &&
+                                m.MovementDate.Date == receipt.ReceiptDate.Date &&
+                                m.Quantity == line.QuantityReceived && m.UnitCost == line.UnitCost &&
+                                m.JournalEntryId.HasValue &&
+                                _db.JournalEntries.Any(j => j.CompanyId == companyId &&
+                                    j.Id == m.JournalEntryId.Value && j.Source == JournalSource.Inventory &&
+                                    j.Reference == receipt.GrnNo && j.EntryDate.Date == receipt.ReceiptDate.Date &&
+                                    j.Status == JournalStatus.Posted)) &&
                             po.ProjectId == project.Id && po.VendorId == plan.VendorId &&
                             receipt.WarehouseId == plan.WarehouseId &&
                             receipt.ReceiptDate >= plan.StartDate &&
@@ -386,11 +442,26 @@ namespace ApexERP.Application.Services
                         select new { line.QuantityReceived, line.UnitCost }).ToListAsync(token);
                     var returned = await (from line in _db.SupplierReturnLines
                         join supplierReturn in _db.SupplierReturns on line.SupplierReturnId equals supplierReturn.Id
-                        join po in _db.PurchaseOrders on supplierReturn.PurchaseOrderId equals po.Id
+                        join receiptLine in _db.GoodsReceiptLines on line.GoodsReceiptLineId equals receiptLine.Id
                         join receipt in _db.GoodsReceipts on supplierReturn.GoodsReceiptId equals receipt.Id
+                        join po in _db.PurchaseOrders on supplierReturn.PurchaseOrderId equals po.Id
                         where line.CompanyId == companyId && supplierReturn.CompanyId == companyId &&
+                            receiptLine.GoodsReceiptId == receipt.Id &&
+                            receiptLine.InventoryMovementId.HasValue &&
+                            _db.InventoryMovements.Any(m => m.CompanyId == companyId &&
+                                m.Id == receiptLine.InventoryMovementId.Value &&
+                                m.InventoryItemId == receiptLine.InventoryItemId &&
+                                m.MovementType == MovementType.GRN && m.Reference == receipt.GrnNo &&
+                                m.MovementDate.Date == receipt.ReceiptDate.Date &&
+                                m.Quantity == receiptLine.QuantityReceived && m.UnitCost == receiptLine.UnitCost &&
+                                m.JournalEntryId.HasValue &&
+                                _db.JournalEntries.Any(j => j.CompanyId == companyId &&
+                                    j.Id == m.JournalEntryId.Value && j.Source == JournalSource.Inventory &&
+                                    j.Reference == receipt.GrnNo && j.EntryDate.Date == receipt.ReceiptDate.Date &&
+                                    j.Status == JournalStatus.Posted)) &&
                             po.CompanyId == companyId && receipt.CompanyId == companyId &&
-                            supplierReturn.Status == "Posted" && po.ProjectId == project.Id &&
+                            supplierReturn.Status == "Posted" &&
+                            po.ProjectId == project.Id &&
                             po.VendorId == plan.VendorId && receipt.WarehouseId == plan.WarehouseId &&
                             supplierReturn.ReturnDate >= plan.StartDate &&
                             (!plan.EndDate.HasValue || supplierReturn.ReturnDate <= plan.EndDate.Value)
@@ -436,16 +507,23 @@ namespace ApexERP.Application.Services
         }
 
         public async Task<ProjectMilestone> CreateMilestoneAsync(Guid companyId, Guid projectId,
-            string name, string? description, DateTime dueDate, decimal amount, string currency,
+            string name, string? description, DateTime dueDate, decimal amount, string? currency,
             decimal exchangeRate, Guid revenueAccountId, Guid arControlAccountId,
             Guid vatControlAccountId, Guid vatOutputAccountId, Guid? taxCodeId,
             Guid preparedBy, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(name) || dueDate == default || amount <= 0m ||
-                string.IsNullOrWhiteSpace(currency) || exchangeRate <= 0m || preparedBy == Guid.Empty)
-                throw new InvalidOperationException("A milestone name, due date, positive amount, currency, exchange rate and preparer are required.");
+                exchangeRate <= 0m || preparedBy == Guid.Empty)
+                throw new InvalidOperationException("A milestone name, due date, positive amount, exchange rate and preparer are required; currency defaults to the company functional currency.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var companyCurrency = await _db.Companies.Where(c => c.Id == companyId)
+                    .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                currency = (string.IsNullOrWhiteSpace(currency) ? companyCurrency : currency)?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(currency) || currency.Length != 3 ||
+                    currency.Any(ch => ch < 'A' || ch > 'Z'))
+                    throw new InvalidOperationException("Project milestone currency must be a valid company functional or explicitly selected ISO currency.");
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-milestone:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
@@ -614,26 +692,104 @@ namespace ApexERP.Application.Services
                     x.ReversalOfId == null, token))
                     throw new InvalidOperationException("The linked milestone invoice does not have a valid posted AR journal.");
                 if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                    x.Status == JournalStatus.Posted &&
                     (x.ReversalOfId == invoice.JournalEntryId || x.ReversalOfId == creditNote.JournalEntryId), token))
                     throw new InvalidOperationException("A reversed invoice or credit journal cannot support milestone credit linkage.");
-                var vatCreditAmount = invoice.VatAmount > 0m && invoice.Total > 0m
-                    ? Math.Round(creditNote.Amount * invoice.VatAmount / invoice.Total, 2, MidpointRounding.ToEven)
-                    : 0m;
-                var netCreditAmount = Math.Round(creditNote.Amount - vatCreditAmount, 6);
-                var alreadyCreditedOnBilling = await _db.ProjectMilestoneCredits.Where(x =>
-                    x.CompanyId == companyId && x.ProjectMilestoneBillingId == billing.Id)
-                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
-                if (creditNote.Amount <= 0m || netCreditAmount <= 0m ||
-                    netCreditAmount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
-                    throw new InvalidOperationException("The net revenue portion of the credit note cannot exceed the uncredited value of its specific milestone invoice.");
                 var creditJournalId = creditNote.JournalEntryId ??
                     throw new InvalidOperationException("The credit note does not have a linked posted AR journal.");
-                var journal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
+                var journal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                     x.Id == creditJournalId && x.CompanyId == companyId &&
                     x.Status == JournalStatus.Posted && x.Source == JournalSource.AR &&
                     x.Reference == creditNote.CreditNoteNo && x.ReversalOfId == null, token)
                     ?? throw new InvalidOperationException("The credit note does not have a valid posted AR journal.");
+                var journalLines = journal.Lines.ToList();
+                if (journalLines.Count == 0 || journalLines.Any(x =>
+                    x.Debit < 0m || x.Credit < 0m || (x.Debit > 0m && x.Credit > 0m) ||
+                    !string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    Math.Abs(x.ExchangeRate - invoice.ExchangeRate) > 0.0000001m))
+                    throw new InvalidOperationException("The credit-note journal has missing, invalid or foreign-currency posting lines.");
+
+                if (!creditNote.ArControlAccountId.HasValue)
+                    throw new InvalidOperationException("The credit note must retain its exact AR control account.");
+                if (invoice.VatAmount > 0m &&
+                    (!invoice.VatOutputAccountId.HasValue ||
+                     creditNote.VatOutputAccountId != invoice.VatOutputAccountId))
+                    throw new InvalidOperationException("A VAT-bearing milestone invoice requires the exact VAT output account from its posted source.");
+                var expectedDebits = new Dictionary<Guid, decimal>();
+                decimal netCreditAmount;
+                decimal vatCreditAmount;
+                var sourceCreditLines = await _db.ArCreditNoteLines.Where(x =>
+                    x.CompanyId == companyId && x.ArCreditNoteId == creditNote.Id).ToListAsync(token);
+                if (creditNote.CustomerReturnId.HasValue)
+                {
+                    if (sourceCreditLines.Count == 0 ||
+                        sourceCreditLines.Any(x => x.Quantity <= 0m || x.NetAmount < 0m ||
+                            x.VatAmount < 0m || Math.Abs(x.TotalAmount - x.NetAmount - x.VatAmount) > 0.01m) ||
+                        Math.Abs(sourceCreditLines.Sum(x => x.TotalAmount) - creditNote.Amount) > 0.01m)
+                        throw new InvalidOperationException("The return-linked credit-note lines do not reconcile to the posted credit-note header.");
+                    var sourceInvoiceLineIds = sourceCreditLines.Select(x => x.ArInvoiceLineId).Distinct().ToArray();
+                    var sourceInvoiceLines = await _db.ArInvoiceLines.Where(x =>
+                        sourceInvoiceLineIds.Contains(x.Id) && x.ArInvoiceId == invoice.Id)
+                        .ToDictionaryAsync(x => x.Id, token);
+                    if (sourceInvoiceLines.Count != sourceInvoiceLineIds.Length)
+                        throw new InvalidOperationException("A source invoice line for the return-linked credit note is missing.");
+                    foreach (var group in sourceCreditLines.GroupBy(x => sourceInvoiceLines[x.ArInvoiceLineId].GlAccountId))
+                        expectedDebits[group.Key] = group.Sum(x => x.NetAmount);
+                    netCreditAmount = sourceCreditLines.Sum(x => x.NetAmount);
+                    vatCreditAmount = sourceCreditLines.Sum(x => x.VatAmount);
+                    if (vatCreditAmount > 0m &&
+                        (!creditNote.VatOutputAccountId.HasValue ||
+                         creditNote.VatOutputAccountId != invoice.VatOutputAccountId))
+                        throw new InvalidOperationException("The return credit VAT account must match the original posted invoice.");
+                }
+                else
+                {
+                    if (!creditNote.RevenueReversalAccountId.HasValue ||
+                        creditNote.RevenueReversalAccountId == creditNote.ArControlAccountId ||
+                        creditNote.RevenueReversalAccountId == creditNote.VatOutputAccountId ||
+                        creditNote.ArControlAccountId == creditNote.VatOutputAccountId)
+                        throw new InvalidOperationException("The aggregate credit note must retain distinct revenue, VAT and AR control accounts.");
+                    netCreditAmount = journalLines.Where(x =>
+                        x.GlAccountId == creditNote.RevenueReversalAccountId.Value && x.Debit > 0m)
+                        .Sum(x => x.Debit);
+                    vatCreditAmount = creditNote.VatOutputAccountId.HasValue
+                        ? journalLines.Where(x => x.GlAccountId == creditNote.VatOutputAccountId.Value && x.Debit > 0m)
+                            .Sum(x => x.Debit)
+                        : 0m;
+                    expectedDebits[creditNote.RevenueReversalAccountId.Value] = netCreditAmount;
+                }
+
+                if (netCreditAmount <= 0m || vatCreditAmount < 0m ||
+                    Math.Abs(netCreditAmount + vatCreditAmount - creditNote.Amount) > 0.01m)
+                    throw new InvalidOperationException("The posted credit-note revenue and VAT legs do not reconcile to its gross header amount.");
+                if (vatCreditAmount > 0m)
+                {
+                    if (!creditNote.VatOutputAccountId.HasValue)
+                        throw new InvalidOperationException("The posted credit note requires its exact VAT output account.");
+                    expectedDebits[creditNote.VatOutputAccountId.Value] =
+                        expectedDebits.GetValueOrDefault(creditNote.VatOutputAccountId.Value) + vatCreditAmount;
+                }
+
+                var expectedCredits = new Dictionary<Guid, decimal>
+                {
+                    [creditNote.ArControlAccountId.Value] = creditNote.Amount
+                };
+                var actualDebits = journalLines.Where(x => x.Debit > 0m)
+                    .GroupBy(x => x.GlAccountId).ToDictionary(x => x.Key, x => x.Sum(y => y.Debit));
+                var actualCredits = journalLines.Where(x => x.Credit > 0m)
+                    .GroupBy(x => x.GlAccountId).ToDictionary(x => x.Key, x => x.Sum(y => y.Credit));
+                bool AmountsMatch(IReadOnlyDictionary<Guid, decimal> actual,
+                    IReadOnlyDictionary<Guid, decimal> expected) =>
+                    actual.Count == expected.Count && expected.All(x =>
+                        actual.TryGetValue(x.Key, out var amount) && Math.Abs(amount - x.Value) <= 0.01m);
+                if (!AmountsMatch(actualDebits, expectedDebits) ||
+                    !AmountsMatch(actualCredits, expectedCredits))
+                    throw new InvalidOperationException("The posted credit-note journal does not reconcile by exact revenue, VAT and AR control account to the credit-note header.");
+
+                var alreadyCreditedOnBilling = await _db.ProjectMilestoneCredits.Where(x =>
+                    x.CompanyId == companyId && x.ProjectMilestoneBillingId == billing.Id)
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (creditNote.Amount <= 0m || netCreditAmount > billing.Amount - alreadyCreditedOnBilling + 0.000001m)
+                    throw new InvalidOperationException("The net revenue portion of the credit note cannot exceed the uncredited value of its specific milestone invoice.");
                 var recordedCredits = await _db.ProjectMilestoneCredits.Where(x =>
                     x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
                     .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
@@ -673,6 +829,7 @@ namespace ApexERP.Application.Services
             var normalizedSource = sourceType.Trim();
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("project-closeout:" + companyId.ToString("N") + ":" + projectId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("project-cost-source:" + companyId.ToString("N") + ":" + normalizedSource + ":" + sourceId.ToString("N"), token);
                 var priorSourceJournals = await _db.ProjectCostJournals.Where(x =>
@@ -681,18 +838,26 @@ namespace ApexERP.Application.Services
                 foreach (var prior in priorSourceJournals)
                 {
                     if (prior.Status != "Reversed" || !prior.JournalEntryId.HasValue ||
-                        !prior.ReversalJournalEntryId.HasValue ||
-                        !await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                            x.Id == prior.JournalEntryId.Value && x.Status == JournalStatus.Reversed, token) ||
-                        !await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
-                            x.Id == prior.ReversalJournalEntryId.Value && x.Status == JournalStatus.Posted &&
-                            x.ReversalOfId == prior.JournalEntryId.Value, token))
-                        throw new InvalidOperationException("This source already has an active or unreconciled project-cost journal; a replacement is allowed only after the original journal has been reversed and its reversal evidence is posted.");
+                        !prior.ReversalJournalEntryId.HasValue)
+                        throw new InvalidOperationException("This source already has an active or unreconciled project-cost journal.");
+                    var original = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == prior.JournalEntryId.Value, token);
+                    var reversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                        .Where(x => x.CompanyId == companyId && x.ReversalOfId == prior.JournalEntryId.Value)
+                        .ToListAsync(token);
+                    if (original == null ||
+                        !ReconciliationService.IsExactProjectCostJournalSource(prior, original, JournalStatus.Reversed) ||
+                        reversals.Count != 1 || reversals[0].Id != prior.ReversalJournalEntryId.Value ||
+                        !ReconciliationService.JournalReversesExactly(original, reversals[0]))
+                        throw new InvalidOperationException("A replacement project-cost journal requires exactly one posted, dimension-preserving reversal of the original.");
                 }
                 var project = await _db.Projects.FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found in this company.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("Project costs cannot be prepared for a closed project.");
+                if (project.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                    x.Id == project.GrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
+                    throw new InvalidOperationException("The project's linked grant must remain active before project costs can be prepared.");
                 if (normalizedSource == "InventoryMovement")
                 {
                     var movement = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
@@ -712,8 +877,9 @@ namespace ApexERP.Application.Services
                         ? await _db.PurchaseOrders.FirstOrDefaultAsync(x => x.Id == invoice.PurchaseOrderId.Value &&
                             x.CompanyId == companyId && x.ProjectId == projectId, token)
                         : null;
-                    if (linkedPo == null || Math.Abs(invoice.Total - amount) > 0.01m)
-                        throw new InvalidOperationException("The AP invoice must belong to a purchase order for this project and match its posted amount.");
+                    if (linkedPo == null || invoice.ProjectId != projectId ||
+                        invoice.GrantId != project.GrantId || Math.Abs(invoice.Total - amount) > 0.01m)
+                        throw new InvalidOperationException("The AP invoice must belong to this project, retain its linked grant dimension and match its posted amount.");
                     await _db.AcquireTransactionLockAsync("project-vendor-cost:" + companyId.ToString("N") + ":" +
                         projectId.ToString("N") + ":" + linkedPo.VendorId.ToString("N"), token);
                     var vendorPlanIds = await _db.ProjectResourcePlans.Where(x =>
@@ -738,6 +904,11 @@ namespace ApexERP.Application.Services
                         .OrderByDescending(x => x.StartDate).FirstOrDefaultAsync(token);
                     if (plan == null || Math.Abs(timesheet.Hours * plan.PlannedUnitCost - amount) > 0.01m)
                         throw new InvalidOperationException("Timesheet cost must match an approved employee resource plan rate for the timesheet date.");
+                    var labourAllocationReference = "PROJECT-LABOUR-" + timesheet.Id.ToString("N");
+                    if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                        x.Source == JournalSource.Payroll && x.Reference == labourAllocationReference &&
+                        x.Status == JournalStatus.Posted && !x.ReversalOfId.HasValue, token))
+                        throw new InvalidOperationException("This timesheet already has an active payroll-to-WIP allocation; a separate project-cost journal would double-count its labour.");
                 }
                 else if (normalizedSource == "ResourcePlan")
                 {
@@ -787,6 +958,7 @@ namespace ApexERP.Application.Services
             if (postedBy == Guid.Empty) throw new InvalidOperationException("A posting user is required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var record = await _db.ProjectCostJournals.FirstOrDefaultAsync(x =>
                     x.Id == costJournalId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project cost journal not found.");
@@ -806,6 +978,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Project not found.");
                 if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("Project costs cannot be posted after project closure.");
+                if (project.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                    x.Id == project.GrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active, token))
+                    throw new InvalidOperationException("The project's linked grant must remain active before project costs can be posted.");
                 if (record.SourceType == "InventoryMovement")
                 {
                     var source = await _db.InventoryMovements.FirstOrDefaultAsync(x =>
@@ -823,8 +998,9 @@ namespace ApexERP.Application.Services
                         ? await _db.PurchaseOrders.FirstOrDefaultAsync(x => x.Id == source.PurchaseOrderId.Value &&
                             x.CompanyId == companyId && x.ProjectId == project.Id, token)
                         : null;
-                    if (source == null || linkedPo == null || Math.Abs(source.Total - record.Amount) > 0.01m)
-                        throw new InvalidOperationException("The project AP invoice source changed after cost-journal preparation.");
+                    if (source == null || linkedPo == null || source.ProjectId != project.Id ||
+                        source.GrantId != project.GrantId || Math.Abs(source.Total - record.Amount) > 0.01m)
+                        throw new InvalidOperationException("The project AP invoice source or its linked grant dimension changed after cost-journal preparation.");
                     await _db.AcquireTransactionLockAsync("project-vendor-cost:" + companyId.ToString("N") + ":" +
                         project.Id.ToString("N") + ":" + linkedPo.VendorId.ToString("N"), token);
                     var vendorPlanIds = await _db.ProjectResourcePlans.Where(x =>
@@ -842,6 +1018,11 @@ namespace ApexERP.Application.Services
                     var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
                         x.Id == record.SourceId && x.CompanyId == companyId && x.ProjectId == project.Id && x.IsApproved, token)
                         ?? throw new InvalidOperationException("The project timesheet source is no longer approved.");
+                    var labourAllocationReference = "PROJECT-LABOUR-" + timesheet.Id.ToString("N");
+                    if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                        x.Source == JournalSource.Payroll && x.Reference == labourAllocationReference &&
+                        x.Status == JournalStatus.Posted && !x.ReversalOfId.HasValue, token))
+                        throw new InvalidOperationException("An active payroll-to-WIP allocation already represents this timesheet; duplicate project-cost posting is blocked.");
                     var ratePlan = await _db.ProjectResourcePlans.Where(x =>
                         x.CompanyId == companyId && x.ProjectId == project.Id && x.EmployeeId == timesheet.EmployeeId &&
                         (x.Status == "Approved" || x.Status == "Completed") && x.StartDate <= timesheet.Date &&
@@ -877,9 +1058,11 @@ namespace ApexERP.Application.Services
                     new[]
                     {
                         new GlLineRequest(record.DebitAccountId, record.Amount, 0m, company.FunctionalCurrency,
-                            1m, project.CostCentreId, "Project cost debit", ProjectId: project.Id),
+                            1m, project.CostCentreId, "Project cost debit", GrantId: project.GrantId,
+                            ProjectId: project.Id),
                         new GlLineRequest(record.CreditAccountId, 0m, record.Amount, company.FunctionalCurrency,
-                            1m, project.CostCentreId, "Project cost credit", ProjectId: project.Id)
+                            1m, project.CostCentreId, "Project cost credit", GrantId: project.GrantId,
+                            ProjectId: project.Id)
                     }, token);
                 record.JournalEntryId = journal.Id;
                 record.Status = "Posted";
@@ -899,6 +1082,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A reversal date, reason and authenticated reversing user are required.");
             return await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var record = await _db.ProjectCostJournals.FirstOrDefaultAsync(x =>
                     x.Id == costJournalId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project cost journal not found.");
@@ -1007,8 +1191,24 @@ namespace ApexERP.Application.Services
                 if (closeout.Status != "Approved" || closeout.PreparedBy == closedBy || closeout.ApprovedBy == closedBy)
                     throw new InvalidOperationException("Only an approved closeout may be closed by a third, independent user.");
                 var evidence = await BuildProjectCloseoutEvidenceAsync(companyId, closeout.ProjectId, token);
-                if (evidence.BlockerCount > 0)
-                    throw new InvalidOperationException("Project closeout blockers reappeared after approval; refresh the closeout evidence and resolve them before closing.");
+                // Approval applies to the exact evidence reviewed, not merely to a zero-blocker count.
+                // Invalidate it durably so the batch can be reviewed and approved again.
+                if (evidence.BlockerCount > 0 || !SameCloseoutEvidence(closeout.EvidenceJson, evidence.Json))
+                {
+                    closeout.Status = evidence.BlockerCount > 0 ? "Blocked" : "Draft";
+                    closeout.ApprovedBy = null;
+                    closeout.ApprovedAt = null;
+                    closeout.OpenTaskCount = evidence.OpenTaskCount;
+                    closeout.UnapprovedTimesheetCount = evidence.UnapprovedTimesheetCount;
+                    closeout.OpenResourcePlanCount = evidence.OpenResourcePlanCount;
+                    closeout.UnbilledMilestoneCount = evidence.UnbilledMilestoneCount;
+                    closeout.UnreconciledCostCount = evidence.UnreconciledCostCount;
+                    closeout.TotalActualCost = evidence.TotalActualCost;
+                    closeout.TotalBilled = evidence.TotalBilled;
+                    closeout.EvidenceJson = evidence.Json;
+                    await _db.SaveChangesAsync(token);
+                    return closeout;
+                }
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.Id == closeout.ProjectId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Project not found.");
@@ -1028,6 +1228,33 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return closeout;
             }, ct);
+        }
+
+        // Evidence collections are sets; database enumeration order and generation time
+        // must not invalidate an otherwise unchanged approval.
+        private static bool SameCloseoutEvidence(string? approved, string current)
+        {
+            if (string.IsNullOrWhiteSpace(approved)) return false;
+            try
+            {
+                var a = System.Text.Json.Nodes.JsonNode.Parse(approved) as System.Text.Json.Nodes.JsonObject;
+                var b = System.Text.Json.Nodes.JsonNode.Parse(current) as System.Text.Json.Nodes.JsonObject;
+                if (a == null || b == null) return false;
+                a.Remove("GeneratedAt");
+                b.Remove("GeneratedAt");
+                return CanonicalEvidence(a) == CanonicalEvidence(b);
+            }
+            catch (System.Text.Json.JsonException) { return false; }
+        }
+
+        private static string CanonicalEvidence(System.Text.Json.Nodes.JsonNode? node)
+        {
+            if (node is System.Text.Json.Nodes.JsonObject obj)
+                return "{" + string.Join(",", obj.OrderBy(x => x.Key, StringComparer.Ordinal)
+                    .Select(x => System.Text.Json.JsonSerializer.Serialize(x.Key) + ":" + CanonicalEvidence(x.Value))) + "}";
+            if (node is System.Text.Json.Nodes.JsonArray arr)
+                return "[" + string.Join(",", arr.Select(CanonicalEvidence).OrderBy(x => x, StringComparer.Ordinal)) + "]";
+            return node?.ToJsonString() ?? "null";
         }
 
         private async Task<(int OpenTaskCount, int UnapprovedTimesheetCount, int OpenResourcePlanCount,
@@ -1056,14 +1283,15 @@ namespace ApexERP.Application.Services
             var billingInvoiceIds = milestoneBillings.Select(x => x.InvoiceId).Distinct().ToArray();
             var billingInvoices = await _db.ArInvoices.Where(x => x.CompanyId == companyId &&
                 billingInvoiceIds.Contains(x.Id)).Select(x => new
-                { x.Id, x.InvoiceNo, x.Subtotal, x.JournalEntryId, x.Status }).ToListAsync(ct);
+                { x.Id, x.InvoiceNo, x.Subtotal, x.JournalEntryId, x.Status, x.Currency, x.ExchangeRate,
+                    x.VatAmount, x.VatOutputAccountId }).ToListAsync(ct);
             var billingJournalIds = billingInvoices.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).ToArray();
             var validBillingJournals = (await _db.JournalEntries.Where(x =>
                 x.CompanyId == companyId && billingJournalIds.Contains(x.Id) &&
                 x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
                 !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
-                    reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
+                    reversal.ReversalOfId == x.Id))
                 .Select(x => new { x.Id, x.Reference }).ToListAsync(ct)).ToDictionary(x => x.Id);
             var invalidBillings = milestoneBillings.Where(b =>
             {
@@ -1088,15 +1316,16 @@ namespace ApexERP.Application.Services
             var creditIds = milestoneCredits.Select(x => x.CreditNoteId).Distinct().ToArray();
             var creditNotes = await _db.ArCreditNotes.Where(x => x.CompanyId == companyId &&
                 creditIds.Contains(x.Id)).Select(x => new { x.Id, x.ArInvoiceId, x.Status,
-                    x.JournalEntryId, x.CreditNoteNo, x.Amount }).ToListAsync(ct);
+                    x.JournalEntryId, x.CreditNoteNo, x.Amount, x.ArControlAccountId,
+                    x.VatOutputAccountId }).ToListAsync(ct);
             var creditJournalIds = creditNotes.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value).ToArray();
-            var validCreditJournals = (await _db.JournalEntries.Where(x =>
+            var validCreditJournals = (await _db.JournalEntries.Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && creditJournalIds.Contains(x.Id) &&
                 x.Status == JournalStatus.Posted && x.Source == JournalSource.AR && x.ReversalOfId == null &&
                 !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
-                    reversal.ReversalOfId == x.Id && reversal.Status == JournalStatus.Posted))
-                .Select(x => new { x.Id, x.Reference }).ToListAsync(ct)).ToDictionary(x => x.Id);
+                    reversal.ReversalOfId == x.Id))
+                .ToListAsync(ct)).ToDictionary(x => x.Id);
             var invalidCredits = milestoneCredits.Where(c =>
             {
                 var note = creditNotes.FirstOrDefault(x => x.Id == c.CreditNoteId);
@@ -1105,11 +1334,41 @@ namespace ApexERP.Application.Services
                 if (note == null || billing == null || invoice == null ||
                     billing.ProjectMilestoneId != c.ProjectMilestoneId || billing.InvoiceId != c.InvoiceId ||
                     note.ArInvoiceId != c.InvoiceId || note.Status != "Posted" ||
-                    !note.JournalEntryId.HasValue || !validCreditJournals.TryGetValue(note.JournalEntryId.Value, out var journal) ||
-                    journal.Reference != note.CreditNoteNo)
+                    !note.JournalEntryId.HasValue ||
+                    !validCreditJournals.TryGetValue(note.JournalEntryId.Value, out var journal) ||
+                    journal.Reference != note.CreditNoteNo || !note.ArControlAccountId.HasValue ||
+                    (invoice.VatAmount > 0m && (!invoice.VatOutputAccountId.HasValue ||
+                        note.VatOutputAccountId != invoice.VatOutputAccountId)) ||
+                    journal.Lines.Count == 0 || journal.Lines.Any(line =>
+                        line.Debit < 0m || line.Credit < 0m || (line.Debit > 0m && line.Credit > 0m) ||
+                        !string.Equals(line.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        Math.Abs(line.ExchangeRate - invoice.ExchangeRate) > 0.0000001m))
                     return true;
-                return c.Amount <= 0m || c.Amount > note.Amount + 0.01m;
-            }).Select(x => x.Id).ToList();
+
+                var journalNetRevenue = journal.Lines.Where(line => line.Debit > 0m &&
+                    (!note.VatOutputAccountId.HasValue || line.GlAccountId != note.VatOutputAccountId.Value))
+                    .Sum(line => line.Debit);
+                var journalVat = note.VatOutputAccountId.HasValue
+                    ? journal.Lines.Where(line => line.GlAccountId == note.VatOutputAccountId.Value && line.Debit > 0m)
+                        .Sum(line => line.Debit)
+                    : 0m;
+                var journalArCredit = journal.Lines.Where(line =>
+                    line.GlAccountId == note.ArControlAccountId.Value && line.Credit > 0m)
+                    .Sum(line => line.Credit);
+                var journalDebitTotal = journal.Lines.Sum(line => line.Debit);
+                var journalCreditTotal = journal.Lines.Sum(line => line.Credit);
+                var unexpectedCredit = journal.Lines.Any(line => line.Credit > 0m &&
+                    line.GlAccountId != note.ArControlAccountId.Value);
+                var unexpectedArDebit = journal.Lines.Any(line => line.Debit > 0m &&
+                    line.GlAccountId == note.ArControlAccountId.Value);
+                return c.Amount <= 0m || note.Amount <= 0m ||
+                    Math.Abs(c.Amount - journalNetRevenue) > 0.01m ||
+                    Math.Abs(journalNetRevenue + journalVat - note.Amount) > 0.01m ||
+                    (invoice.VatAmount <= 0m && journalVat > 0m) ||
+                    Math.Abs(journalArCredit - note.Amount) > 0.01m ||
+                    Math.Abs(journalDebitTotal - journalCreditTotal) > 0.01m ||
+                    unexpectedCredit || unexpectedArDebit;
+            }).Select(x => new { CreditLinkId = x.Id, CreditNoteId = x.CreditNoteId }).ToList();
             var inconsistentCreditTotals = await _db.ProjectMilestones.Where(x =>
                 x.CompanyId == companyId && x.ProjectId == projectId)
                 .Select(x => new { x.Id, x.CreditedAmount }).ToListAsync(ct);
@@ -1127,8 +1386,7 @@ namespace ApexERP.Application.Services
                 : (await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
                     linkedJournalIds.Contains(x.Id) && x.Status == JournalStatus.Posted &&
                     x.ReversalOfId == null && !_db.JournalEntries.Any(reversal =>
-                        reversal.CompanyId == x.CompanyId && reversal.ReversalOfId == x.Id &&
-                        reversal.Status == JournalStatus.Posted))
+                        reversal.CompanyId == x.CompanyId && reversal.ReversalOfId == x.Id))
                     .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
             var reversalIds = projectCostJournals.Where(x => x.ReversalJournalEntryId.HasValue)
                 .Select(x => x.ReversalJournalEntryId!.Value).Distinct().ToList();
@@ -1141,6 +1399,43 @@ namespace ApexERP.Application.Services
                     .Where(x => projectCostJournals.Any(p => p.Status == "Reversed" &&
                         p.JournalEntryId == x.ReversalOfId && p.ReversalJournalEntryId == x.Id))
                     .Select(x => x.Id).ToHashSet();
+            // Closeout must use the same source-journal checks as reconciliation for every
+            // supported source, not merely trust a posted status or a linked journal ID.
+            var costRecords = await _db.ProjectCostJournals.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.ProjectId == projectId)
+                .ToListAsync(ct);
+            var evidenceIds = costRecords.SelectMany(x => new[] { x.JournalEntryId, x.ReversalJournalEntryId })
+                .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+            var costEvidence = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && evidenceIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var originals = costRecords.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var postedReversals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    originals.Contains(x.ReversalOfId.Value))
+                .ToListAsync(ct);
+            foreach (var record in costRecords)
+            {
+                var expected = record.Status == "Reversed" ? JournalStatus.Reversed : JournalStatus.Posted;
+                var exact = record.JournalEntryId.HasValue &&
+                    costEvidence.TryGetValue(record.JournalEntryId.Value, out var original) &&
+                    ReconciliationService.IsExactProjectCostJournalSource(record, original, expected);
+                if (exact && record.Status == "Reversed")
+                {
+                    var reversals = postedReversals.Where(x => x.ReversalOfId == record.JournalEntryId).ToList();
+                    exact = record.ReversalJournalEntryId.HasValue && reversals.Count == 1 &&
+                        reversals[0].Id == record.ReversalJournalEntryId.Value &&
+                        ReconciliationService.JournalReversesExactly(costEvidence[record.JournalEntryId!.Value], reversals[0]);
+                }
+                else if (exact && record.Status == "Posted")
+                    exact = !postedReversals.Any(x => x.ReversalOfId == record.JournalEntryId);
+                if (!exact)
+                {
+                    if (record.JournalEntryId.HasValue) verifiedPostedJournalIds.Remove(record.JournalEntryId.Value);
+                    if (record.ReversalJournalEntryId.HasValue) verifiedReversalIds.Remove(record.ReversalJournalEntryId.Value);
+                }
+            }
             var unreconciledCostJournals = projectCostJournals
                 .Where(x => x.Status == "Reversed"
                     ? !x.JournalEntryId.HasValue || !x.ReversalJournalEntryId.HasValue ||
@@ -1205,10 +1500,20 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.ProjectId == projectId && x.EmployeeId == plan.EmployeeId &&
                     x.IsApproved && x.Date >= plan.StartDate && (!plan.EndDate.HasValue || x.Date <= plan.EndDate.Value))
                     .Select(x => x.Id).ToListAsync(ct);
+                var planTimesheets = await _db.Timesheets.Where(x =>
+                    x.CompanyId == companyId && x.ProjectId == projectId && x.EmployeeId == plan.EmployeeId &&
+                    x.IsApproved && x.Date >= plan.StartDate &&
+                    (!plan.EndDate.HasValue || x.Date <= plan.EndDate.Value))
+                    .Select(x => new { x.Id, x.Hours }).ToListAsync(ct);
                 var timesheetCost = postedSources.Where(x => x.SourceType == "Timesheet" &&
                     planTimesheetIds.Contains(x.SourceId)).Sum(x => x.Amount);
+                var approvedHours = planTimesheets.Sum(x => x.Hours);
+                var evidencedCost = Math.Round(approvedHours * plan.PlannedUnitCost, 2,
+                    MidpointRounding.AwayFromZero);
                 if (planTimesheetIds.Count == 0 || planTimesheetIds.Any(x => !postedTimesheetIds.Contains(x)) ||
-                    Math.Abs(timesheetCost - plan.ActualCost) > 0.01m)
+                    Math.Abs(timesheetCost - plan.ActualCost) > 0.01m ||
+                    Math.Abs(approvedHours - plan.ActualQuantity) > 0.000001m ||
+                    Math.Abs(evidencedCost - plan.ActualCost) > 0.01m)
                     unjournaledResourcePlans.Add(plan.Id);
             }
             var unjournaledMovements = await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
@@ -1245,6 +1550,16 @@ namespace ApexERP.Application.Services
             var payload = new
             {
                 ProjectId = projectId, GeneratedAt = DateTime.UtcNow,
+                Project = await _db.Projects.Where(x => x.CompanyId == companyId && x.Id == projectId)
+                    .Select(x => new { x.Id, x.Budget, x.StartDate, x.EndDate }).SingleAsync(ct),
+                MilestoneBillings = milestoneBillings,
+                BillingInvoices = billingInvoices,
+                MilestoneCredits = milestoneCredits,
+                CreditNotes = creditNotes,
+                CostJournals = projectCostJournals,
+                CompletedResourcePlans = completedPlans.Select(x => new { x.Id, x.ProjectId, x.ResourceType, x.ResourceName, x.EmployeeId, x.InventoryItemId, x.WarehouseId, x.VendorId, x.UnitOfMeasure, x.PlannedQuantity, x.PlannedUnitCost, x.ActualQuantity, x.ActualCost, x.StartDate, x.EndDate, x.Status, x.PreparedBy, x.ApprovedBy, x.ApprovedAt, x.CompletedBy, x.CompletedAt, x.Notes }),
+                Milestones = billedMilestones,
+                CreditTotals = inconsistentCreditTotals,
                 OpenTasks = openTasks, UnapprovedTimesheets = unapprovedTimesheets,
                 OpenResourcePlans = openPlans, UnbilledMilestones = unbilledMilestones,
                 UnreconciledCostJournals = unreconciledCostJournals,
@@ -1462,11 +1777,18 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == timesheetId, token)
                     ?? throw new InvalidOperationException("Timesheet not found in this company.");
                 await _db.AcquireTransactionLockAsync($"project-closeout:{companyId:N}:{timesheet.ProjectId:N}", token);
+                await _db.AcquireTransactionLockAsync(
+                    $"project-cost-source:{companyId:N}:Timesheet:{timesheetId:N}", token);
                 await _db.AcquireTransactionLockAsync($"project:timesheet-labour:{companyId:N}:{timesheetId:N}", token);
+                if (await _db.ProjectCostJournals.AnyAsync(x => x.CompanyId == companyId &&
+                    x.ProjectId == timesheet.ProjectId && x.SourceType == "Timesheet" &&
+                    x.SourceId == timesheetId && (x.Status == "Draft" || x.Status == "Posted"), token))
+                    throw new InvalidOperationException("This timesheet already has a project-cost journal; payroll WIP allocation would double-count the same labour source.");
                 await _db.Entry(timesheet).ReloadAsync(token);
                 if (!timesheet.IsApproved || !timesheet.ApprovedBy.HasValue)
                     throw new InvalidOperationException("Only independently approved timesheets can be allocated to payroll labour cost.");
@@ -1496,34 +1818,55 @@ namespace ApexERP.Application.Services
                     timesheet.Date.Date < project.StartDate.Date ||
                     (project.EndDate.HasValue && timesheet.Date.Date > project.EndDate.Value.Date))
                     throw new InvalidOperationException("The timesheet project must be active for the approved work date.");
-                if (payrollLine.ProjectId == project.Id)
-                    throw new InvalidOperationException("This payroll line is already attributed directly to the timesheet project; a second allocation would double-count its cost.");
+                if (payrollLine.ProjectId.HasValue)
+                    throw new InvalidOperationException(
+                        $"The payroll line is already attributed to project {payrollLine.ProjectId.Value}; it cannot be reallocated to project {project.Id}.");
+                if (payrollLine.GrantId.HasValue && payrollLine.GrantId != project.GrantId)
+                    throw new InvalidOperationException(
+                        "The payroll line's grant attribution does not match the project's linked grant; cross-grant labour reallocation is blocked.");
                 if (project.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
                     x.CompanyId == companyId && x.Id == project.GrantId.Value && x.Status == GrantStatus.Active, token))
                     throw new InvalidOperationException("The project grant must remain active before labour can be allocated.");
 
                 var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
                 var priorAllocationsForTimesheet = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && x.Reference == reference && x.ReversalOfId == null)
-                    .Select(x => new { x.Id, x.Status }).ToListAsync(token);
+                    .ToListAsync(token);
                 if (priorAllocationsForTimesheet.Any(x => x.Status != JournalStatus.Reversed))
                     throw new InvalidOperationException("This timesheet already has an active project labour allocation journal. Reverse it through the controlled GL reversal workflow before any correction.");
-                var reversedAllocationIds = priorAllocationsForTimesheet
-                    .Where(x => x.Status == JournalStatus.Reversed).Select(x => x.Id).ToArray();
+                var reversedAllocationIds = priorAllocationsForTimesheet.Select(x => x.Id).ToArray();
                 if (reversedAllocationIds.Length > 0)
                 {
-                    var verifiedReversalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    var priorReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                        .Include(x => x.Lines)
                         .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
-                            reversedAllocationIds.Contains(x.ReversalOfId.Value) && x.Status == JournalStatus.Posted)
-                        .Select(x => x.ReversalOfId!.Value).Distinct().ToListAsync(token);
-                    if (verifiedReversalIds.Count != reversedAllocationIds.Length)
-                        throw new InvalidOperationException("A prior project labour allocation is marked reversed without a current posted reversal journal; correction is blocked.");
+                            reversedAllocationIds.Contains(x.ReversalOfId.Value))
+                        .ToListAsync(token);
+
+
+                    foreach (var original in priorAllocationsForTimesheet)
+                    {
+                        var reversals = priorReversals.Where(x => x.ReversalOfId == original.Id).ToList();
+                        if (reversals.Count != 1 || !ReconciliationService.JournalReversesExactly(original, reversals[0]))
+                            throw new InvalidOperationException("A prior project labour allocation is marked reversed without exactly one posted, dimension-preserving equal-and-opposite reversal; correction is blocked.");
+                    }
                 }
 
                 var payrollJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == run.JournalEntryId.Value &&
-                    x.Source == JournalSource.Payroll && x.Status == JournalStatus.Posted, token)
+                    x.Source == JournalSource.Payroll && x.Status == JournalStatus.Posted &&
+                    !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                        reversal.ReversalOfId == x.Id), token)
                     ?? throw new InvalidOperationException("The payroll run's linked posted payroll journal is missing or invalid.");
+                if (payrollJournal.ReversalOfId.HasValue ||
+                    payrollJournal.EntryDate.Year != run.PeriodYear ||
+                    payrollJournal.EntryDate.Month != run.PeriodMonth ||
+                    payrollJournal.Reference != $"PAYROLL-{run.PeriodYear}{run.PeriodMonth:D2}-{run.Currency}" ||
+                    payrollJournal.Lines.Count < 2 ||
+                    payrollJournal.Lines.Sum(x => x.Debit) != payrollJournal.Lines.Sum(x => x.Credit) ||
+                    payrollJournal.Lines.Sum(x => x.BaseDebit) != payrollJournal.Lines.Sum(x => x.BaseCredit))
+                    throw new InvalidOperationException("The payroll source journal must be the balanced original for this payroll period and currency before project labour can be capitalised.");
                 var salaryExpenseLines = payrollJournal.Lines.Where(x =>
                     x.Narrative == "Gross salaries expense" && x.Debit > 0m).ToList();
                 var salaryAccountIds = salaryExpenseLines.Select(x => x.GlAccountId).Distinct().ToList();

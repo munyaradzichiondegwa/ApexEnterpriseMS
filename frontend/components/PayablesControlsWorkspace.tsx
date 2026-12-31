@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AccountSelect, SupplierSelect } from "@/components/Pickers";
 import { Badge, DataTable, Loading, Notice, PageHeader, Panel, Section, Tabs, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtMoney, today } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 
@@ -26,11 +27,13 @@ export function PayablesControlsWorkspace() {
   );
 }
 function Runs() {
+  const { user } = useAuth();
   const runs = useLoad<Row[]>("/ap/controls/payment-runs", []);
   const invoices = useLoad<Row[]>("/ap/invoices", []);
   const act = useAction();
   const [bank, setBank] = useState(""); const [apAcct, setApAcct] = useState(""); const [date, setDate] = useState(today());
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState("");
+  useEffect(() => { if (!currency && user?.functionalCurrency) setCurrency(user.functionalCurrency); }, [currency, user?.functionalCurrency]);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const openRunInvoiceIds = new Set(runs.data.filter((r) => r.status === "Draft" || r.status === "Authorised").flatMap((r) => (r.items ?? []).map((i: Row) => i.apInvoiceId)));
   const payable = invoices.data.filter((i) => i.outstanding > 0 && i.status !== "Draft" && i.status !== "Cancelled" && i.currency === currency && i.matchStatus !== "Discrepancy" && !openRunInvoiceIds.has(i.id) && Number(i.vatAmount || 0) === 0 && Number(i.whtAmount || 0) === 0);
@@ -50,7 +53,7 @@ function Runs() {
         </div>
         <DataTable caption="Payable invoices" rowKey={(r) => r.id} rows={payable} empty={`No eligible ${currency || "currency"} invoices. Invoices already in an open payment run are excluded.`} columns={[
           { header: "Invoice", cell: (r) => r.invoiceNo }, { header: "Supplier", cell: (r) => r.supplier?.name ?? "" }, { header: "Due", cell: (r) => fmtDate(r.dueDate) },
-          { header: "Outstanding", align: "right", cell: (r) => fmtMoney(r.outstanding) },
+          { header: "Outstanding", align: "right", cell: (r) => fmtMoney(r.outstanding, r.currency ?? user?.functionalCurrency) },
           { header: "Pay this amount", align: "right", cell: (r) => <input className="input min-w-28" type="number" min="0" max={r.outstanding} step="0.01" aria-label={`Payment amount for invoice ${r.invoiceNo}`} value={picked[r.id] ?? ""} onChange={(e) => setPicked({ ...picked, [r.id]: e.target.value })} /> },
           { header: "Match", cell: (r) => r.matchStatus }]} />
         <div className="flex items-center gap-4 mt-4">
@@ -64,7 +67,7 @@ function Runs() {
       <Section title="Payment runs">
         {runs.loading ? <Loading what="runs" /> : <DataTable caption="Payment runs" exportName="payment-runs" rowKey={(r) => r.id} rows={runs.data} columns={[
           { header: "Run", cell: (r) => r.runNo }, { header: "Date", cell: (r) => fmtDate(r.paymentDate), csv: (r) => fmtDate(r.paymentDate) }, { header: "Invoices", align: "right", cell: (r) => (r.items ?? []).length },
-          { header: "Total", align: "right", cell: (r) => fmtMoney(r.totalAmount), csv: (r) => r.totalAmount }, { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
+          { header: "Total", align: "right", cell: (r) => fmtMoney(r.totalAmount, r.currency ?? user?.functionalCurrency), csv: (r) => r.totalAmount }, { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
           { header: "Action", cell: (r) => (
             <div className="flex gap-2">
               {r.status === "Draft" && <button className="btn-primary text-xs" onClick={() => call(r.id, "authorise", "Authorised.")}>Authorise</button>}
@@ -108,6 +111,7 @@ function BankChanges() {
 }
 
 function Match() {
+  const { user } = useAuth();
   const invoices = useLoad<Row[]>("/ap/invoices", []);
   const act = useAction();
   const withPo = invoices.data.filter((i) => i.purchaseOrderId);
@@ -117,7 +121,7 @@ function Match() {
       <Notice error={act.error ?? invoices.error} notice={act.notice} />
       <Section title="Invoices matched to purchase orders" description="An invoice is compared with what was ordered and what was received. Differences beyond the tolerance block payment until fixed or released by someone with authority, with a recorded reason.">
         {invoices.loading ? <Loading what="invoices" /> : <DataTable caption="Invoices with a purchase order" exportName="three-way-match" rowKey={(r) => r.id} rows={withPo} empty="No invoices are linked to a purchase order yet." columns={[
-          { header: "Invoice", cell: (r) => r.invoiceNo }, { header: "Supplier ref", cell: (r) => r.supplierInvoiceNo ?? "" }, { header: "Total", align: "right", cell: (r) => fmtMoney(r.total), csv: (r) => r.total },
+          { header: "Invoice", cell: (r) => r.invoiceNo }, { header: "Supplier ref", cell: (r) => r.supplierInvoiceNo ?? "" }, { header: "Total", align: "right", cell: (r) => fmtMoney(r.total, r.currency ?? user?.functionalCurrency), csv: (r) => r.total },
           { header: "Match", cell: (r) => <Badge text={r.matchStatus === "Discrepancy" ? "Blocked" : r.matchStatus === "Matched" || r.matchStatus === "WithinTolerance" ? "Done" : r.matchStatus === "Overridden" ? "Waived" : "Pending"} />, csv: (r) => r.matchStatus }, { header: "Notes", cell: (r) => r.matchNotes ?? "" },
           { header: "Action", cell: (r) => (
             <div className="flex gap-2">
@@ -130,6 +134,7 @@ function Match() {
 }
 
 function Statement() {
+  const { user } = useAuth();
   const act = useAction();
   const [supplier, setSupplier] = useState(""); const [asOf, setAsOf] = useState(today());
   const [lines, setLines] = useState("INV-001, 1500.00\nINV-002, 820.50");
@@ -146,19 +151,20 @@ function Statement() {
         </form>
       </Section>
       {result && (
-        <Section title={`Difference ${fmtMoney(result.difference)}`} description={`Statement ${fmtMoney(result.statementTotal)} against ledger ${fmtMoney(result.ledgerTotal)}.`}>
+        <Section title={`Difference ${fmtMoney(result.difference, result.currency ?? user?.functionalCurrency)}`} description={`Statement ${fmtMoney(result.statementTotal, result.currency ?? user?.functionalCurrency)} against ledger ${fmtMoney(result.ledgerTotal, result.currency ?? user?.functionalCurrency)}.`}>
           <h3 className="font-semibold mb-2">Matched</h3>
-          <DataTable caption="Matched items" rowKey={(r) => r.reference} rows={(result.matched ?? []) as Row[]} columns={[{ header: "Reference", cell: (r) => r.reference }, { header: "Statement", align: "right", cell: (r) => fmtMoney(r.statementAmount) }, { header: "Ledger", align: "right", cell: (r) => fmtMoney(r.ledgerAmount) }, { header: "Difference", align: "right", cell: (r) => fmtMoney(r.difference) }]} />
+          <DataTable caption="Matched items" rowKey={(r) => r.reference} rows={(result.matched ?? []) as Row[]} columns={[{ header: "Reference", cell: (r) => r.reference }, { header: "Statement", align: "right", cell: (r) => fmtMoney(r.statementAmount, r.currency ?? result.currency ?? user?.functionalCurrency) }, { header: "Ledger", align: "right", cell: (r) => fmtMoney(r.ledgerAmount, r.currency ?? result.currency ?? user?.functionalCurrency) }, { header: "Difference", align: "right", cell: (r) => fmtMoney(r.difference, r.currency ?? result.currency ?? user?.functionalCurrency) }]} />
           <h3 className="font-semibold mt-5 mb-2">On the statement but not in your ledger</h3>
-          <DataTable caption="Only on statement" rowKey={(r) => r.reference} rows={(result.onlyOnStatement ?? []) as Row[]} columns={[{ header: "Reference", cell: (r) => r.reference }, { header: "Amount", align: "right", cell: (r) => fmtMoney(r.amount) }]} />
+          <DataTable caption="Only on statement" rowKey={(r) => r.reference} rows={(result.onlyOnStatement ?? []) as Row[]} columns={[{ header: "Reference", cell: (r) => r.reference }, { header: "Amount", align: "right", cell: (r) => fmtMoney(r.amount, r.currency ?? result.currency ?? user?.functionalCurrency) }]} />
           <h3 className="font-semibold mt-5 mb-2">In your ledger but not on the statement</h3>
-          <DataTable caption="Only in ledger" rowKey={(r) => r.invoiceNo} rows={(result.onlyInLedger ?? []) as Row[]} columns={[{ header: "Invoice", cell: (r) => r.invoiceNo }, { header: "Supplier ref", cell: (r) => r.supplierInvoiceNo ?? "" }, { header: "Outstanding", align: "right", cell: (r) => fmtMoney(r.outstanding) }]} />
+          <DataTable caption="Only in ledger" rowKey={(r) => r.invoiceNo} rows={(result.onlyInLedger ?? []) as Row[]} columns={[{ header: "Invoice", cell: (r) => r.invoiceNo }, { header: "Supplier ref", cell: (r) => r.supplierInvoiceNo ?? "" }, { header: "Outstanding", align: "right", cell: (r) => fmtMoney(r.outstanding, r.currency ?? user?.functionalCurrency) }]} />
         </Section>)}
     </>
   );
 }
 
 function Wht() {
+  const { user } = useAuth();
   const [from, setFrom] = useState(`${new Date().getUTCFullYear()}-01-01`); const [to, setTo] = useState(today());
   const { data, loading, error } = useLoad<Row[]>(`/ap/controls/withholding-schedule?from=${from}&to=${to}`, []);
   return (
@@ -166,7 +172,7 @@ function Wht() {
       <div className="grid sm:grid-cols-2 gap-4 max-w-lg mb-4"><TextField label="From" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /><TextField label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
       <Notice error={error} />
       {loading ? <Loading what="schedule" /> : <DataTable caption="Withholding tax by supplier" exportName="withholding-schedule" rowKey={(r) => r.supplierId} rows={data} empty="No tax was withheld in this period." columns={[
-        { header: "Supplier", cell: (r) => r.supplier }, { header: "Taxable amount", align: "right", cell: (r) => fmtMoney(r.taxableAmount), csv: (r) => r.taxableAmount }, { header: "Tax withheld", align: "right", cell: (r) => fmtMoney(r.withheldAmount), csv: (r) => r.withheldAmount }, { header: "Invoices", cell: (r) => (r.invoices ?? []).join(", "), csv: (r) => (r.invoices ?? []).join(" ") }]} />}
+        { header: "Supplier", cell: (r) => r.supplier }, { header: "Taxable amount", align: "right", cell: (r) => fmtMoney(r.taxableAmount, r.currency ?? user?.functionalCurrency), csv: (r) => r.taxableAmount }, { header: "Tax withheld", align: "right", cell: (r) => fmtMoney(r.withheldAmount, r.currency ?? user?.functionalCurrency), csv: (r) => r.withheldAmount }, { header: "Invoices", cell: (r) => (r.invoices ?? []).join(", "), csv: (r) => (r.invoices ?? []).join(" ") }]} />}
     </Section>
   );
 }

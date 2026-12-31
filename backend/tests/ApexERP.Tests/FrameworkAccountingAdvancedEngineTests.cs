@@ -1186,6 +1186,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new StatementLineInput(statement, "CASH_PAYMENTS", 120m, true, true, "IPSAS-CASH-SOURCE-SHA"),
             new StatementLineInput(statement, "NET_CASH_MOVEMENT", 80m, true, true, "IPSAS-CASH-SOURCE-SHA"),
             new StatementLineInput(statement, "CLOSING_CASH_BALANCE", 180m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "RECEIPT_TAXES_AND_FEES", 130m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "RECEIPT_EXTERNAL_ASSISTANCE", 50m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "RECEIPT_THIRD_PARTY_PAYMENTS", 20m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "PAYMENT_PAYROLL_AND_OPERATIONS", 60m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "PAYMENT_SUPPLIERS_AND_CAPITAL", 40m, true, true, "IPSAS-CASH-SOURCE-SHA"),
+            new StatementLineInput(statement, "PAYMENT_THIRD_PARTY_PAYMENTS", 20m, true, true, "IPSAS-CASH-SOURCE-SHA"),
             new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 20m, true, true, "IPSAS-CASH-SOURCE-SHA"),
             new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 20m, true, true, "IPSAS-CASH-SOURCE-SHA"),
             new StatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 50m, true, true, "IPSAS-CASH-SOURCE-SHA"),
@@ -1229,6 +1235,12 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 110m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
             new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 70m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
             new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "RECEIPT_TAXES_AND_FEES", 130m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "RECEIPT_EXTERNAL_ASSISTANCE", 30m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "RECEIPT_THIRD_PARTY_PAYMENTS", 20m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "PAYMENT_PAYROLL_AND_OPERATIONS", 60m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "PAYMENT_SUPPLIERS_AND_CAPITAL", 40m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
+            new ComparativeStatementLineInput(statement, "PAYMENT_THIRD_PARTY_PAYMENTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
             new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
             new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_PAYMENTS", 10m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
             new ComparativeStatementLineInput(statement, "EXTERNAL_ASSISTANCE_RECEIPTS", 30m, true, true, "IPSAS-CASH-COMPARATIVE-SHA"),
@@ -1246,6 +1258,23 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         Assert.Equal(180m, result.CarryingAmount);
         Assert.Contains("cash-basis-budget-comparison", result.DisclosureScheduleJson);
+
+        var missingReceiptBreakdown = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { Lines = input.Lines.Where(line => !line.LineCode.StartsWith("RECEIPT_", StringComparison.Ordinal)).ToArray() });
+        Assert.False(missingReceiptBreakdown.Complete);
+        Assert.Contains(missingReceiptBreakdown.Exceptions, message => message.Contains("Gross cash receipt subclasses"));
+
+        var incompletePaymentBreakdown = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { Lines = input.Lines.Where(line => !line.LineCode.StartsWith("PAYMENT_", StringComparison.Ordinal))
+                .Append(new StatementLineInput(statement, "PAYMENT_OPERATING_EXPENDITURE", 119m, true, true, "IPSAS-CASH-SOURCE-SHA"))
+                .ToArray() });
+        Assert.False(incompletePaymentBreakdown.Complete);
+        Assert.Contains(incompletePaymentBreakdown.Exceptions, message => message.Contains("Gross cash payment subclasses"));
+
+        var mismatchedGrossReceiptBreakdown = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+            input with { Lines = input.Lines.Select(line => line.LineCode == "RECEIPT_TAXES_AND_FEES"
+                ? line with { Amount = 129m } : line).ToArray() });
+        Assert.False(mismatchedGrossReceiptBreakdown.Complete);
 
         var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { CashPayments = 121m });
@@ -2071,7 +2100,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         {
             new StatementLineInput(statement, "OPENING_CASH_BALANCE", 100m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "CASH_RECEIPTS", 100m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "RECEIPT_GENERAL", 100m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "CASH_PAYMENTS", 50m, true, true, "IPSAS-CASH-SOURCE"),
+            new StatementLineInput(statement, "PAYMENT_OPERATING", 50m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "NET_CASH_MOVEMENT", 50m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "CLOSING_CASH_BALANCE", 150m, true, true, "IPSAS-CASH-SOURCE"),
             new StatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 20m, true, true, "IPSAS-CASH-SOURCE"),
@@ -2086,7 +2117,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         {
             new ComparativeStatementLineInput(statement, "OPENING_CASH_BALANCE", 80m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "CASH_RECEIPTS", 70m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "RECEIPT_GENERAL", 70m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "CASH_PAYMENTS", 50m, true, true, "IPSAS-CASH-COMP"),
+            new ComparativeStatementLineInput(statement, "PAYMENT_OPERATING", 50m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "NET_CASH_MOVEMENT", 20m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "CLOSING_CASH_BALANCE", 100m, true, true, "IPSAS-CASH-COMP"),
             new ComparativeStatementLineInput(statement, "THIRD_PARTY_PAYMENTS_RECEIPTS", 10m, true, true, "IPSAS-CASH-COMP"),

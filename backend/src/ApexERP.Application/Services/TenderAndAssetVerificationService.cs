@@ -77,12 +77,14 @@ namespace ApexERP.Application.Services
         private readonly AuditService _audit;
         private readonly ZimbabweProcurementCalendarService _procurementCalendar;
         private readonly ProcurementLifecycleService _procurementLifecycle;
+        private readonly Func<DateTime> _utcNow;
 
         public TenderService(ApexErpDbContext db, ApprovalChainService approvalChains, AuditService? audit = null,
             ZimbabweProcurementCalendarService? procurementCalendar = null,
-            ProcurementLifecycleService? procurementLifecycle = null)
+            ProcurementLifecycleService? procurementLifecycle = null, Func<DateTime>? utcNow = null)
         {
             _db = db;
+            _utcNow = utcNow ?? (() => DateTime.UtcNow);
             _approvalChains = approvalChains;
             _audit = audit ?? new AuditService(db);
             _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, _audit);
@@ -106,10 +108,10 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
-                var todayInZimbabwe = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+                var todayInZimbabwe = DateOnly.FromDateTime(_utcNow().AddHours(2));
                 if (gazettePublicationDate > todayInZimbabwe)
                     throw new InvalidOperationException("The Gazette publication date cannot be in the future.");
-                if (proposedClosingDateTime <= DateTimeOffset.UtcNow)
+                if (proposedClosingDateTime.UtcDateTime <= _utcNow())
                     throw new InvalidOperationException("A new tender must have a future submission deadline.");
                 var calculation = await _procurementCalendar.CalculateCompetitiveBiddingDeadlineAsync(
                     companyId, gazettePublicationDate, procurementScope, token);
@@ -156,7 +158,7 @@ namespace ApexERP.Application.Services
                 var requiresEvaluationCommittee = estimatedPriceUsd >= thresholdUsd;
                 const string thresholdSource = "S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9); PRAZ Zimbabwe Procurement Guidelines, Module 6 (issued 29 May 2019)";
                 
-                var prefix = $"TND-{DateTime.UtcNow:yyyy}-";
+                var prefix = $"TND-{_utcNow():yyyy}-";
                 await _db.AcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", token);
                 var count = await _db.TenderNotices.IgnoreQueryFilters()
                     .CountAsync(t => t.CompanyId == companyId && t.TenderNo.StartsWith(prefix), token);
@@ -171,7 +173,7 @@ namespace ApexERP.Application.Services
                     calculation.MinimumClosingDate, closingDate, proposedClosingDateTime,
                     scheduledOpeningDateTime, scheduledOpeningLocation.Trim(), biddingDocumentsOpeningClauseReference.Trim(),
                     calculation.CalendarVersions, "S.I. 5 of 2018, regulation 19(1); PPDPA Act ss.39 and 46; Interpretation Act s.33",
-                    DateTime.UtcNow, actorId, category, estimatedPrice, currency, estimateToUsdRate,
+                    _utcNow(), actorId, category, estimatedPrice, currency, estimateToUsdRate,
                     estimatedPriceUsd, estimateNetOfTaxesAndDuties, estimateIncludesOptionsAndRenewals,
                     estimateIncludesAllLots, estimateNoThresholdAvoidanceAttested,
                     estimateBasisEvidenceReference.Trim(), fxRateSourceReference?.Trim(), fxRateEffectiveDate,
@@ -312,7 +314,7 @@ namespace ApexERP.Application.Services
                     scheduledOpeningDateTime, scheduledOpeningLocation.Trim(),
                     biddingDocumentsOpeningClauseReference.Trim(), calculation.CalendarVersions,
                     "Legacy backfill: S.I. 5 of 2018 regulation 19; PPDPA Act ss.39 and 46; Interpretation Act s.33",
-                    DateTime.UtcNow, actorId, category, estimatedPrice, currency, estimateToUsdRate,
+                    _utcNow(), actorId, category, estimatedPrice, currency, estimateToUsdRate,
                     estimatedPriceUsd, estimateNetOfTaxesAndDuties, estimateIncludesOptionsAndRenewals,
                     estimateIncludesAllLots, estimateNoThresholdAvoidanceAttested,
                     estimateBasisEvidenceReference.Trim(), fxRateSourceReference?.Trim(), fxRateEffectiveDate,
@@ -336,7 +338,7 @@ namespace ApexERP.Application.Services
 
         public async Task<TenderNotice> CreateTenderAsync(Guid companyId, string title, string? specifications, DateTime submissionDeadline, CancellationToken ct = default)
         {
-            var prefix = $"TND-{DateTime.UtcNow:yyyy}-";
+            var prefix = $"TND-{_utcNow():yyyy}-";
             // Serialise concurrent number generation (the lock lasts until the request's transaction ends).
             await _db.TryAcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", ct);
             var count = await _db.TenderNotices.IgnoreQueryFilters().CountAsync(t => t.CompanyId == companyId && t.TenderNo.StartsWith(prefix), ct);
@@ -394,7 +396,7 @@ namespace ApexERP.Application.Services
                     b.TenderNoticeId == tenderNoticeId && b.VendorId == vendorId, token))
                     throw new InvalidOperationException("This vendor has already submitted a bid for this tender.");
 
-                var now = DateTime.UtcNow;
+                var now = _utcNow();
                 var bid = new TenderBid
                 {
                     CompanyId = companyId,
@@ -490,13 +492,13 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException($"The tender closing date does not satisfy the selected procurement method's {requiredWorkingDays}-working-day minimum. The earliest permitted date is {methodDeadline.MinimumClosingDate:yyyy-MM-dd}.");
         }
 
-        private static void EnsureVendorEligible(Vendor vendor)
+        private void EnsureVendorEligible(Vendor vendor)
         {
             if (!vendor.IsApproved)
                 throw new InvalidOperationException("Only an approved vendor may participate in a public-sector tender.");
             if (vendor.IsBlacklisted)
                 throw new InvalidOperationException("A blacklisted vendor is not eligible to bid or receive an award.");
-            var today = DateTime.UtcNow.Date;
+            var today = _utcNow().Date;
             if (!vendor.TaxClearanceValidTo.HasValue || vendor.TaxClearanceValidTo.Value.Date < today)
                 throw new InvalidOperationException("The vendor must hold a valid tax-clearance certificate through the tender date.");
             if (!vendor.RegistrationValidTo.HasValue || vendor.RegistrationValidTo.Value.Date < today)
@@ -553,11 +555,11 @@ namespace ApexERP.Application.Services
             if (await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
                 x.Key == $"{BidOpeningKeyPrefix}{tenderNoticeId:N}", ct))
                 throw new InvalidOperationException("The public bid-opening record has already been finalised.");
-            if (DateTime.UtcNow < tender.SubmissionDeadline)
+            if (_utcNow() < tender.SubmissionDeadline)
                 throw new InvalidOperationException("Bid contents remain sealed until the submission deadline has passed.");
             var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, ct)
                 ?? throw new InvalidOperationException("The tender has no recorded bidding-document opening schedule.");
-            if (DateTimeOffset.UtcNow < schedule.ScheduledOpeningDateTime.ToUniversalTime())
+            if (new DateTimeOffset(_utcNow(), TimeSpan.Zero) < schedule.ScheduledOpeningDateTime.ToUniversalTime())
                 throw new InvalidOperationException("Bid contents remain sealed until the public opening time specified in the bidding documents.");
 
             var bids = await _db.TenderBids.Where(b => b.CompanyId == companyId &&
@@ -602,7 +604,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Open)
                     throw new InvalidOperationException("A public opening can only be recorded once while the tender is open.");
-                if (DateTime.UtcNow < tender.SubmissionDeadline)
+                if (_utcNow() < tender.SubmissionDeadline)
                     throw new InvalidOperationException("Bids cannot be opened before the submission deadline.");
                 var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, token)
                     ?? throw new InvalidOperationException("The tender has no recorded bidding-document opening schedule.");
@@ -610,7 +612,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The actual opening time must be recorded in Zimbabwe standard time (UTC+02:00).");
                 if (request.OpenedAt.UtcDateTime < tender.SubmissionDeadline ||
                     request.OpenedAt < schedule.ScheduledOpeningDateTime ||
-                    request.OpenedAt.UtcDateTime > DateTime.UtcNow)
+                    request.OpenedAt.UtcDateTime > _utcNow())
                     throw new InvalidOperationException("The actual opening must occur at or after the deadline and scheduled public opening time, and cannot be in the future.");
                 if (!string.Equals(request.OpeningLocation?.Trim(), schedule.ScheduledOpeningLocation, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(request.BiddingDocumentsOpeningClauseReference?.Trim(), schedule.BiddingDocumentsOpeningClauseReference, StringComparison.OrdinalIgnoreCase))
@@ -703,7 +705,7 @@ namespace ApexERP.Application.Services
                     actorId, request.Witnesses, request.Attendees, entries, request.Minutes,
                     request.MinutesEvidenceReference, request.PublicOpeningConfirmed,
                     request.NoDisqualificationDecisionMade, request.MinutesAvailableOnRequest,
-                    DateTime.UtcNow, actorId);
+                    _utcNow(), actorId);
                 var setting = new CompanySetting
                 {
                     CompanyId = companyId, Key = key, Value = JsonSerializer.Serialize(record), CreatedBy = actorId
@@ -732,7 +734,7 @@ namespace ApexERP.Application.Services
                 if (tender.Status != TenderStatus.Open)
                     throw new InvalidOperationException("Only an open tender can enter evaluation.");
                 await EnsureProcurementMethodDocumentSelectedAsync(companyId, tenderNoticeId, token);
-                if (DateTime.UtcNow <= tender.SubmissionDeadline)
+                if (_utcNow() <= tender.SubmissionDeadline)
                     throw new InvalidOperationException("Tender evaluation cannot begin before the submission deadline.");
                 if (!await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
                     x.Key == $"{BidOpeningKeyPrefix}{tenderNoticeId:N}", token))
@@ -758,7 +760,7 @@ namespace ApexERP.Application.Services
                 tender.Status = TenderStatus.Evaluation;
                 _audit.Record(companyId, _db.CurrentUserId, "Tender.EvaluationStarted", "PublicSector",
                     nameof(TenderNotice), tender.Id, new { Status = previousStatus },
-                    new { tender.Status, StartedAt = DateTime.UtcNow });
+                    new { tender.Status, StartedAt = _utcNow() });
                 await _db.SaveChangesAsync(token);
                 return tender;
             }, ct);

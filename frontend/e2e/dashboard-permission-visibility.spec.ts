@@ -8,7 +8,7 @@ test("financial-report readers see the executive dashboard while inaccessible in
   await page.addInitScript(({ companyId, userId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
       userId, companyId, email: "dashboard-reader@example.test",
-      role: "ReportingReader", permissions, expiresAt: "2027-12-31T23:59:59Z",
+      role: "ReportingReader", functionalCurrency: "USD", permissions, expiresAt: "2027-12-31T23:59:59Z",
     }));
   }, { companyId, userId, permissions });
 
@@ -37,7 +37,7 @@ test("financial-report readers see the executive dashboard while inaccessible in
     if (path === "/reports/financial-trend") financialTrendRequests++;
     if (path === "/auth/refresh") return route.fulfill({ json: {
       accessToken: "dashboard-reader-token", userId, companyId,
-      role: "ReportingReader", permissions, expiresAt: "2027-12-31T23:59:59Z",
+      role: "ReportingReader", functionalCurrency: "USD", permissions, expiresAt: "2027-12-31T23:59:59Z",
     }});
     if (path === "/auth/companies") return route.fulfill({ json: [{ id: companyId, name: "Dashboard Test Company", isActive: true }] });
     if (path === "/reports/balance-sheet") return route.fulfill({ json: { totalAssets: 500, totalLiabilities: 200, totalEquity: 300 } });
@@ -52,6 +52,8 @@ test("financial-report readers see the executive dashboard while inaccessible in
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
   await expect(page.getByText("$500.00")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Cash, working capital and control health" })).toBeVisible();
+  await expect(page.getByText("Operational cash", { exact: true })).toBeVisible();
+  await expect(page.getByText("IAS 7 statement eligibility is assessed separately.", { exact: false })).toBeVisible();
   await expect(page.getByText("Stock data is unavailable to your role or could not be loaded.")).toBeVisible();
   await expect(page.getByText("All stock levels healthy.")).toHaveCount(0);
   await expect(page.getByText("Unavailable", { exact: true })).toHaveCount(1); // Only the unrelated low-stock summary is unavailable.

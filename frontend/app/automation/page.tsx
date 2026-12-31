@@ -52,11 +52,12 @@ function Steps({ base, row, reload, run }: { base: string; row: Row; reload: () 
 }
 
 function Accruals() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/automation/accruals", []);
   const act = useAction();
   const [f, setF] = useState({ description: "", amount: "", date: today(), expense: "", liability: "", autoReverse: true });
   const submit = (e: React.FormEvent) => { e.preventDefault(); act.run(async () => {
-    await api.post("/automation/accruals", { description: f.description, amount: Number(f.amount), currency: "USD", accrualDate: f.date, expenseAccountId: f.expense, accruedLiabilityAccountId: f.liability, autoReverse: f.autoReverse });
+    await api.post("/automation/accruals", { description: f.description, amount: Number(f.amount), currency: user?.functionalCurrency ?? "", accrualDate: f.date, expenseAccountId: f.expense, accruedLiabilityAccountId: f.liability, autoReverse: f.autoReverse });
     setF({ ...f, description: "", amount: "" }); await reload();
   }, "Accrual created as a draft."); };
   return (
@@ -85,11 +86,12 @@ function Accruals() {
 }
 
 function Prepayments() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/automation/prepayments", []);
   const act = useAction();
   const [f, setF] = useState({ description: "", total: "", start: today(), months: "12", asset: "", expense: "" });
   const submit = (e: React.FormEvent) => { e.preventDefault(); act.run(async () => {
-    await api.post("/automation/prepayments", { description: f.description, totalAmount: Number(f.total), currency: "USD", startDate: f.start, months: Number(f.months), prepaidAssetAccountId: f.asset, expenseAccountId: f.expense });
+    await api.post("/automation/prepayments", { description: f.description, totalAmount: Number(f.total), currency: user?.functionalCurrency ?? "", startDate: f.start, months: Number(f.months), prepaidAssetAccountId: f.asset, expenseAccountId: f.expense });
     setF({ ...f, description: "", total: "" }); await reload();
   }, "Schedule created. Approve it to start the monthly amortisation."); };
   return (
@@ -120,6 +122,7 @@ function Prepayments() {
 }
 
 function Revenue() {
+  const { user } = useAuth();
   const contracts = useLoad<Row[]>("/automation/revenue/contracts", []);
   const position = useLoad<Row[]>("/automation/revenue/position", []);
   const act = useAction();
@@ -127,7 +130,7 @@ function Revenue() {
   const reload = async () => { await contracts.reload(); await position.reload(); };
   const submit = (e: React.FormEvent) => { e.preventDefault(); act.run(async () => {
     await api.post("/automation/revenue/contracts", {
-      contractNo: f.no, customerId: f.customer, startDate: f.start, endDate: f.end || null, transactionPrice: Number(f.price), currency: "USD",
+      contractNo: f.no, customerId: f.customer, startDate: f.start, endDate: f.end || null, transactionPrice: Number(f.price), currency: user?.functionalCurrency ?? "",
       receivableAccountId: f.receivable, contractLiabilityAccountId: f.liability, contractAssetAccountId: f.asset || null,
       obligations: [{ description: f.obDesc || "Performance obligation", standaloneSellingPrice: Number(f.price), pattern: f.pattern, startDate: f.start, endDate: f.pattern === "Ratable" ? f.end : null, revenueAccountId: f.obRevenue }],
     });
@@ -157,13 +160,13 @@ function Revenue() {
       <Section title="Contract position" description="Billed, recognised, and what sits in the balance sheet as a contract liability (billed but not yet earned) or contract asset (earned but not yet billed).">
         <DataTable caption="Contract position" exportName="contract-position" rowKey={(r) => r.id} rows={position.data} columns={[
           { header: "Contract", cell: (r) => r.contractNo }, { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
-          { header: "Price", align: "right", cell: (r) => fmtMoney(r.transactionPrice), csv: (r) => r.transactionPrice }, { header: "Billed", align: "right", cell: (r) => fmtMoney(r.billedToDate), csv: (r) => r.billedToDate },
-          { header: "Recognised", align: "right", cell: (r) => fmtMoney(r.recognised), csv: (r) => r.recognised },
-          { header: "Contract liability", align: "right", cell: (r) => fmtMoney(r.contractLiability), csv: (r) => r.contractLiability }, { header: "Contract asset", align: "right", cell: (r) => fmtMoney(r.contractAsset), csv: (r) => r.contractAsset }]} />
+          { header: "Price", align: "right", cell: (r) => fmtMoney(r.transactionPrice, r.currency ?? user?.functionalCurrency), csv: (r) => r.transactionPrice }, { header: "Billed", align: "right", cell: (r) => fmtMoney(r.billedToDate, r.currency ?? user?.functionalCurrency), csv: (r) => r.billedToDate },
+          { header: "Recognised", align: "right", cell: (r) => fmtMoney(r.recognised, r.currency ?? user?.functionalCurrency), csv: (r) => r.recognised },
+          { header: "Contract liability", align: "right", cell: (r) => fmtMoney(r.contractLiability, r.currency ?? user?.functionalCurrency), csv: (r) => r.contractLiability }, { header: "Contract asset", align: "right", cell: (r) => fmtMoney(r.contractAsset, r.currency ?? user?.functionalCurrency), csv: (r) => r.contractAsset }]} />
       </Section>
       <Section title="Contracts">
         {contracts.loading ? <Loading what="contracts" /> : <DataTable caption="Revenue contracts" rowKey={(r) => r.id} rows={contracts.data} columns={[
-          { header: "Contract", cell: (r) => r.contractNo }, { header: "Price", align: "right", cell: (r) => fmtMoney(r.transactionPrice, r.currency) }, { header: "Status", cell: (r) => <Badge text={r.status} /> },
+          { header: "Contract", cell: (r) => r.contractNo }, { header: "Price", align: "right", cell: (r) => fmtMoney(r.transactionPrice, r.currency ?? user?.functionalCurrency) }, { header: "Status", cell: (r) => <Badge text={r.status} /> },
           { header: "Action", cell: (r) => (
             <div className="flex gap-2 flex-wrap">
               {r.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => post(r.id, "approve", undefined, "Contract approved and active.")}>Approve</button>}
@@ -177,6 +180,7 @@ function Revenue() {
 }
 
 function Impairment() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/automation/impairments", []);
   const act = useAction();
   const [f, setF] = useState({ asset: "", date: today(), fvlcts: "", viu: "", flows: "", rate: "", indicators: "", assumptions: "", loss: "" });
@@ -204,8 +208,8 @@ function Impairment() {
       </Section>
       <Section title="Assessments">
         {loading ? <Loading what="assessments" /> : <DataTable caption="Impairment assessments" exportName="impairments" rowKey={(r) => r.id} rows={data} columns={[
-          { header: "Date", cell: (r) => fmtDate(r.assessmentDate), csv: (r) => fmtDate(r.assessmentDate) }, { header: "Carrying", align: "right", cell: (r) => fmtMoney(r.carryingAmount), csv: (r) => r.carryingAmount },
-          { header: "Recoverable", align: "right", cell: (r) => fmtMoney(r.recoverableAmount), csv: (r) => r.recoverableAmount }, { header: "Loss", align: "right", cell: (r) => fmtMoney(r.impairmentLoss), csv: (r) => r.impairmentLoss },
+          { header: "Date", cell: (r) => fmtDate(r.assessmentDate), csv: (r) => fmtDate(r.assessmentDate) }, { header: "Carrying", align: "right", cell: (r) => fmtMoney(r.carryingAmount, r.currency ?? user?.functionalCurrency), csv: (r) => r.carryingAmount },
+          { header: "Recoverable", align: "right", cell: (r) => fmtMoney(r.recoverableAmount, r.currency ?? user?.functionalCurrency), csv: (r) => r.recoverableAmount }, { header: "Loss", align: "right", cell: (r) => fmtMoney(r.impairmentLoss, r.currency ?? user?.functionalCurrency), csv: (r) => r.impairmentLoss },
           { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status }, { header: "Action", cell: (r) => <Steps base="/automation/impairments" row={r} reload={reload} run={act.run} /> }]} />}
       </Section>
     </>
@@ -213,6 +217,7 @@ function Impairment() {
 }
 
 function InventoryValuation() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/automation/inventory-valuation", []);
   const act = useAction();
   const [f, setF] = useState({ item: "", date: today(), kind: "NrvWriteDown", price: "", costs: "", qty: "", reason: "", expense: "" });
@@ -239,7 +244,7 @@ function InventoryValuation() {
       <Section title="Valuations">
         {loading ? <Loading what="valuations" /> : <DataTable caption="Inventory valuation assessments" exportName="inventory-valuation" rowKey={(r) => r.id} rows={data} columns={[
           { header: "Date", cell: (r) => fmtDate(r.assessmentDate), csv: (r) => fmtDate(r.assessmentDate) }, { header: "Type", cell: (r) => r.kind }, { header: "Quantity", align: "right", cell: (r) => r.quantity },
-          { header: "Write-down", align: "right", cell: (r) => fmtMoney(r.writeDownAmount), csv: (r) => r.writeDownAmount }, { header: "Reason", cell: (r) => r.reason },
+          { header: "Write-down", align: "right", cell: (r) => fmtMoney(r.writeDownAmount, r.currency ?? user?.functionalCurrency), csv: (r) => r.writeDownAmount }, { header: "Reason", cell: (r) => r.reason },
           { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status }, { header: "Action", cell: (r) => <Steps base="/automation/inventory-valuation" row={r} reload={reload} run={act.run} /> }]} />}
       </Section>
     </>

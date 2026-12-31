@@ -338,6 +338,27 @@ public sealed class SupplyChainIntegrationTests
             receipt = await service.ReceiveGoodsAsync(companyId, po.Id, receiptDate, null,
                 new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 10m, 5m, "LOT-DAMAGED") });
             Assert.NotNull(receipt.Lines.Single().InventoryMovementId);
+            var sourceReceiptLine = await ctx.GoodsReceiptLines.SingleAsync(x =>
+                x.Id == receipt.Lines.Single().Id);
+            var sourceMovementId = sourceReceiptLine.InventoryMovementId;
+            sourceReceiptLine.InventoryMovementId = null;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateSupplierReturnAsync(companyId, receipt.Id, new DateTime(2026, 11, 29),
+                    "Reject return without posted GRN journal evidence",
+                    new[] { new SupplierReturnLineRequest(receipt.Lines.Single().Id, 1m) }, Guid.NewGuid()));
+            sourceReceiptLine.InventoryMovementId = sourceMovementId;
+            await ctx.SaveChangesAsync();
+            var sourceMovement = await ctx.InventoryMovements.SingleAsync(x => x.Id == sourceMovementId!.Value);
+            var sourceWarehouseId = sourceMovement.WarehouseId;
+            sourceMovement.WarehouseId = Guid.NewGuid();
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateSupplierReturnAsync(companyId, receipt.Id, new DateTime(2026, 11, 29),
+                    "Reject return when GRN movement warehouse no longer matches its receipt",
+                    new[] { new SupplierReturnLineRequest(receipt.Lines.Single().Id, 1m) }, Guid.NewGuid()));
+            sourceMovement.WarehouseId = sourceWarehouseId;
+            await ctx.SaveChangesAsync();
             var lot = await ctx.InventoryLotBalances.SingleAsync(x =>
                 x.CompanyId == companyId && x.InventoryItemId == seeded.ItemId && x.LotNumber == "LOT-DAMAGED");
             quarantinedLotId = lot.Id;
@@ -376,6 +397,15 @@ public sealed class SupplyChainIntegrationTests
                     new SupplierReturnLineRequest(receipt.Lines.Single().Id, 3m)
                 }, Guid.NewGuid());
             Assert.Equal("Draft", supplierReturn.Status);
+            var returnSourceReceiptLine = await ctx.GoodsReceiptLines.SingleAsync(x =>
+                x.Id == receipt.Lines.Single().Id);
+            var returnSourceMovementId = returnSourceReceiptLine.InventoryMovementId;
+            returnSourceReceiptLine.InventoryMovementId = null;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid()));
+            returnSourceReceiptLine.InventoryMovementId = returnSourceMovementId;
+            await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostSupplierReturnAsync(companyId, supplierReturn.Id, supplierReturn.PreparedBy));
             supplierReturn = await service.PostSupplierReturnAsync(companyId, supplierReturn.Id, Guid.NewGuid());
@@ -384,6 +414,32 @@ public sealed class SupplyChainIntegrationTests
             Assert.True(reconciliation.Reconciled, string.Join(" | ", reconciliation.Exceptions));
             Assert.Equal(35m, reconciliation.GoodsReceivedAmount);
             Assert.Equal(35m, reconciliation.InventoryReceiptJournalAmount);
+            var audit = new AuditService(ctx);
+            var settings = new SettingsService(ctx);
+            var governance = new GovernanceService(ctx, audit, settings);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var sourceToLedger = new ReconciliationService(ctx, gl, governance, settings, audit, supplyChain: service);
+            var integrated = await sourceToLedger.RunAsync(companyId, "Procurement", DateTime.UtcNow.Date, Guid.NewGuid());
+            Assert.Equal("Reconciled", integrated.Status);
+            Assert.Equal(0m, integrated.Difference);
+            Assert.Contains("supplier credit-note", integrated.Explanation, StringComparison.OrdinalIgnoreCase);
+
+            // Negative acceptance: detach the GRN movement from its immutable receipt reference.
+            // The aggregate must become unreconciled even though the PO and receipt headers remain.
+            var grnMovement = await ctx.InventoryMovements.SingleAsync(x =>
+                x.MovementType == MovementType.GRN && x.Reference == receipt.GrnNo);
+            var originalGrnReference = grnMovement.Reference;
+            grnMovement.Reference = receipt.GrnNo + "-TAMPERED";
+            await ctx.SaveChangesAsync();
+            var blocked = await sourceToLedger.RunAsync(
+                companyId, "Procurement", DateTime.UtcNow.Date, Guid.NewGuid());
+            Assert.Equal("Unreconciled", blocked.Status);
+            Assert.Contains("GRN", blocked.Explanation, StringComparison.OrdinalIgnoreCase);
+            grnMovement.Reference = originalGrnReference;
+            await ctx.SaveChangesAsync();
+            var restored = await sourceToLedger.RunAsync(
+                companyId, "Procurement", DateTime.UtcNow.Date, Guid.NewGuid());
+            Assert.Equal("Reconciled", restored.Status);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
@@ -1089,6 +1145,25 @@ public sealed class SupplyChainIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => ap.ReverseInvoiceAsync(companyId,
             finalInvoice.Id, new DateTime(2026, 3, 12), "Duplicate reversal attempt.", managerId));
 
+        var exactInvoiceReversalId = reversedInvoice.ReversalJournalEntryId!.Value;
+        var exactInvoiceReversedAt = reversedInvoice.ReversedAtUtc!.Value;
+        reversedInvoice.ReversalJournalEntryId = finalInvoice.JournalEntryId;
+        await ctx.SaveChangesAsync();
+        var mismatchedInvoicePointer = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
+        Assert.Contains(mismatchedInvoicePointer.Exceptions,
+            x => x.Contains(finalInvoice.InvoiceNo, StringComparison.Ordinal));
+        reversedInvoice.ReversalJournalEntryId = exactInvoiceReversalId;
+        reversedInvoice.ReversedAtUtc = exactInvoiceReversedAt;
+        await ctx.SaveChangesAsync();
+
+        reversedInvoice.ReversedAtUtc = new DateTime(2026, 3, 11);
+        await ctx.SaveChangesAsync();
+        var mismatchedInvoiceReversalDate = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
+        Assert.Contains(mismatchedInvoiceReversalDate.Exceptions,
+            x => x.Contains(finalInvoice.InvoiceNo, StringComparison.Ordinal));
+        reversedInvoice.ReversedAtUtc = exactInvoiceReversedAt;
+        await ctx.SaveChangesAsync();
+
         // The cancelled invoice's quantity is released from the PO-line match. The remaining
         // unbilled receipt quantity can now be returned, and the procurement bridge reconciles
         // to the still-posted invoice plus the exact source GRN return.
@@ -1103,6 +1178,25 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(75m, afterReturn.GoodsReceivedAmount);
         Assert.Equal(75m, afterReturn.InventoryReceiptJournalAmount);
         Assert.Equal(75m, afterReturn.PostedApInvoiceBaseAmount);
+
+        // Posted compensating journals are immutable. A rejected tamper attempt must
+        // leave the source reversal evidence and procurement reconciliation unchanged.
+        await using (var tamperContext = db.NewContext(companyId, managerId))
+        {
+            var alteredReversalLine = await tamperContext.JournalLines.FirstAsync(x =>
+                x.JournalEntryId == compensatingJournal.Id);
+            if (alteredReversalLine.Debit > 0m)
+                alteredReversalLine.Debit += 1m;
+            else
+                alteredReversalLine.Credit += 1m;
+            var immutabilityError = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => tamperContext.SaveChangesAsync());
+            Assert.Contains("immutable", immutabilityError.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        var protectedReversalReconciliation = await supplyChain.GetProcurementLifecycleReconciliationAsync(
+            companyId, poId);
+        Assert.True(protectedReversalReconciliation.Reconciled,
+            string.Join("; ", protectedReversalReconciliation.Exceptions));
 
         // Existing supplier-payment allocations block reversal without changing the posted invoice.
         var paymentId = Guid.NewGuid();
@@ -1774,6 +1868,27 @@ public sealed class SupplyChainIntegrationTests
             await ctx.SaveChangesAsync();
             targetInvoiceId = targetInvoice.Id;
 
+            var accrualOriginal = await gl.PostAsync(companyId, UtcDate(2), JournalSource.Accrual,
+                "Matched PO accrual", "ACR-AP-CREDIT-001",
+                new[]
+                {
+                    new GlLineRequest(expenseId, 5m, 0m, "USD", 1m, null, "Accrued operating expense"),
+                    new GlLineRequest(apControlId, 0m, 5m, "USD", 1m, null, "Accrued liability")
+                }, CancellationToken.None, Guid.NewGuid());
+            var accrualReversal = await gl.ReverseAsync(companyId, accrualOriginal.Id, UtcDate(5),
+                "Matched to AP invoice " + targetInvoiceNo, CancellationToken.None, Guid.NewGuid());
+            var matchedAccrual = new AccrualSchedule
+            {
+                CompanyId = companyId, Description = "Matched PO accrual", Amount = 5m, Currency = "USD",
+                AccrualDate = UtcDate(2), ExpenseAccountId = expenseId,
+                AccruedLiabilityAccountId = apControlId, SupplierId = supplierId,
+                AutoReverse = true, Status = "Matched", JournalEntryId = accrualOriginal.Id,
+                ReversalJournalEntryId = accrualReversal.Id, MatchedApInvoiceId = sourceInvoiceId,
+                CreatedBy = Guid.NewGuid()
+            };
+            ctx.AccrualSchedules.Add(matchedAccrual);
+            await ctx.SaveChangesAsync();
+
             var draftReturn = await supply.CreateSupplierReturnAsync(companyId, receipt.Id,
                 returnDate, "Return two invoiced units",
                 new[] { new SupplierReturnLineRequest(receipt.Lines.Single().Id, 2m, sourceInvoiceLineId) },
@@ -1903,6 +2018,36 @@ public sealed class SupplyChainIntegrationTests
             var finalAgeing = await ap.GetAgeingAsync(companyId, new DateTime(2026, 12, 31));
             Assert.Equal(10m, Assert.Single(finalAgeing).Total);
 
+            var reversedCreditNote = await ctx.ApSupplierCreditNotes.SingleAsync(x => x.Id == creditNoteId);
+            var exactCreditReversalId = reversedCreditNote.ReversalJournalEntryId!.Value;
+            var exactCreditReversalDate = reversedCreditNote.ReversedAtUtc!.Value;
+            reversedCreditNote.ReversalJournalEntryId = targetJournal.Id;
+            await ctx.SaveChangesAsync();
+            var mismatchedPointerReconciliation =
+                await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.Contains(mismatchedPointerReconciliation.Exceptions,
+                x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
+
+            reversedCreditNote.ReversalJournalEntryId = exactCreditReversalId;
+            reversedCreditNote.ReversedAtUtc = UtcDate(6);
+            await ctx.SaveChangesAsync();
+            var mismatchedDateReconciliation =
+                await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.Contains(mismatchedDateReconciliation.Exceptions,
+                x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
+
+            reversedCreditNote.ReversedAtUtc = exactCreditReversalDate;
+            await ctx.SaveChangesAsync();
+
+            var exactAccrualReversalId = matchedAccrual.ReversalJournalEntryId!.Value;
+            matchedAccrual.ReversalJournalEntryId = targetJournal.Id;
+            await ctx.SaveChangesAsync();
+            var mismatchedAccrualPointer = await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
+            Assert.Contains(mismatchedAccrualPointer.Exceptions,
+                x => x.Contains("Accrual", StringComparison.OrdinalIgnoreCase));
+            matchedAccrual.ReversalJournalEntryId = exactAccrualReversalId;
+            await ctx.SaveChangesAsync();
+
             var reconciliation = await supply.GetProcurementLifecycleReconciliationAsync(companyId, po.Id);
             Assert.DoesNotContain(reconciliation.Exceptions, x => x.Contains("supplier credit note", StringComparison.OrdinalIgnoreCase));
 
@@ -1996,5 +2141,45 @@ public sealed class SupplyChainIntegrationTests
             (await verify.ApInvoices.SingleAsync(x => x.Id == targetInvoiceId)).Outstanding);
     }
 
+
+    [PostgresFact]
+    public async Task Purchase_order_capture_reads_vendor_only_after_company_configuration_lock_is_acquired()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+
+        await using var blocker = db.NewContext(companyId, tenantId: seeded.TenantId);
+        await using var held = await blocker.Database.BeginTransactionAsync();
+        await blocker.AcquireCompanyAccountingConfigurationLockAsync(companyId);
+
+        async Task<PurchaseOrder> Capture()
+        {
+            await using var context = db.NewContext(companyId, tenantId: seeded.TenantId);
+            var service = CreateSupplyChainService(context);
+            return await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 20), null,
+                new[] { new PoLineRequest(seeded.ItemId, 1m, 25m) });
+        }
+
+        var capture = Capture();
+        await Task.Delay(150);
+        Assert.False(capture.IsCompleted,
+            "Purchase-order capture must wait for the shared company-accounting-configuration lock before reading its vendor.");
+
+        await using (var blacklist = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var vendor = await blacklist.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+            vendor.IsBlacklisted = true;
+            await blacklist.SaveChangesAsync();
+        }
+
+        await held.CommitAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => capture);
+        Assert.Contains("non-blacklisted", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        Assert.Empty(await verify.PurchaseOrders.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
 
 }

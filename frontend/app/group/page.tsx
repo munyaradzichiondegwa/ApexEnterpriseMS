@@ -434,7 +434,7 @@ export default function GroupPage() {
               </select>
             </div>
             <div><label className="label">Default Sender AR Account ID</label><input className="input" required value={ruleForm.defaultSenderArAccountId} onChange={(e) => setRuleForm({ ...ruleForm, defaultSenderArAccountId: e.target.value })} /></div>
-            <div><label className="label">Default Receiver AP Account ID</label><input className="input" required value={ruleForm.defaultReceiverApAccountId} onChange={(e) => setRuleForm({ ...ruleForm, defaultReceiverApAccountId: e.target.value })} /></div>
+            <div><label className="label">Default Receiver Expense / Clearing Account ID</label><input className="input" required value={ruleForm.defaultReceiverApAccountId} onChange={(e) => setRuleForm({ ...ruleForm, defaultReceiverApAccountId: e.target.value })} /></div>
             <button className="btn-primary w-full">Create Rule</button>
           </form>
         </div>

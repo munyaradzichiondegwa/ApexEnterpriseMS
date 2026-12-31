@@ -217,7 +217,15 @@ namespace ApexERP.Domain.Common
         Operating,
         Investing,
         Financing,
-        CashAndCashEquivalents
+        CashAndCashEquivalents,
+        // IAS 7 / IPSAS 2 / IFRS 18 / ASC 230 special cash-flow natures.
+        // Resolution is framework-specific and may require an approved policy or profile.
+        InterestPaid,
+        InterestReceived,
+        DividendsPaid,
+        DividendsReceived,
+        // Dedicated liability account for cash interest capitalised into qualifying assets.
+        CapitalisedInterestPaid
     }
 
     /// <summary>Marks whether a GL account's movements are Other Comprehensive Income (IAS 1) rather

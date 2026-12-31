@@ -1,6 +1,45 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useState } from "react";
+
+const CASH_FLOW_CATEGORY_LABELS: Record<number, string> = {
+  0: "Not applicable",
+  1: "Operating",
+  2: "Investing",
+  3: "Financing",
+  4: "Cash and cash equivalents",
+  5: "Interest paid",
+  6: "Interest received",
+  7: "Dividends paid",
+  8: "Dividends received",
+  9: "Capitalised interest paid (US GAAP)",
+};
+const CASH_FLOW_CATEGORY_NAMES: Record<string, string> = {
+  NotApplicable: "Not applicable",
+  Operating: "Operating",
+  Investing: "Investing",
+  Financing: "Financing",
+  CashAndCashEquivalents: "Cash and cash equivalents",
+  InterestPaid: "Interest paid",
+  InterestReceived: "Interest received",
+  DividendsPaid: "Dividends paid",
+  DividendsReceived: "Dividends received",
+  CapitalisedInterestPaid: "Capitalised interest paid (US GAAP)",
+};
+function cashFlowCategoryValue(value: unknown): string {
+  if (typeof value === "number" || /^\\d+$/.test(String(value ?? ""))) return String(Number(value) || 0);
+  const values: Record<string, string> = {
+    NotApplicable: "0", Operating: "1", Investing: "2", Financing: "3",
+    CashAndCashEquivalents: "4", InterestPaid: "5", InterestReceived: "6",
+    DividendsPaid: "7", DividendsReceived: "8", CapitalisedInterestPaid: "9",
+  };
+  return values[String(value ?? "")] ?? "0";
+}
+function cashFlowCategoryLabel(value: unknown): string {
+  if (typeof value === "number" || /^\\d+$/.test(String(value ?? "")))
+    return CASH_FLOW_CATEGORY_LABELS[Number(value)] ?? "Not applicable";
+  return CASH_FLOW_CATEGORY_NAMES[String(value ?? "")] ?? "Not applicable";
+}
 import AppShell from "@/components/AppShell";
 import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import { api, extractErrorMessage } from "@/lib/api";
@@ -31,7 +70,7 @@ const STATUS_STYLE: Record<JournalStatus, string> = {
   Cancelled: "bg-slate-200 text-slate-500",
 };
 
-const emptyLine = () => ({ glAccountId: "", debit: "", credit: "", currency: "USD", exchangeRate: "1", narrative: "" });
+const emptyLine = () => ({ glAccountId: "", debit: "", credit: "", currency: "", exchangeRate: "1", narrative: "" });
 
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -42,7 +81,7 @@ export default function GlPage() {
   const [tab, setTab] = useState<"accounts" | "journals" | "fx-rates">("accounts");
   const [fxRates, setFxRates] = useState<FxRate[]>([]);
   const [fxRateDraft, setFxRateDraft] = useState({
-    fromCurrency: "USD", toCurrency: "ZWG", rateDate: new Date().toISOString().slice(0, 10),
+    fromCurrency: "", toCurrency: "", rateDate: new Date().toISOString().slice(0, 10),
     rate: "", isManualOverride: false, rateSource: "Manual entry", sourceReference: "",
   });
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +92,9 @@ export default function GlPage() {
   const [reason, setReason] = useState("");
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [newAccount, setNewAccount] = useState({ code: "", name: "", type: "Asset", currency: "USD", isBankAccount: false, isControlAccount: false });
+  const [newAccount, setNewAccount] = useState({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false, cashFlowCategory: "0" });
+  const [cashFlowCategoryDrafts, setCashFlowCategoryDrafts] = useState<Record<string, string>>({});
+  const [cashFlowCategoryBusyId, setCashFlowCategoryBusyId] = useState<string | null>(null);
   const [draft, setDraft] = useState({ entryDate: new Date().toISOString().slice(0, 10), description: "", reference: "", lines: [emptyLine(), emptyLine()] });
 
   function load() {
@@ -99,11 +140,33 @@ export default function GlPage() {
     e.preventDefault();
     setError(null);
     try {
-      await api.post("/gl/accounts", newAccount);
-      setNewAccount({ code: "", name: "", type: "Asset", currency: "USD", isBankAccount: false, isControlAccount: false });
+      await api.post("/gl/accounts", { ...newAccount, cashFlowCategory: Number(newAccount.cashFlowCategory) });
+      setNewAccount({ code: "", name: "", type: "Asset", currency: "", isBankAccount: false, isControlAccount: false, cashFlowCategory: "0" });
       load();
     } catch (err) {
       setError(extractErrorMessage(err));
+    }
+  }
+
+  async function saveAccountCashFlowCategory(accountId: string) {
+    const cashFlowCategory = cashFlowCategoryDrafts[accountId];
+    if (cashFlowCategory === undefined) return;
+    setError(null);
+    setNotice(null);
+    setCashFlowCategoryBusyId(accountId);
+    try {
+      await api.put(`/gl/accounts/${accountId}/cash-flow-category`, { cashFlowCategory: Number(cashFlowCategory) });
+      setNotice("Cash-flow classification saved.");
+      setCashFlowCategoryDrafts(current => {
+        const next = { ...current };
+        delete next[accountId];
+        return next;
+      });
+      load();
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setCashFlowCategoryBusyId(null);
     }
   }
 
@@ -236,7 +299,7 @@ export default function GlPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 card overflow-x-auto">
             <table className="table-base">
-              <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Currency</th><th>Balance</th><th></th></tr></thead>
+              <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Currency</th><th>Cash flow class</th><th>Balance</th><th></th></tr></thead>
               <tbody>
                 {accounts.map((a) => (
                   <tr key={a.id} className={a.isActive === false ? "text-slate-400" : ""}>
@@ -244,6 +307,26 @@ export default function GlPage() {
                     <td>{a.name}{a.isActive === false && <span className="ml-2 text-xs rounded bg-slate-200 px-1.5 py-0.5">Inactive</span>}</td>
                     <td>{a.type}</td>
                     <td>{a.currency}</td>
+                    <td title={cashFlowCategoryLabel(a.cashFlowCategory)}>
+                      <div className="flex items-center gap-1 min-w-48">
+                        <select className="input !py-1 !text-xs min-w-32" value={cashFlowCategoryDrafts[a.id] ?? cashFlowCategoryValue(a.cashFlowCategory)}
+                          disabled={!can("gl.accounts.manage") || !!a.isBankAccount}
+                          onChange={e => setCashFlowCategoryDrafts(current => ({ ...current, [a.id]: e.target.value }))}>
+                          <option value="0">Not applicable</option><option value="1">Operating</option><option value="2">Investing</option>
+                          <option value="3">Financing</option><option value="4">Cash equivalents</option><option value="5">Interest paid</option>
+                          <option value="6">Interest received</option><option value="7">Dividends paid</option><option value="8">Dividends received</option>
+                          <option value="9">Capitalised interest paid (US GAAP)</option>
+                        </select>
+                        {can("gl.accounts.manage") && cashFlowCategoryDrafts[a.id] !== undefined &&
+                          cashFlowCategoryDrafts[a.id] !== cashFlowCategoryValue(a.cashFlowCategory) && (
+                            <button className="btn-secondary !px-2 !py-1 text-xs" disabled={cashFlowCategoryBusyId === a.id}
+                              onClick={() => saveAccountCashFlowCategory(a.id)}>
+                              {cashFlowCategoryBusyId === a.id ? "Saving…" : "Save"}
+                            </button>
+                          )}
+                      </div>
+                      {a.isBankAccount && <span className="text-xs text-slate-500">Bank accounts are cash equivalents.</span>}
+                    </td>
                     <td className="text-right">{Number(a.currentBalance).toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
                     <td className="text-right">
                       {can("gl.accounts.manage") && (
@@ -268,7 +351,25 @@ export default function GlPage() {
                   {["Asset", "Liability", "Equity", "Income", "Expense"].map((t) => <option key={t}>{t}</option>)}
                 </select>
               </div>
-              <div><label className="label">Currency</label><input className="input" value={newAccount.currency} onChange={(e) => setNewAccount({ ...newAccount, currency: e.target.value })} /></div>
+              <div><label className="label">Currency</label><input className="input" maxLength={3} placeholder="Company functional currency" value={newAccount.currency} onChange={(e) => setNewAccount({ ...newAccount, currency: e.target.value.toUpperCase() })} /></div>
+              <div>
+                <label className="label">Cash flow classification</label>
+                <select className="input" value={newAccount.cashFlowCategory} onChange={(e) => setNewAccount({ ...newAccount, cashFlowCategory: e.target.value })}>
+                  <option value="0">Not applicable / unclassified</option>
+                  <option value="1">Operating</option>
+                  <option value="2">Investing</option>
+                  <option value="3">Financing</option>
+                  <option value="4">Cash and cash equivalents</option>
+                  <option value="5">Interest paid</option>
+                  <option value="6">Interest received</option>
+                  <option value="7">Dividends paid</option>
+                  <option value="8">Dividends received</option>
+                  <option value="9">Capitalised interest paid (US GAAP)</option>
+                </select>
+                <p className="text-xs text-slate-500 mt-1">Use a dedicated liability account for capitalised interest payable. US GAAP classifies qualifying PP&amp;E/productive-asset interest actually paid as investing; other frameworks require the underlying-asset activity mapping or applicable policy before reporting.</p>
+              </div>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newAccount.isBankAccount} onChange={(e) => setNewAccount({ ...newAccount, isBankAccount: e.target.checked })} /> Bank / cash account</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newAccount.isControlAccount} onChange={(e) => setNewAccount({ ...newAccount, isControlAccount: e.target.checked })} /> Control account</label>
               <button className="btn-primary w-full">Add Account</button>
             </form>
           )}

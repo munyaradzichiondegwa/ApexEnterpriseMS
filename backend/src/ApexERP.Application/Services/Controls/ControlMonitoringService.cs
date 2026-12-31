@@ -263,11 +263,12 @@ namespace ApexERP.Application.Services
             var empty = await posted.Where(j => !j.Lines.Any()).CountAsync(ct);
             results.Add(new("F", "No posted journal is missing its lines", empty == 0, empty == 0 ? "All posted journals have lines." : $"{empty} posted journal(s) have no lines."));
 
-            // G. Reversals: each reversed journal has exactly one reversing entry
-            var reversed = await _db.JournalEntries.Where(j => j.CompanyId == companyId && j.Status == JournalStatus.Reversed).Select(j => j.Id).ToListAsync(ct);
-            var reversalCounts = await _db.JournalEntries.Where(j => j.CompanyId == companyId && j.ReversalOfId != null).GroupBy(j => j.ReversalOfId!.Value).Select(g => new { g.Key, N = g.Count() }).ToListAsync(ct);
-            var badRev = reversed.Count(id => reversalCounts.FirstOrDefault(r => r.Key == id)?.N != 1) + reversalCounts.Count(r => r.N > 1 && !reversed.Contains(r.Key));
-            results.Add(new("G", "Every reversal is recorded exactly once", badRev == 0, badRev == 0 ? "Reversals are consistent." : $"{badRev} reversal inconsistency(ies)."));
+            // G. Reversals: validate exact source/reversal evidence, not just pointer counts.
+            var badRev = await ReconciliationService.CountInvalidJournalReversalEvidenceAsync(
+                _db.JournalEntries, new[] { companyId }, ct);
+            results.Add(new("G", "Every reversal is recorded exactly once with exact source evidence", badRev == 0,
+                badRev == 0 ? "Every reversed journal has one exact, balanced, same-company posted reversal." :
+                    $"{badRev} reversal evidence inconsistency(ies)."));
 
             // H. The ledger as a whole balances
             var totals = await _db.JournalEntries.Where(j => j.CompanyId == companyId && (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))

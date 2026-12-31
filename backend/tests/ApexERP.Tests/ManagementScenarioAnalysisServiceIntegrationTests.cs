@@ -9,7 +9,95 @@ namespace ApexERP.Tests;
 public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 {
     [PostgresFact]
-    public async Task Scenarios_use_three_month_posted_gl_actuals_and_exclude_activity_after_the_as_of_date()
+    public async Task Credit_only_expense_baseline_remains_signed_in_scenarios()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var asOf = DateTime.UtcNow.Date;
+        var start = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-1);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Credit baseline tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Credit baseline company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Expense", Type = GlAccountType.Expense },
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
+                Year = start.Year, PeriodNo = 1, StartDate = start, EndDate = start.AddMonths(1).AddDays(-1), Status = PeriodStatus.Open });
+            var journal = new JournalEntry { Id = Guid.NewGuid(), CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "CREDIT-BASE", Description = "Expense refund", EntryDate = start,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = cashId, Debit = 120m, BaseDebit = 120m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = expenseId, Credit = 120m, BaseCredit = 120m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var result = await new ManagementScenarioAnalysisService(context).RunAsync(companyId,
+            new ManagementScenarioAnalysisRequest(asOf, 1,
+                new[] { new ManagementScenarioAssumption("Baseline", 0m, 0m) }, ActualsMonths: 1));
+        Assert.Equal(-120m, result.ActualOperatingExpense);
+        Assert.Equal(-120m, result.AverageMonthlyOperatingExpense);
+        Assert.Equal(-120m, result.Scenarios.Single().Months.Single().ProjectedOperatingExpense);
+        Assert.Equal(120m, result.Scenarios.Single().Months.Single().ProjectedOperatingResult);
+    }
+
+    [PostgresFact]
+    public async Task Management_scenarios_reject_an_unmatched_reversal_pointer()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var originalId = Guid.NewGuid();
+        var asOf = DateTime.UtcNow.Date;
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Scenario reversal tenant", IsActive = true });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Scenario reversal company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = asOf.Year, PeriodNo = 1,
+                StartDate = new DateTime(asOf.Year, 1, 1), EndDate = new DateTime(asOf.Year, 12, 31)
+            });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = originalId, CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "SCENARIO-REV-SOURCE", EntryDate = asOf.AddDays(-5),
+                    Source = JournalSource.Manual, Reference = "SCENARIO-REV-SOURCE",
+                    Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
+                    CompanyId = companyId, PeriodId = periodId,
+                    EntryNo = "SCENARIO-REV-ORPHAN", EntryDate = asOf.AddDays(-4),
+                    Source = JournalSource.Manual, Reference = "SCENARIO-REV-SOURCE",
+                    Status = JournalStatus.Posted, ReversalOfId = originalId
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ManagementScenarioAnalysisService(context);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RunAsync(companyId,
+            new ManagementScenarioAnalysisRequest(asOf, 1,
+                new[] { new ManagementScenarioAssumption("Baseline", 0m, 0m) })));
+    }
+
+    [PostgresFact]
+    public async Task Scenarios_use_completed_month_gl_actuals_and_exclude_partial_as_of_month()
     {
         await using var db = await TestDb.CreateAsync();
         var tenantId = Guid.NewGuid();
@@ -19,7 +107,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         var expenseId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
         var asOf = DateTime.UtcNow.Date;
-        var actualsStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-2);
+        var actualsStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-3);
 
         await using (var seed = db.NewContext(null))
         {
@@ -117,20 +205,20 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 
         Assert.Equal("USD", result.FunctionalCurrency);
         Assert.Equal(actualsStart, result.ActualsPeriodStart);
-        Assert.Equal(asOf, result.ActualsPeriodEnd);
+        Assert.Equal(new DateTime(asOf.Year, asOf.Month, 1).AddDays(-1), result.ActualsPeriodEnd);
         Assert.Equal(3, result.ActualsMonths);
-        Assert.Equal(3800m, result.ActualRevenue);
-        Assert.Equal(2250m, result.ActualOperatingExpense);
-        Assert.Equal(1266.67m, Math.Round(result.AverageMonthlyRevenue, 2));
-        Assert.Equal(750m, result.AverageMonthlyOperatingExpense);
+        Assert.Equal(2600m, result.ActualRevenue);
+        Assert.Equal(1550m, result.ActualOperatingExpense);
+        Assert.Equal(866.67m, Math.Round(result.AverageMonthlyRevenue, 2));
+        Assert.Equal(516.67m, Math.Round(result.AverageMonthlyOperatingExpense, 2));
         Assert.Equal(new DateTime(asOf.Year, asOf.Month, 1).AddMonths(1), result.ForecastStart);
         Assert.Equal(2, result.HorizonMonths);
         Assert.Equal(3, result.MonthlyActuals.Count);
         Assert.Equal(1000m, result.MonthlyActuals[0].Revenue);
         Assert.Equal(600m, result.MonthlyActuals[0].OperatingExpense);
         Assert.Equal(400m, result.MonthlyActuals[0].OperatingResult);
-        Assert.Equal(1200m, result.MonthlyActuals[2].Revenue);
-        Assert.Equal(700m, result.MonthlyActuals[2].OperatingExpense);
+        Assert.Equal(0m, result.MonthlyActuals[2].Revenue);
+        Assert.Equal(0m, result.MonthlyActuals[2].OperatingExpense);
         Assert.Equal(result.ActualRevenue, result.ActualAccountBreakdown
             .Where(x => x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.Amount));
         Assert.Equal(result.ActualOperatingExpense, result.ActualAccountBreakdown
@@ -150,7 +238,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
             Assert.Equal(account.LineCount, account.Sources.Sum(s => s.LineCount));
         });
         Assert.DoesNotContain(result.ActualAccountBreakdown, x => x.AccountId == cashId);
-        Assert.Equal(3, result.MonthlyAccountBreakdown.Select(x => x.PeriodStart).Distinct().Count());
+        Assert.Equal(2, result.MonthlyAccountBreakdown.Select(x => x.PeriodStart).Distinct().Count());
         Assert.DoesNotContain(result.MonthlyAccountBreakdown, x => x.AccountId == cashId);
         foreach (var month in result.MonthlyActuals)
         {
@@ -184,9 +272,9 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         }
 
         var baseline = result.Scenarios.Single(x => x.Name == "Baseline");
-        Assert.Equal(2533.34m, baseline.TotalProjectedRevenue);
-        Assert.Equal(1500m, baseline.TotalProjectedOperatingExpense);
-        Assert.Equal(1033.34m, baseline.TotalProjectedOperatingResult);
+        Assert.Equal(1733.34m, baseline.TotalProjectedRevenue);
+        Assert.Equal(1033.34m, baseline.TotalProjectedOperatingExpense);
+        Assert.Equal(700m, baseline.TotalProjectedOperatingResult);
         foreach (var scenario in result.Scenarios)
         {
             foreach (var month in scenario.Months)
@@ -196,6 +284,20 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         }
         Assert.Contains("not an approved forecast", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("payroll commitments", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
+
+        var sixMonthResult = await service.RunAsync(companyId, new ManagementScenarioAnalysisRequest(
+            asOf, 2,
+            new[] { new ManagementScenarioAssumption("Baseline", 0m, 0m) },
+            ActualsMonths: 6));
+        Assert.Equal(6, sixMonthResult.ActualsMonths);
+        Assert.Equal(6, sixMonthResult.MonthlyActuals.Count);
+        Assert.Equal(actualsStart.AddMonths(-3), sixMonthResult.ActualsPeriodStart);
+        Assert.Equal(result.ActualRevenue, sixMonthResult.ActualRevenue);
+        Assert.Equal(result.ActualOperatingExpense, sixMonthResult.ActualOperatingExpense);
+        Assert.Equal(Math.Round(result.ActualRevenue / 6m, 2),
+            Math.Round(sixMonthResult.AverageMonthlyRevenue, 2));
+        Assert.Equal(Math.Round(result.ActualOperatingExpense / 6m, 2),
+            Math.Round(sixMonthResult.AverageMonthlyOperatingExpense, 2));
     }
 
     [PostgresFact]
@@ -223,6 +325,8 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
             valid with { HorizonMonths = 25 }));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
+            valid with { ActualsMonths = 37 }));
         await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
             valid with { AsOfDate = asOf.AddDays(1) }));
         await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
@@ -271,6 +375,12 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.RunAsync(requestedCompanyId, request));
+        await using (var unscopedContext = db.NewContext(null, tenantId: tenantId))
+        {
+            var unscopedService = new ManagementScenarioAnalysisService(unscopedContext);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                unscopedService.RunAsync(authenticatedCompanyId, request));
+        }
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.RunAsync(authenticatedCompanyId, request with { GrantId = Guid.NewGuid() }));
         await Assert.ThrowsAsync<ArgumentException>(() =>
@@ -293,7 +403,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         var expenseId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
         var asOf = DateTime.UtcNow.Date;
-        var start = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-2);
+        var start = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-3);
 
         await using (var seed = db.NewContext(null))
         {

@@ -14,7 +14,7 @@ namespace ApexERP.Application.Services
         List<TrialBalanceLine> Assets, List<TrialBalanceLine> Liabilities, List<TrialBalanceLine> Equity)
     {
         /// <summary>Assets minus (Liabilities + Equity). The accounting equation requires this to be zero.</summary>
-        public decimal Difference => Math.Round(TotalAssets - TotalLiabilities - TotalEquity, 6);
+        public decimal Difference => JournalValidator.Round(TotalAssets - TotalLiabilities - TotalEquity);
         public bool IsBalanced => Difference == 0m;
     }
 
@@ -46,6 +46,8 @@ namespace ApexERP.Application.Services
 
         public async Task<List<TrialBalanceLine>> GetTrialBalanceAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
+            await ReconciliationService.EnsureExactJournalReversalEvidenceAsync(
+                _db.JournalEntries, new[] { companyId }, ct, "Trial balance");
             // No IsActive filter: see class remarks. Accounts with no activity at all are skipped below anyway.
             var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId).ToListAsync(ct);
 
@@ -58,6 +60,7 @@ namespace ApexERP.Application.Services
                 .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
                 .ToListAsync(ct);
 
+            EnsureCompanyAccountOwnership(companyId, accounts.Select(x => x.Id), movementsByAccount.Select(x => x.AccountId));
             var lookup = movementsByAccount.ToDictionary(m => m.AccountId, m => (m.Debit, m.Credit));
 
             var result = new List<TrialBalanceLine>();
@@ -79,6 +82,8 @@ namespace ApexERP.Application.Services
         {
             if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
                 throw new ArgumentException("A valid income-statement reporting period is required.");
+            await ReconciliationService.EnsureExactJournalReversalEvidenceAsync(
+                _db.JournalEntries, new[] { companyId }, ct, "Income statement");
             var accounts = await _db.GlAccounts
                 .Where(a => a.CompanyId == companyId && (a.Type == GlAccountType.Income || a.Type == GlAccountType.Expense))
                 .ToListAsync(ct);
@@ -93,6 +98,8 @@ namespace ApexERP.Application.Services
                 .GroupBy(l => l.GlAccountId)
                 .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
                 .ToListAsync(ct);
+            var companyAccountIds = await _db.GlAccounts.Where(a => a.CompanyId == companyId).Select(a => a.Id).ToListAsync(ct);
+            EnsureCompanyAccountOwnership(companyId, companyAccountIds, movements.Select(x => x.AccountId));
             var lookup = movements.ToDictionary(m => m.AccountId, m => (m.Debit, m.Credit));
 
             var incomeLines = new List<TrialBalanceLine>();
@@ -128,6 +135,15 @@ namespace ApexERP.Application.Services
 
         private async Task<List<OciLine>> GetOciLinesAsync(Guid companyId, DateTime start, DateTime endExclusive, CancellationToken ct)
         {
+            var companyAccountIds = await _db.GlAccounts
+                .Where(a => a.CompanyId == companyId).Select(a => a.Id).ToListAsync(ct);
+            var movementAccountIds = await _db.JournalLines
+                .Where(l => l.JournalEntry!.CompanyId == companyId
+                            && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
+                            && l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < endExclusive)
+                .Select(l => l.GlAccountId).Distinct().ToListAsync(ct);
+            EnsureCompanyAccountOwnership(companyId, companyAccountIds, movementAccountIds);
+
             var ociAccounts = await _db.GlAccounts
                 .Where(a => a.CompanyId == companyId && a.OciCategory != OciCategory.NotApplicable)
                 .ToListAsync(ct);
@@ -148,6 +164,16 @@ namespace ApexERP.Application.Services
                 .ToList();
         }
 
+        private static void EnsureCompanyAccountOwnership(
+            Guid companyId, IEnumerable<Guid> companyAccountIds, IEnumerable<Guid> movementAccountIds)
+        {
+            var allowed = companyAccountIds.ToHashSet();
+            var foreignOrMissing = movementAccountIds.Where(id => !allowed.Contains(id)).Distinct().ToList();
+            if (foreignOrMissing.Count != 0)
+                throw new InvalidOperationException(
+                    $"Financial reporting for company {companyId} found {foreignOrMissing.Count} posted ledger account reference(s) outside its own chart of accounts; the report is blocked.");
+        }
+
         public async Task<BalanceSheetResult> GetBalanceSheetAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
         {
             var tb = await GetTrialBalanceAsync(companyId, asOfDate, ct);
@@ -166,7 +192,7 @@ namespace ApexERP.Application.Services
             // first, then the current fiscal year. If closing entries have been posted these balances are simply zero.
             var cumulativeProfit = tb.Where(l => l.Type == GlAccountType.Income).Sum(l => l.Credit - l.Debit)
                                  - tb.Where(l => l.Type == GlAccountType.Expense).Sum(l => l.Debit - l.Credit);
-            var priorProfit = Math.Round(cumulativeProfit - currentYear.NetProfit, 6);
+            var priorProfit = JournalValidator.Round(cumulativeProfit - currentYear.NetProfit);
 
             if (priorProfit != 0m)
                 equity.Add(new TrialBalanceLine("RE-PY", "Retained Earnings (Prior Periods, not yet closed)", GlAccountType.Equity,
@@ -190,7 +216,7 @@ namespace ApexERP.Application.Services
             var tb = await GetTrialBalanceAsync(companyId, asOfDate, ct);
             var totalDebit = tb.Sum(l => l.Debit);
             var totalCredit = tb.Sum(l => l.Credit);
-            var tbDifference = Math.Round(totalDebit - totalCredit, 6);
+            var tbDifference = JournalValidator.Round(totalDebit - totalCredit);
 
             var balanceSheet = await GetBalanceSheetAsync(companyId, asOfDate, ct);
 
@@ -212,8 +238,20 @@ namespace ApexERP.Application.Services
         {
             if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
                 throw new ArgumentException("A valid financial-trend reporting period is required.");
+            await ReconciliationService.EnsureExactJournalReversalEvidenceAsync(
+                _db.JournalEntries, new[] { companyId }, ct, "Financial trend");
             var start = ReportingDates.StartInclusive(fromDate);
             var endExclusive = ReportingDates.EndExclusive(toDate);
+            var companyAccountIds = await _db.GlAccounts
+                .Where(a => a.CompanyId == companyId).Select(a => a.Id).ToListAsync(ct);
+            var movementAccountIds = await _db.JournalLines
+                .Where(l => l.JournalEntry!.CompanyId == companyId
+                            && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
+                            && l.JournalEntry.Source != JournalSource.YearEnd
+                            && l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < endExclusive)
+                .Select(l => l.GlAccountId).Distinct().ToListAsync(ct);
+            EnsureCompanyAccountOwnership(companyId, companyAccountIds, movementAccountIds);
+
             var grouped = await (
                 from line in _db.JournalLines
                 join account in _db.GlAccounts on line.GlAccountId equals account.Id

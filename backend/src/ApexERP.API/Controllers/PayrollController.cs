@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record RunPayrollRequest(int Month, int Year, Dictionary<Guid, decimal>? Allowances, string Currency = "USD");
+    public record RunPayrollRequest(int Month, int Year, Dictionary<Guid, decimal>? Allowances, string? Currency = null);
     public record ApprovePayrollRequest(Guid SalariesExpenseAccountId, Guid NssaEmployerExpenseAccountId,
         Guid PayeControlAccountId, Guid NssaControlAccountId, Guid AidsLevyControlAccountId, Guid NetPayControlAccountId);
     public record CreateLeaveRequest(Guid EmployeeId, DateTime StartDate, DateTime EndDate, string LeaveType = "Annual", string? Reason = null);
@@ -24,15 +24,15 @@ namespace ApexERP.API.Controllers
     public record SetEmployeeActiveRequest(bool IsActive);
     public record EmployeeLifecycleRequest(string EventType, DateTime EffectiveDate, string Reason, Guid? DepartmentId = null, string? Position = null, decimal? BasicSalary = null, string? Currency = null);
     public record CancelLeaveRequest(string Reason);
-    public record PreparePayrollStatutoryReturnRequest(int Year, int Month, string Currency);
+    public record PreparePayrollStatutoryReturnRequest(int Year, int Month, string? Currency = null);
     public record SubmitPayrollStatutoryReturnRequest(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference, string Agency = "ZIMRA");
     public record AcknowledgePayrollStatutoryReturnRequest(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference, string Agency = "ZIMRA");
-    public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, string Agency = "ZIMRA");
+    public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, Guid BankTransactionId, string Agency = "ZIMRA");
     public record PayrollStatutoryReturnSnapshot(Guid FilingId, Guid CompanyId, string TaxpayerTin, int Year, int Month,
         string Currency, int EmployeeCount, decimal GrossPayroll, decimal Paye, decimal NssaEmployee, decimal NssaEmployer,
         decimal AidsLevy, decimal TotalLiability, decimal YtdGrossPayroll, decimal YtdPaye, decimal YtdNssaEmployee,
         decimal YtdNssaEmployer, decimal YtdAidsLevy, decimal YtdTotalLiability, List<Guid> PayrollRunIds, DateTime PreparedAtUtc, string SnapshotHash);
-    public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, string Agency = "ZIMRA");
+    public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, string Agency, Guid BankTransactionId, Guid JournalEntryId, Guid StatementLineId);
     public record PayrollStatutorySubmissionEvidence(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference, string Agency);
     public record PayrollStatutoryAcknowledgementEvidence(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference, string Agency);
     public record PayrollRunReviewEvidence(Guid RunId, string Fingerprint, int IssueCount, Guid ReviewerId, DateTime ReviewedAtUtc, string Comment);
@@ -167,23 +167,35 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> CreateEmployee([FromBody] Employee e, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(e.EmployeeNo) || string.IsNullOrWhiteSpace(e.FirstName) ||
-                string.IsNullOrWhiteSpace(e.LastName) || e.StartDate == default || e.BasicSalary < 0m ||
-                string.IsNullOrWhiteSpace(e.Currency))
-                return BadRequest(new { error = "Employee number, names, start date, currency and a non-negative salary are required." });
-            var employeeNo = e.EmployeeNo.Trim();
-            var currency = e.Currency.Trim().ToUpperInvariant();
-            if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeNo == employeeNo, ct))
-                return Conflict(new { error = "The employee number already exists in this company." });
-            if (e.DepartmentId.HasValue && !await _db.Departments.AnyAsync(x => x.Id == e.DepartmentId && x.CompanyId == CompanyId && x.IsActive, ct))
-                return BadRequest(new { error = "The department must be active and belong to this company." });
-            e.Id = Guid.NewGuid(); e.CompanyId = CompanyId; e.EmployeeNo = employeeNo; e.Currency = currency;
-            e.FirstName = e.FirstName.Trim(); e.LastName = e.LastName.Trim(); e.Position = e.Position?.Trim();
-            e.StartDate = DateTime.SpecifyKind(e.StartDate.Date, DateTimeKind.Utc);
-            _db.Employees.Add(e);
-            _audit.Record(CompanyId, UserId, "Payroll.EmployeeLifecycle.Hired", "Payroll", "Employee", e.Id, null,
-                new { EventType = "Hire", EffectiveDate = e.StartDate, Reason = "Initial employee record created", e.EmployeeNo, e.DepartmentId, e.Position, e.BasicSalary, e.Currency, e.IsActive });
-            await _db.SaveChangesAsync(ct);
-            return Ok(e);
+                string.IsNullOrWhiteSpace(e.LastName) || e.StartDate == default || e.BasicSalary < 0m)
+                return BadRequest(new { error = "Employee number, names, start date and a non-negative salary are required." });
+
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
+                    .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var currency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(e.Currency) ? companyCurrency : e.Currency);
+                if (currency == null)
+                    return BadRequest(new { error = "A valid employee or company functional currency is required." });
+                var employeeNo = e.EmployeeNo.Trim();
+                if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeNo == employeeNo, token))
+                    return Conflict(new { error = "The employee number already exists in this company." });
+                if (e.DepartmentId.HasValue && !await _db.Departments.AnyAsync(x =>
+                    x.Id == e.DepartmentId && x.CompanyId == CompanyId && x.IsActive, token))
+                    return BadRequest(new { error = "The department must be active and belong to this company." });
+
+                e.Id = Guid.NewGuid(); e.CompanyId = CompanyId; e.EmployeeNo = employeeNo; e.Currency = currency;
+                e.FirstName = e.FirstName.Trim(); e.LastName = e.LastName.Trim(); e.Position = e.Position?.Trim();
+                e.StartDate = DateTime.SpecifyKind(e.StartDate.Date, DateTimeKind.Utc);
+                _db.Employees.Add(e);
+                _audit.Record(CompanyId, UserId, "Payroll.EmployeeLifecycle.Hired", "Payroll", "Employee", e.Id, null,
+                    new { EventType = "Hire", EffectiveDate = e.StartDate, Reason = "Initial employee record created",
+                        e.EmployeeNo, e.DepartmentId, e.Position, e.BasicSalary, e.Currency, e.IsActive });
+                await _db.SaveChangesAsync(token);
+                return Ok(e);
+            }, ct);
         }
 
         [HttpPut("employees/{id:guid}")]
@@ -478,22 +490,132 @@ namespace ApexERP.API.Controllers
                 yearToDate = new { EmployeeContribution = snapshot.YtdNssaEmployee, EmployerContribution = snapshot.YtdNssaEmployer } });
         }
 
+        [HttpGet("statutory-returns/{id:guid}/eligible-bank-transactions")]
+        [HasPermission("payroll.write")]
+        public async Task<IActionResult> GetEligibleStatutoryBankTransactions(
+            Guid id, [FromQuery] string agency, CancellationToken ct)
+        {
+            var agencyCode = (agency ?? string.Empty).Trim().ToUpperInvariant();
+            if (agencyCode != "ZIMRA" && agencyCode != "NSSA")
+                return BadRequest(new { error = "Select ZIMRA or NSSA for the statutory payment." });
+            var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
+            if (prepared?.AfterValueJson == null) return NotFound();
+            PayrollStatutoryReturnSnapshot? snapshot;
+            try { snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson); }
+            catch (JsonException) { return Conflict(new { error = "The immutable statutory snapshot is unreadable." }); }
+            if (snapshot == null || snapshot.FilingId != id || snapshot.CompanyId != CompanyId ||
+                snapshot.PayrollRunIds == null || snapshot.PayrollRunIds.Count == 0 ||
+                !VerifyPayrollStatutorySnapshot(snapshot))
+                return Conflict(new { error = "The statutory-return snapshot is invalid or outside the active company." });
+
+            var events = await GetPayrollStatutoryEventsAsync(id, ct);
+            var agencyAcknowledgements = events.Where(x =>
+                    x.Action == "PayrollStatutoryReturn.Acknowledged" ||
+                    x.Action == "PayrollStatutoryReturn.Rejected")
+                .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
+                .Where(x => x != null && x.Agency == agencyCode).ToList();
+            if (agencyAcknowledgements.Count != 1 || !agencyAcknowledgements[0]!.Accepted)
+                return Ok(Array.Empty<object>());
+            var acknowledgedAt = agencyAcknowledgements[0]!.AcknowledgedAt;
+
+            var usedIds = await _db.AuditLogs.AsNoTracking().Where(x =>
+                x.CompanyId == CompanyId && x.EntityType == "PayrollStatutoryReturn" &&
+                x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
+                .Select(x => x.AfterValueJson).ToListAsync(ct);
+            var usedBankTransactions = new HashSet<Guid>();
+            foreach (var json in usedIds)
+            {
+                try
+                {
+                    var evidence = JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(json ?? string.Empty);
+                    if (evidence != null && evidence.BankTransactionId != Guid.Empty)
+                        usedBankTransactions.Add(evidence.BankTransactionId);
+                }
+                catch (JsonException) { }
+            }
+
+            var expectedJournalReference = $"PAYROLL-STATUTORY:{id:N}:{agencyCode}";
+            var candidates = await (
+                from transaction in _db.BankTransactions.AsNoTracking()
+                join account in _db.BankAccounts.AsNoTracking() on transaction.BankAccountId equals account.Id
+                join journal in _db.JournalEntries.AsNoTracking() on transaction.JournalEntryId equals journal.Id
+                join statementLine in _db.BankStatementImportedTransactions.AsNoTracking()
+                    on transaction.MatchedStatementLineHash equals (Guid?)statementLine.Id
+                join batch in _db.BankStatementImportBatches.AsNoTracking()
+                    on statementLine.ImportBatchId equals batch.Id
+                where transaction.CompanyId == CompanyId && account.CompanyId == CompanyId &&
+                    journal.CompanyId == CompanyId && statementLine.CompanyId == CompanyId &&
+                    batch.CompanyId == CompanyId && transaction.IsReconciled &&
+                    transaction.Debit > 0m && transaction.Credit == 0m &&
+                    transaction.MatchedStatementLineHash == statementLine.Id &&
+                    statementLine.MatchedBankTransactionId == transaction.Id &&
+                    statementLine.Status == BankStatementImportedTransactionStatus.Matched &&
+                    batch.BankAccountId == account.Id && batch.Status == BankStatementImportStatus.Certified &&
+                    batch.AuthenticationMethod != BankStatementOriginAuthenticationMethod.UnverifiedUpload &&
+                    batch.AuthenticatedBy.HasValue && batch.AuthenticatedAt.HasValue &&
+                    batch.AuthenticationEvidenceReference != null && batch.AuthenticationEvidenceReference != "" &&
+                    journal.Status == JournalStatus.Posted && !journal.ReversalOfId.HasValue &&
+                    !_db.JournalEntries.Any(reversal =>
+                        reversal.CompanyId == CompanyId && reversal.ReversalOfId == journal.Id) &&
+                    (journal.Source == JournalSource.Bank || journal.Source == JournalSource.Manual) &&
+                    journal.Reference == expectedJournalReference &&
+                    journal.EntryDate.Date == transaction.TransactionDate.Date &&
+                    statementLine.TransactionDate.Date == transaction.TransactionDate.Date &&
+                    statementLine.Debit == transaction.Debit && statementLine.Credit == transaction.Credit &&
+                    statementLine.Reference != null && transaction.Reference != null &&
+                    string.Equals(statementLine.Reference!.Trim(), transaction.Reference!.Trim(), StringComparison.Ordinal) &&
+                    statementLine.Currency == account.Currency &&
+                    account.Currency == snapshot.Currency &&
+                    transaction.TransactionDate >= batch.PeriodStart &&
+                    transaction.TransactionDate < batch.PeriodEnd &&
+                    transaction.TransactionDate.Date >= acknowledgedAt.Date &&
+                    transaction.TransactionDate.Date <= DateTime.UtcNow.Date
+                orderby transaction.TransactionDate descending
+                select new
+                {
+                    transaction.Id, transaction.BankAccountId, BankAccountName = account.Name,
+                    account.Currency, transaction.TransactionDate, Amount = transaction.Debit,
+                    transaction.Reference
+                }).ToListAsync(ct);
+
+            var eligible = new List<object>();
+            foreach (var candidate in candidates)
+            {
+                if (usedBankTransactions.Contains(candidate.Id)) continue;
+                var validation = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+                    _db, CompanyId, id, snapshot.PayrollRunIds, snapshot.Currency, agencyCode,
+                    candidate.Amount, candidate.TransactionDate, candidate.Reference ?? string.Empty,
+                    candidate.Id, ct);
+                if (validation.IsValid)
+                    eligible.Add(new
+                    {
+                        candidate.Id, candidate.BankAccountId, candidate.BankAccountName,
+                        candidate.Currency, candidate.TransactionDate, candidate.Amount,
+                        candidate.Reference, validation.JournalEntryId, validation.StatementLineId
+                    });
+            }
+            return Ok(eligible);
+        }
+
         /// <summary>Creates an immutable payroll statutory-return snapshot. It prepares figures and does not transmit to ZIMRA or NSSA.</summary>
         [HttpPost("statutory-returns/prepare")]
         public async Task<IActionResult> PrepareStatutoryReturn([FromBody] PreparePayrollStatutoryReturnRequest request, CancellationToken ct)
         {
-            if (request.Year is < 2000 or > 2200 || request.Month is < 1 or > 12 ||
-                string.IsNullOrWhiteSpace(request.Currency) || request.Currency.Trim().Length != 3)
-                return BadRequest(new { error = "A valid payroll tax period and three-letter currency are required." });
-            var currency = request.Currency.Trim().ToUpperInvariant();
+            if (request.Year is < 2000 or > 2200 || request.Month is < 1 or > 12)
+                return BadRequest(new { error = "A valid payroll tax period is required." });
             try
             {
                 var snapshot = await _db.InTransactionAsync(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"payroll-statutory-period:{CompanyId:N}:{request.Year}:{request.Month}:{currency}", token);
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                     var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, token);
                     if (company == null || string.IsNullOrWhiteSpace(company.ZimbabweTaxpayerTin))
                         throw new InvalidOperationException("Configure the company's Zimbabwe taxpayer TIN before preparing a payroll statutory return.");
+                    var currency = JournalValidator.NormaliseCurrency(
+                        string.IsNullOrWhiteSpace(request.Currency) ? company.FunctionalCurrency : request.Currency)
+                        ?? throw new InvalidOperationException("A valid company functional or requested payroll filing currency is required.");
+                    await _db.AcquireTransactionLockAsync(
+                        $"payroll-statutory-period:{CompanyId:N}:{request.Year}:{request.Month}:{currency}", token);
                     var runs = await _db.PayrollRuns.Include(x => x.Lines)
                         .Where(x => x.CompanyId == CompanyId && x.PeriodYear == request.Year && x.PeriodMonth == request.Month &&
                             x.Currency == currency && x.Status == PayrollRunStatus.Posted)
@@ -572,6 +694,9 @@ namespace ApexERP.API.Controllers
             {
                 var result = await _db.InTransactionAsync(async token =>
                 {
+                    // Keep payment evidence validation in the same configuration-first lock order
+                    // as every posting/reversal path that depends on company currency and GL mappings.
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                     await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", token);
                     if (await GetPayrollStatutoryPreparedEventAsync(id, token) == null)
                         throw new KeyNotFoundException("Prepared statutory return not found.");
@@ -642,37 +767,94 @@ namespace ApexERP.API.Controllers
             var agency = (request.Agency ?? string.Empty).Trim().ToUpperInvariant();
             if (agency != "ZIMRA" && agency != "NSSA")
                 return BadRequest(new { error = "Payment agency must be ZIMRA or NSSA." });
-            if (request.PaidAt == default || request.Amount <= 0m || string.IsNullOrWhiteSpace(request.PaymentReference) ||
+            if (request.PaidAt == default || request.PaidAt.Date > DateTime.UtcNow.Date ||
+                request.Amount <= 0m || request.BankTransactionId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(request.PaymentReference) ||
                 string.IsNullOrWhiteSpace(request.EvidenceReference) || request.PaymentReference.Trim().Length > 200 ||
                 request.EvidenceReference.Trim().Length > 1000)
-                return BadRequest(new { error = "Payment date, positive amount, payment reference and evidence reference are required." });
+                return BadRequest(new { error = "A non-future payment date, positive amount, reconciled bank transaction, payment reference and evidence reference are required." });
             try
             {
                 var result = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireTransactionLockAsync($"payroll-statutory-banktx:{CompanyId:N}:{request.BankTransactionId:N}", token);
                     var prepared = await GetPayrollStatutoryPreparedEventAsync(id, token);
                     if (prepared == null) throw new KeyNotFoundException("Prepared statutory return not found.");
-                    var prior = await GetPayrollStatutoryEventsAsync(id, token);
-                    var acknowledgements = prior.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged")
-                        .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
-                        .Where(x => x != null && x.Agency == agency && x.Accepted).ToList();
-                    if (acknowledgements.Count == 0)
-                        throw new InvalidOperationException($"Payment evidence can only be recorded after an accepted {agency} acknowledgement.");
                     var snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson ?? string.Empty);
-                    if (snapshot == null) throw new InvalidOperationException("The immutable statutory-return snapshot is unreadable.");
-                    var previousPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
+                    if (snapshot == null || snapshot.FilingId != id || snapshot.CompanyId != CompanyId ||
+                        snapshot.PayrollRunIds == null || snapshot.PayrollRunIds.Count == 0 ||
+                        !VerifyPayrollStatutorySnapshot(snapshot))
+                        throw new InvalidOperationException("The immutable statutory-return snapshot is unreadable, altered or outside the active company.");
+                    var prior = await GetPayrollStatutoryEventsAsync(id, token);
+                    var acknowledgements = prior.Where(x =>
+                            x.Action == "PayrollStatutoryReturn.Acknowledged" ||
+                            x.Action == "PayrollStatutoryReturn.Rejected")
+                        .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
+                        .Where(x => x != null && x.Agency == agency).ToList();
+                    if (acknowledgements.Count != 1 || !acknowledgements[0]!.Accepted)
+                        throw new InvalidOperationException($"Payment evidence requires exactly one accepted {agency} acknowledgement and no later rejection.");
+                    var acknowledgedAt = acknowledgements[0]!.AcknowledgedAt;
+                    if (request.PaidAt.Date < acknowledgedAt.Date)
+                        throw new InvalidOperationException("The statutory payment date cannot precede the accepted agency acknowledgement.");
+                    var priorPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
                         .Select(x => JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(x.AfterValueJson ?? string.Empty))
-                        .Where(x => x != null && x.Agency == agency).Sum(x => x!.Amount);
+                        .Where(x => x != null && x.Agency == agency).ToList();
+                    if (priorPayments.Any(x => x!.BankTransactionId == Guid.Empty ||
+                        x.JournalEntryId == Guid.Empty || x.StatementLineId == Guid.Empty))
+                        throw new InvalidOperationException("A previous statutory payment event lacks bank-statement and posted-journal linkage; resolve that evidence before recording another payment.");
+                    if (priorPayments.Any(x => request.PaidAt.Date < x!.PaidAt.Date))
+                        throw new InvalidOperationException("A statutory payment cannot be backdated before an earlier recorded payment.");
+                    var paymentReferences = priorPayments.Select(x => x!.PaymentReference).ToHashSet(StringComparer.Ordinal);
+                    if (!paymentReferences.Add(request.PaymentReference.Trim()))
+                        throw new InvalidOperationException("This statutory payment reference has already been recorded for the agency.");
+                    foreach (var previous in priorPayments)
+                    {
+                        var previousValidation = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+                            _db, CompanyId, id, snapshot.PayrollRunIds, snapshot.Currency, agency,
+                            previous!.Amount, previous.PaidAt, previous.PaymentReference,
+                            previous.BankTransactionId, token);
+                        if (!previousValidation.IsValid ||
+                            previousValidation.JournalEntryId != previous.JournalEntryId ||
+                            previousValidation.StatementLineId != previous.StatementLineId)
+                            throw new InvalidOperationException("A previous statutory payment no longer has exact bank, statement and GL evidence.");
+                    }
+                    var companyPaymentEvents = await _db.AuditLogs.Where(x =>
+                        x.CompanyId == CompanyId && x.EntityType == "PayrollStatutoryReturn" &&
+                        x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
+                        .Select(x => x.AfterValueJson).ToListAsync(token);
+                    if (companyPaymentEvents.Any(json =>
+                    {
+                        try
+                        {
+                            var evidence = JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(json ?? string.Empty);
+                            return evidence?.BankTransactionId == request.BankTransactionId;
+                        }
+                        catch (JsonException) { return false; }
+                    }))
+                        throw new InvalidOperationException("This reconciled bank transaction has already been allocated to another statutory payment.");
+                    var validation = await PayrollStatutoryPaymentEvidenceValidator.ValidateAsync(
+                        _db, CompanyId, id, snapshot.PayrollRunIds, snapshot.Currency, agency,
+                        request.Amount, request.PaidAt, request.PaymentReference.Trim(),
+                        request.BankTransactionId, token);
+                    if (!validation.IsValid || !validation.JournalEntryId.HasValue || !validation.StatementLineId.HasValue)
+                        throw new InvalidOperationException(validation.Error ?? "The statutory payment bank/GL evidence is invalid.");
+                    var previousPayments = priorPayments.Sum(x => x!.Amount);
                     var agencyLiability = agency == "ZIMRA" ? snapshot.Paye + snapshot.AidsLevy : snapshot.NssaEmployee + snapshot.NssaEmployer;
                     if (previousPayments + request.Amount > agencyLiability)
                         throw new InvalidOperationException($"Recorded {agency} payments would exceed the agency liability in the prepared snapshot.");
                     var payment = new PayrollStatutoryPaymentEvidence(request.PaidAt, request.Amount,
-                        request.PaymentReference.Trim(), request.EvidenceReference.Trim(), agency);
+                        request.PaymentReference.Trim(), request.EvidenceReference.Trim(), agency,
+                        request.BankTransactionId, validation.JournalEntryId.Value, validation.StatementLineId.Value);
                     _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.PaymentConfirmed", "Payroll",
-                        "PayrollStatutoryReturn", id, new { Agency = agency, Outstanding = agencyLiability - previousPayments }, payment);
+                        "PayrollStatutoryReturn", id,
+                        new { Agency = agency, Outstanding = agencyLiability - previousPayments,
+                            request.BankTransactionId, JournalEntryId = validation.JournalEntryId,
+                            StatementLineId = validation.StatementLineId }, payment);
                     await _db.SaveChangesAsync(token);
-                    return new { filingId = id, agency, recordedPayments = previousPayments + request.Amount,
+                    return new { filingId = id, agency, bankTransactionId = request.BankTransactionId,
+                        journalEntryId = validation.JournalEntryId, statementLineId = validation.StatementLineId,
+                        recordedPayments = previousPayments + request.Amount,
                         outstanding = agencyLiability - previousPayments - request.Amount };
                 }, ct);
                 return Ok(result);
@@ -711,12 +893,79 @@ namespace ApexERP.API.Controllers
 
         [HttpPost("paye-bands")]
         [HasPermission(Permissions.PayrollConfigManage)]
-        public async Task<IActionResult> CreatePayeBand([FromBody] PayeTaxBand b)
+        public async Task<IActionResult> CreatePayeBand([FromBody] PayeTaxBand b, CancellationToken ct)
         {
-            b.CompanyId = CompanyId;
-            _db.PayeTaxBands.Add(b);
-            await _db.SaveChangesAsync();
-            return Ok(b);
+            var currency = JournalValidator.NormaliseCurrency(b.Currency);
+            if (currency == null || b.EffectiveFrom == default || b.LowerBound < 0m ||
+                b.Rate is < 0m or > 1m || b.Deduct < 0m ||
+                (b.UpperBound.HasValue && b.UpperBound.Value <= b.LowerBound) ||
+                (b.EffectiveTo.HasValue && b.EffectiveTo.Value.Date < b.EffectiveFrom.Date))
+                return BadRequest(new { error = "A valid currency, effective date, non-negative lower bound and deduction, rate from zero to one, and upper/effective date ranges are required." });
+
+            try
+            {
+                var created = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                    await _db.AcquireTransactionLockAsync(
+                        $"payroll-paye-bands:{CompanyId:N}:{currency}", token);
+
+                    var effectiveFrom = b.EffectiveFrom.Date;
+                    var allBands = await _db.PayeTaxBands.Where(x =>
+                        x.CompanyId == CompanyId && x.Currency == currency).ToListAsync(token);
+                    var sameSchedule = allBands.Where(x => x.EffectiveFrom.Date == effectiveFrom).ToList();
+                    DateTime? effectiveTo;
+
+                    if (sameSchedule.Count > 0)
+                    {
+                        effectiveTo = sameSchedule[0].EffectiveTo?.Date;
+                        if (sameSchedule.Any(x => x.EffectiveTo?.Date != effectiveTo) ||
+                            (b.EffectiveTo.HasValue && b.EffectiveTo.Value.Date != effectiveTo))
+                            throw new InvalidOperationException("Every band in the same currency/effective-date schedule must share one effective-to date.");
+                    }
+                    else
+                    {
+                        var nextEffectiveFrom = allBands.Where(x => x.EffectiveFrom.Date > effectiveFrom)
+                            .Select(x => x.EffectiveFrom.Date).OrderBy(x => x).FirstOrDefault();
+                        effectiveTo = b.EffectiveTo?.Date;
+                        if (nextEffectiveFrom != default)
+                        {
+                            var beforeNextSchedule = nextEffectiveFrom.AddDays(-1);
+                            if (!effectiveTo.HasValue || effectiveTo.Value > beforeNextSchedule)
+                                effectiveTo = beforeNextSchedule;
+                        }
+                        if (effectiveTo.HasValue && effectiveTo.Value < effectiveFrom)
+                            throw new InvalidOperationException("The PAYE band schedule overlaps a later effective schedule.");
+
+                        foreach (var previous in allBands.Where(x => x.EffectiveFrom.Date < effectiveFrom &&
+                            (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= effectiveFrom)))
+                            previous.EffectiveTo = effectiveFrom.AddDays(-1);
+                    }
+
+                    var upper = b.UpperBound ?? decimal.MaxValue;
+                    if (sameSchedule.Any(x =>
+                        b.LowerBound <= (x.UpperBound ?? decimal.MaxValue) && x.LowerBound <= upper))
+                        throw new InvalidOperationException("This PAYE band overlaps an existing band in the same currency/effective-date schedule.");
+
+                    b.Id = Guid.NewGuid();
+                    b.CompanyId = CompanyId;
+                    b.Currency = currency;
+                    b.EffectiveFrom = effectiveFrom;
+                    b.EffectiveTo = effectiveTo;
+                    b.CreatedBy = UserId;
+                    _db.PayeTaxBands.Add(b);
+                    _audit.Record(CompanyId, UserId, "Payroll.PayeTaxBand.Created", "Payroll",
+                        nameof(PayeTaxBand), b.Id, null,
+                        new { b.Currency, b.LowerBound, b.UpperBound, b.Rate, b.Deduct, b.EffectiveFrom, b.EffectiveTo });
+                    await _db.SaveChangesAsync(token);
+                    return b;
+                }, ct);
+                return Ok(created);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
         }
 
         [HttpGet("runs")]
@@ -914,20 +1163,18 @@ namespace ApexERP.API.Controllers
 
         /// <summary>Runs payroll using company-configured PAYE bands and approved, effective-dated statutory rates.</summary>
         [HttpPost("run")]
-        public async Task<IActionResult> RunPayroll(RunPayrollRequest req)
+        public async Task<IActionResult> RunPayroll(RunPayrollRequest req, CancellationToken ct)
         {
             try
             {
                 if (req.Month is < 1 or > 12 || req.Year is < 2000 or > 2200 ||
-                    string.IsNullOrWhiteSpace(req.Currency) ||
                     (req.Allowances?.Any(x => x.Value < 0m) ?? false))
-                    return BadRequest(new { error = "Select a valid payroll period, currency and non-negative employee allowances." });
-                var currency = req.Currency.Trim().ToUpperInvariant();
-                var result = await _db.InTransactionAsync(async token =>
-                {
-                    await _db.AcquireTransactionLockAsync($"payroll-run:{CompanyId:N}:{req.Year}:{req.Month}:{currency}", token);
-                    return await _payroll.RunAsync(CompanyId, req.Month, req.Year, req.Allowances, currency, token);
-                });
+                    return BadRequest(new { error = "Select a valid payroll period and non-negative employee allowances." });
+
+                // PayrollService resolves an omitted currency from the company functional currency
+                // inside the company-configuration transaction, before acquiring the period lock.
+                var result = await _payroll.RunAsync(
+                    CompanyId, req.Month, req.Year, req.Allowances, req.Currency, ct);
                 return Ok(new { run = result.Run, lines = result.Lines });
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }

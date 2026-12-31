@@ -49,7 +49,7 @@ namespace ApexERP.Application.Services
         IReadOnlyList<ConsolidationRateEvidence> RateEvidence,
         IReadOnlyList<ConsolidationPeriodEvidence> PeriodEvidence)
     {
-        public string GroupPresentationCurrency { get; init; } = "USD";
+        public string GroupPresentationCurrency { get; init; } = string.Empty;
 
         /// <summary>
         /// Translation-reserve contribution by legal entity, calculated from each entity's
@@ -88,7 +88,7 @@ namespace ApexERP.Application.Services
                     equityAccounts.Add(new ConsolidatedStatementLine("GROUP-RESULT",
                         "Current-period results and group equity attribution", retainedAndAttributionMovement));
                 var totalEquityAndNci = TotalGroupEquity + TotalNonControllingInterest;
-                var difference = Math.Round(TotalAssets - TotalLiabilities - totalEquityAndNci, 6);
+                var difference = JournalValidator.Round(TotalAssets - TotalLiabilities - totalEquityAndNci);
                 return new ConsolidatedStatementOfFinancialPosition(assets, liabilities, equityAccounts,
                     TotalAssets, TotalLiabilities, TotalGroupEquity, TotalNonControllingInterest,
                     totalEquityAndNci, difference, difference == 0m);
@@ -173,6 +173,12 @@ namespace ApexERP.Application.Services
             using var crossTenant = _db.CrossTenantScope();
             var subsidiaries = group.Where(c => c.Id != parentCompanyId).ToList();
             var groupCompanyIds = group.Select(c => c.Id).ToList();
+
+            // Consolidated balances include both original reversed journals and their compensating
+            // entries. Validate every group entity's complete reversal lifecycle before translation.
+            await ReconciliationService.EnsureExactJournalReversalEvidenceAsync(
+                _db.JournalEntries.IgnoreQueryFilters(), groupCompanyIds, ct, "Group consolidation");
+
             var periodsCoveringReportDate = await _db.AccountingPeriods.IgnoreQueryFilters()
                 .Where(p => groupCompanyIds.Contains(p.CompanyId) &&
                     p.StartDate <= asOfDate.Date && p.EndDate >= asOfDate.Date)
@@ -684,8 +690,7 @@ namespace ApexERP.Application.Services
                 GroupPresentationCurrency = parentCurrency.Trim().ToUpperInvariant(),
                 ForeignCurrencyTranslationReserveByCompany = translationReserveByCompany,
                 ConsolidatedCashAndCashEquivalents = accountsById.Values
-                    .Where(account => account.IsBankAccount ||
-                        account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                    .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
                     .Sum(account => translatedBalancesByAccount.GetValueOrDefault(account.Id))
             };
         }

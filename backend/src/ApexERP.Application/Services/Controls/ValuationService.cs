@@ -29,6 +29,7 @@ namespace ApexERP.Application.Services
 
             return Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await Db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
                 var asset = await Db.FixedAssets.FirstOrDefaultAsync(a =>
                     a.Id == assetId && a.CompanyId == companyId, token)
@@ -91,6 +92,7 @@ namespace ApexERP.Application.Services
         public Task<ImpairmentAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var assessment = await Load(companyId, id, token);
                 if (assessment.Status != "Draft")
                     throw new InvalidOperationException("Only draft assessments can be approved.");
@@ -143,6 +145,7 @@ namespace ApexERP.Application.Services
         public Task<ImpairmentAssessment> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 if (userId == Guid.Empty)
                     throw new InvalidOperationException("An authenticated posting user is required.");
                 var assessment = await Load(companyId, id, token);
@@ -275,32 +278,72 @@ namespace ApexERP.Application.Services
     {
         public InventoryValuationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
-        public async Task<InventoryNrvAssessment> AssessAsync(Guid companyId, Guid itemId, DateTime date, decimal estimatedSellingPrice, decimal costsToSell,
+        public Task<InventoryNrvAssessment> AssessAsync(Guid companyId, Guid itemId, DateTime date,
+            decimal estimatedSellingPrice, decimal costsToSell, string kind, decimal? writeOffQuantity,
+            string reason, Guid writeDownExpenseAccountId, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await AssessCoreAsync(companyId, itemId, date, estimatedSellingPrice, costsToSell,
+                    kind, writeOffQuantity, reason, writeDownExpenseAccountId, userId, token);
+            }, ct);
+        }
+
+        private async Task<InventoryNrvAssessment> AssessCoreAsync(Guid companyId, Guid itemId, DateTime date, decimal estimatedSellingPrice, decimal costsToSell,
             string kind, decimal? writeOffQuantity, string reason, Guid writeDownExpenseAccountId, Guid userId, CancellationToken ct = default)
         {
             if (kind is not ("NrvWriteDown" or "Obsolescence" or "WriteOff")) throw new InvalidOperationException("Kind must be NrvWriteDown, Obsolescence or WriteOff.");
+            if (date == default) throw new InvalidOperationException("An inventory valuation date is required.");
+            if (estimatedSellingPrice < 0m || costsToSell < 0m)
+                throw new InvalidOperationException("Estimated selling price and costs to sell cannot be negative.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
+            await Db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", ct);
             var item = await Db.InventoryItems.FirstOrDefaultAsync(i => i.Id == itemId && i.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Item not found.");
             if (item.QuantityOnHand <= 0) throw new InvalidOperationException("There is no stock to assess.");
             await EnsureAccountsAsync(companyId, ct, writeDownExpenseAccountId);
 
+            var layers = item.ValuationMethod == ValuationMethod.FIFO
+                ? await Db.InventoryCostLayers.Where(l => l.CompanyId == companyId &&
+                    l.InventoryItemId == itemId && l.RemainingQuantity > 0m)
+                    .OrderBy(l => l.ReceiptDate).ThenBy(l => l.Id).ToListAsync(ct)
+                : new List<InventoryCostLayer>();
+            var layerQuantity = layers.Sum(l => l.RemainingQuantity);
+            var carryingValue = item.ValuationMethod == ValuationMethod.FIFO
+                ? layers.Sum(l => l.RemainingQuantity * l.UnitCost)
+                : item.QuantityOnHand * item.AverageCost;
+            if (item.ValuationMethod == ValuationMethod.FIFO &&
+                (layerQuantity != item.QuantityOnHand || layers.Any(l => l.UnitCost < 0m)))
+                throw new InvalidOperationException("FIFO cost layers must reconcile exactly to stock on hand before an IAS 2 valuation can be assessed.");
+            if (carryingValue < 0m)
+                throw new InvalidOperationException("Inventory carrying value cannot be negative.");
+
             decimal qty = item.QuantityOnHand, writeDown, nrv;
+            var assessedUnitCost = item.QuantityOnHand == 0m ? 0m : carryingValue / item.QuantityOnHand;
             if (kind == "WriteOff")
             {
                 qty = writeOffQuantity ?? item.QuantityOnHand;
-                if (qty <= 0 || qty > item.QuantityOnHand) throw new InvalidOperationException("The write-off quantity must be between 0 and the quantity on hand.");
-                nrv = 0m; writeDown = Math.Round(qty * item.AverageCost, 2, MidpointRounding.ToEven);
+                if (qty <= 0m || qty > item.QuantityOnHand)
+                    throw new InvalidOperationException("The write-off quantity must be between 0 and the quantity on hand.");
+                var writeOffCarryingValue = item.ValuationMethod == ValuationMethod.FIFO
+                    ? CalculateFifoCarryingValue(layers, qty)
+                    : qty * item.AverageCost;
+                nrv = 0m;
+                writeDown = decimal.Round(writeOffCarryingValue, 6, MidpointRounding.AwayFromZero);
             }
-            else if (kind == "Obsolescence")
-            {   // obsolescence provision: written down to scrap value (selling price net of costs), floor 0
+            else
+            {
                 nrv = Math.Max(0m, estimatedSellingPrice - costsToSell);
-                writeDown = nrv >= item.AverageCost ? 0m : Math.Round((item.AverageCost - nrv) * qty, 2, MidpointRounding.ToEven);
+                // IAS 2 compares the total carrying amount with total NRV. FIFO must use
+                // its remaining cost layers; the item-level AVCO field is not a FIFO cost.
+                writeDown = decimal.Round(Math.Max(0m, carryingValue - nrv * qty),
+                    6, MidpointRounding.AwayFromZero);
             }
-            else (nrv, writeDown) = ValuationRules.NrvWriteDown(qty, item.AverageCost, estimatedSellingPrice, costsToSell);
+            assessedUnitCost = decimal.Round(assessedUnitCost, 6, MidpointRounding.AwayFromZero);
 
             var a = new InventoryNrvAssessment
             {
-                CompanyId = companyId, InventoryItemId = itemId, AssessmentDate = date.Date, Quantity = qty, UnitCost = item.AverageCost, EstimatedSellingPrice = estimatedSellingPrice,
+                CompanyId = companyId, InventoryItemId = itemId, AssessmentDate = date.Date, Quantity = qty, UnitCost = assessedUnitCost, EstimatedSellingPrice = estimatedSellingPrice,
                 CostsToSell = costsToSell, NetRealisableValue = nrv, WriteDownAmount = writeDown, Kind = kind, Reason = reason, PreparedBy = userId, CreatedBy = userId,
                 WriteDownExpenseAccountId = writeDownExpenseAccountId
             };
@@ -310,55 +353,185 @@ namespace ApexERP.Application.Services
             return a;
         }
 
-        public async Task<InventoryNrvAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var a = await Load(companyId, id, ct);
-            if (a.Status != "Draft") throw new InvalidOperationException("Only draft assessments can be approved.");
-            await RequireApprovalAsync(companyId, approver, "InventoryWriteOff", a.WriteDownAmount, a.PreparedBy, ct);
-            a.Status = "Approved"; a.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "InventoryAssessment.Approved", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { a.WriteDownAmount });
-            await Db.SaveChangesAsync(ct); return a;
-        }
+        public Task<InventoryNrvAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"inventory:valuation-assessment:{companyId:N}:{id:N}", token);
+                var a = await Load(companyId, id, token);
+                if (a.Status != "Draft") throw new InvalidOperationException("Only draft assessments can be approved.");
+                await RequireApprovalAsync(companyId, approver, "InventoryWriteOff", a.WriteDownAmount, a.PreparedBy, token);
+                a.Status = "Approved";
+                a.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "InventoryAssessment.Approved", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { a.WriteDownAmount });
+                await Db.SaveChangesAsync(token);
+                return a;
+            }, ct);
 
         public Task<InventoryNrvAssessment> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"inventory:valuation-assessment:{companyId:N}:{id:N}", token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
+                await Db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{a.InventoryItemId:N}", token);
                 var item = await Db.InventoryItems.FirstAsync(i => i.Id == a.InventoryItemId && i.CompanyId == companyId, token);
-                if (a.WriteDownAmount <= 0) { a.Status = "Posted"; await Db.SaveChangesAsync(token); return a; }
-                if (item.QuantityOnHand < a.Quantity) throw new InvalidOperationException("Stock on hand has fallen below the assessed quantity; reassess.");
-
-                var je = await Gl.PostAsync(companyId, a.AssessmentDate, JournalSource.Inventory, $"{a.Kind}: {item.Name}", $"INV-{a.Kind}-{a.Id.ToString("N")[..8]}",
-                    new[]
-                    {
-                        new GlLineRequest(a.WriteDownExpenseAccountId!.Value, a.WriteDownAmount, 0, "USD", 1m, null, a.Reason),
-                        new GlLineRequest(item.AssetAccountId, 0, a.WriteDownAmount, "USD", 1m, null, "Inventory written down")
-                    }, token, userId);
-
-                var layers = await Db.InventoryCostLayers.Where(l => l.CompanyId == companyId && l.InventoryItemId == item.Id && l.RemainingQuantity > 0).OrderBy(l => l.ReceiptDate).ToListAsync(token);
+                var currentLayers = item.ValuationMethod == ValuationMethod.FIFO
+                    ? await Db.InventoryCostLayers.Where(l => l.CompanyId == companyId &&
+                        l.InventoryItemId == item.Id && l.RemainingQuantity > 0m)
+                        .OrderBy(l => l.ReceiptDate).ThenBy(l => l.Id).ToListAsync(token)
+                    : new List<InventoryCostLayer>();
+                var currentLayerQuantity = currentLayers.Sum(l => l.RemainingQuantity);
+                var currentCarryingValue = item.ValuationMethod == ValuationMethod.FIFO
+                    ? currentLayers.Sum(l => l.RemainingQuantity * l.UnitCost)
+                    : item.QuantityOnHand * item.AverageCost;
+                if (item.ValuationMethod == ValuationMethod.FIFO &&
+                    currentLayerQuantity != item.QuantityOnHand)
+                    throw new InvalidOperationException("FIFO cost layers no longer reconcile to stock on hand; reassess before posting.");
                 if (a.Kind == "WriteOff")
                 {
-                    var left = a.Quantity;
-                    foreach (var l in layers) { if (left <= 0) break; var take = Math.Min(l.RemainingQuantity, left); l.RemainingQuantity -= take; left -= take; }
-                    item.QuantityOnHand -= a.Quantity;     // average cost is unchanged: both value and quantity fall at cost
+                    if (item.QuantityOnHand < a.Quantity)
+                        throw new InvalidOperationException("Stock on hand has fallen below the assessed write-off quantity; reassess.");
+                    var currentWriteOffValue = item.ValuationMethod == ValuationMethod.FIFO
+                        ? CalculateFifoCarryingValue(currentLayers, a.Quantity)
+                        : a.Quantity * item.AverageCost;
+                    if (Math.Abs(currentWriteOffValue - a.WriteDownAmount) > 0.000001m)
+                        throw new InvalidOperationException("Inventory costs changed after the write-off assessment; reassess before posting.");
                 }
                 else
                 {
-                    var totalValue = item.QuantityOnHand * item.AverageCost;
-                    var factor = totalValue <= 0 ? 1m : (totalValue - a.WriteDownAmount) / totalValue;
-                    item.AverageCost = Math.Round(item.AverageCost * factor, 6);
-                    foreach (var l in layers) l.UnitCost = Math.Round(l.UnitCost * factor, 6);
+                    var currentNrv = Math.Max(0m, a.EstimatedSellingPrice - a.CostsToSell);
+                    var currentWriteDown = decimal.Round(Math.Max(0m,
+                        currentCarryingValue - currentNrv * item.QuantityOnHand),
+                        6, MidpointRounding.AwayFromZero);
+                    if (item.QuantityOnHand != a.Quantity ||
+                        Math.Abs(currentWriteDown - a.WriteDownAmount) > 0.000001m)
+                        throw new InvalidOperationException("Inventory quantity or carrying cost changed after the NRV assessment; reassess before posting.");
+                }
+                if (a.WriteDownAmount <= 0m && a.Kind != "WriteOff")
+                {
+                    a.Status = "Posted";
+                    await Db.SaveChangesAsync(token);
+                    return a;
+                }
+
+                // A physical write-off is a quantity event even when the stock has zero
+                // carrying value. A zero-value posting must not suppress the stock movement.
+                // For FIFO, the movement unit cost is the exact cost of the layers consumed,
+                // not the weighted average of the layers left behind.
+                var movementUnitCost = a.Kind == "WriteOff"
+                    ? a.WriteDownAmount / a.Quantity
+                    : item.AverageCost;
+                JournalEntry? je = null;
+                if (a.WriteDownAmount > 0m)
+                {
+                    var functionalCurrency = await Db.Companies.IgnoreQueryFilters()
+                        .Where(c => c.Id == companyId && Db.CurrentCompanyId == companyId)
+                        .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                    if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+                        functionalCurrency.Trim().Length != 3 ||
+                        functionalCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z'))
+                        throw new InvalidOperationException("A valid company functional currency is required for inventory valuation posting.");
+                    functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+
+                    je = await Gl.PostAsync(companyId, a.AssessmentDate,
+                        JournalSource.Inventory, $"{a.Kind}: {item.Name}",
+                        $"INV-{a.Kind}-{a.Id.ToString("N")[..8]}",
+                        new[]
+                        {
+                            new GlLineRequest(a.WriteDownExpenseAccountId!.Value, a.WriteDownAmount, 0, functionalCurrency, 1m, null, a.Reason),
+                            new GlLineRequest(item.AssetAccountId, 0, a.WriteDownAmount, functionalCurrency, 1m, null, "Inventory written down")
+                        }, token, userId);
+                }
+
+                if (a.Kind == "WriteOff")
+                {
+                    var left = a.Quantity;
+                    if (item.ValuationMethod == ValuationMethod.FIFO)
+                    {
+                        foreach (var layer in currentLayers)
+                        {
+                            if (left <= 0m) break;
+                            var take = Math.Min(layer.RemainingQuantity, left);
+                            layer.RemainingQuantity -= take;
+                            left -= take;
+                        }
+                        if (left > 0m)
+                            throw new InvalidOperationException("The FIFO cost layers no longer contain the assessed write-off quantity.");
+                    }
+                    item.QuantityOnHand -= a.Quantity;
+                    if (item.ValuationMethod == ValuationMethod.FIFO)
+                    {
+                        var remainingValue = currentLayers.Sum(layer => layer.RemainingQuantity * layer.UnitCost);
+                        item.AverageCost = item.QuantityOnHand <= 0m ? 0m :
+                            decimal.Round(remainingValue / item.QuantityOnHand, 6, MidpointRounding.AwayFromZero);
+                    }
+                }
+                else
+                {
+                    var targetCarryingValue = Math.Max(0m, currentCarryingValue - a.WriteDownAmount);
+                    var factor = currentCarryingValue <= 0m ? 1m :
+                        targetCarryingValue / currentCarryingValue;
+                    foreach (var layer in currentLayers)
+                        layer.UnitCost = decimal.Round(layer.UnitCost * factor, 6, MidpointRounding.AwayFromZero);
+
+                    if (item.ValuationMethod == ValuationMethod.FIFO && currentLayers.Count > 0)
+                    {
+                        // Absorb any six-decimal layer-rounding remainder into the final
+                        // remaining layer so the stock subledger continues to equal the
+                        // exact amount credited to inventory in the GL journal.
+                        var lastLayer = currentLayers.Last();
+                        var roundedLayerValue = currentLayers.Sum(layer =>
+                            layer.RemainingQuantity * layer.UnitCost);
+                        var residual = targetCarryingValue - roundedLayerValue;
+                        if (residual != 0m)
+                        {
+                            lastLayer.UnitCost = decimal.Round(
+                                lastLayer.UnitCost + residual / lastLayer.RemainingQuantity,
+                                6, MidpointRounding.AwayFromZero);
+                        }
+                        var resultingCarryingValue = currentLayers.Sum(layer =>
+                            layer.RemainingQuantity * layer.UnitCost);
+                        if (Math.Abs(resultingCarryingValue - targetCarryingValue) > 0.000001m)
+                            throw new InvalidOperationException("FIFO layer rounding cannot reconcile the assessed write-down to the inventory control-account amount.");
+                        item.AverageCost = item.QuantityOnHand <= 0m ? 0m :
+                            decimal.Round(resultingCarryingValue / item.QuantityOnHand,
+                                6, MidpointRounding.AwayFromZero);
+                    }
+                    else
+                    {
+                        item.AverageCost = item.QuantityOnHand <= 0m ? 0m :
+                            decimal.Round(targetCarryingValue / item.QuantityOnHand,
+                                6, MidpointRounding.AwayFromZero);
+                    }
                 }
                 Db.InventoryMovements.Add(new InventoryMovement
                 {
                     CompanyId = companyId, InventoryItemId = item.Id, MovementDate = a.AssessmentDate, MovementType = MovementType.Adjustment,
-                    Quantity = a.Kind == "WriteOff" ? -a.Quantity : 0m, UnitCost = item.AverageCost, Reference = a.Kind, JournalEntryId = je.Id
+                    Quantity = a.Kind == "WriteOff" ? -a.Quantity : 0m, UnitCost = movementUnitCost, Reference = a.Kind, JournalEntryId = je?.Id
                 });
-                a.Status = "Posted"; a.JournalEntryId = je.Id;
-                Audit.Record(companyId, userId, "InventoryAssessment.Posted", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { je.EntryNo });
+                a.Status = "Posted"; a.JournalEntryId = je?.Id;
+                Audit.Record(companyId, userId, "InventoryAssessment.Posted", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { journalEntryNo = je?.EntryNo, movementUnitCost });
                 await Db.SaveChangesAsync(token); return a;
             }, ct);
+
+        private static decimal CalculateFifoCarryingValue(
+            IReadOnlyList<InventoryCostLayer> layers, decimal quantity)
+        {
+            var remaining = quantity;
+            var value = 0m;
+            foreach (var layer in layers.OrderBy(x => x.ReceiptDate).ThenBy(x => x.Id))
+            {
+                if (remaining <= 0m) break;
+                var consumed = Math.Min(layer.RemainingQuantity, remaining);
+                value += consumed * layer.UnitCost;
+                remaining -= consumed;
+            }
+            if (remaining > 0m)
+                throw new InvalidOperationException("FIFO cost layers do not contain the assessed quantity.");
+            return value;
+        }
 
         public Task<List<InventoryNrvAssessment>> ListAsync(Guid companyId, CancellationToken ct = default) =>
             Db.InventoryNrvAssessments.Where(a => a.CompanyId == companyId).OrderByDescending(a => a.AssessmentDate).Take(300).ToListAsync(ct);
@@ -387,10 +560,22 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException($"This sale would take {c.Name} to {(open + newAmount):N2}, above the credit limit of {Math.Max(c.CreditLimit, over ?? 0m):N2}. Request an approved credit-limit override first.");
         }
 
-        public async Task<CreditLimitOverride> RequestOverrideAsync(Guid companyId, Guid customerId, decimal limit, string reason, DateTime expiresAt, Guid userId, CancellationToken ct = default)
+        public Task<CreditLimitOverride> RequestOverrideAsync(Guid companyId, Guid customerId,
+            decimal limit, string reason, DateTime expiresAt, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await RequestOverrideCoreAsync(companyId, customerId, limit, reason, expiresAt, userId, token);
+            }, ct);
+        }
+
+        private async Task<CreditLimitOverride> RequestOverrideCoreAsync(Guid companyId, Guid customerId, decimal limit, string reason, DateTime expiresAt, Guid userId, CancellationToken ct = default)
         {
             if (limit <= 0 || expiresAt <= DateTime.UtcNow) throw new InvalidOperationException("Provide a positive limit and a future expiry.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
+            if (!await Db.Customers.AnyAsync(x => x.Id == customerId && x.CompanyId == companyId && x.IsActive, ct))
+                throw new InvalidOperationException("The credit-limit override customer must belong to this company.");
             var o = new CreditLimitOverride { CompanyId = companyId, CustomerId = customerId, TemporaryLimit = limit, Reason = reason, ExpiresAt = expiresAt, CreatedBy = userId };
             Db.CreditLimitOverrides.Add(o);
             Audit.Record(companyId, userId, "CreditLimit.OverrideRequested", "AR", nameof(CreditLimitOverride), o.Id, null, new { limit, expiresAt });
@@ -411,6 +596,7 @@ namespace ApexERP.Application.Services
             Guid? vatOutputAccountId, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
         {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
             await Db.AcquireTransactionLockAsync($"ar-settlement:{companyId:N}:{invoiceId:N}", token);
             var inv = await Db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token) ?? throw new InvalidOperationException("Invoice not found.");
             if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException("Only posted invoices can be credited.");
@@ -442,6 +628,7 @@ namespace ApexERP.Application.Services
             Guid? vatOutputAccountId, string reason, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 if (customerReturnId == Guid.Empty || userId == Guid.Empty || string.IsNullOrWhiteSpace(reason) ||
                     reason.Trim().Length < 5 || reason.Trim().Length > 1000 ||
                     creditLines == null || creditLines.Count == 0 ||
@@ -591,6 +778,7 @@ namespace ApexERP.Application.Services
         public Task<ArCreditNote> ApproveCreditNoteAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var invoiceId = await Db.ArCreditNotes.AsNoTracking()
                     .Where(x => x.Id == id && x.CompanyId == companyId)
                     .Select(x => (Guid?)x.ArInvoiceId).FirstOrDefaultAsync(token)
@@ -627,6 +815,7 @@ namespace ApexERP.Application.Services
         public Task<ArCreditNote> PostCreditNoteAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // Read only the immutable source key before taking the shared settlement lock.
                 // Loading a tracked note before waiting would retain stale status after another post.
                 var invoiceId = await Db.ArCreditNotes.AsNoTracking()
@@ -701,38 +890,99 @@ namespace ApexERP.Application.Services
             Db.ArCreditNotes.Where(n => n.CompanyId == companyId).OrderByDescending(n => n.CreatedAt).Take(300).ToListAsync(ct);
 
         // ---- expected credit loss ----
-        public async Task<List<EclLossRate>> ReplaceLossRatesAsync(Guid companyId, IReadOnlyList<(int From, int To, decimal Pct)> buckets, Guid userId, CancellationToken ct = default)
+        public Task<List<EclLossRate>> ReplaceLossRatesAsync(Guid companyId, IReadOnlyList<(int From, int To, decimal Pct)> buckets, Guid userId, CancellationToken ct = default)
         {
             if (buckets.Count == 0) throw new InvalidOperationException("Provide at least one bucket.");
             var ordered = buckets.OrderBy(b => b.From).ToList();
             if (ordered[0].From != 0) throw new InvalidOperationException("The first bucket must start at 0 days.");
             for (var i = 0; i < ordered.Count; i++)
             {
-                if (ordered[i].To < ordered[i].From || ordered[i].Pct < 0 || ordered[i].Pct > 100) throw new InvalidOperationException("Each bucket needs To >= From and a rate between 0 and 100.");
-                if (i > 0 && ordered[i].From != ordered[i - 1].To + 1) throw new InvalidOperationException("Buckets must be contiguous with no gaps or overlaps.");
+                if (ordered[i].From < 0 || ordered[i].To < ordered[i].From ||
+                    ordered[i].Pct < 0m || ordered[i].Pct > 100m)
+                    throw new InvalidOperationException("Each bucket needs a non-negative start, To >= From and a rate between 0 and 100.");
+                if (i > 0 && ordered[i].From != ordered[i - 1].To + 1)
+                    throw new InvalidOperationException("Buckets must be contiguous with no gaps or overlaps.");
             }
-            foreach (var old in await Db.EclLossRates.Where(r => r.CompanyId == companyId && r.IsActive).ToListAsync(ct)) old.IsActive = false;
-            var rows = ordered.Select(b => new EclLossRate { CompanyId = companyId, FromDays = b.From, ToDays = b.To, LossRatePct = b.Pct, EffectiveFrom = DateTime.UtcNow, CreatedBy = userId }).ToList();
-            Db.EclLossRates.AddRange(rows);
-            Audit.Record(companyId, userId, "Ecl.RatesReplaced", "AR", nameof(EclLossRate), Guid.Empty, null, ordered);
-            await Db.SaveChangesAsync(ct); return rows;
+
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"ar:ecl-loss-rates:{companyId:N}", token);
+                var latest = await Db.EclLossRates.Where(r => r.CompanyId == companyId)
+                    .Select(r => (DateTime?)r.EffectiveFrom).MaxAsync(token);
+                var effectiveFrom = DateTime.UtcNow;
+                if (latest.HasValue && effectiveFrom <= latest.Value)
+                    effectiveFrom = latest.Value.AddTicks(1);
+
+                // Preserve prior versions: historical ECL runs must be reproducible with the
+                // loss-rate matrix that was effective on their own reporting date.
+                var rows = ordered.Select(b => new EclLossRate
+                {
+                    CompanyId = companyId, FromDays = b.From, ToDays = b.To,
+                    LossRatePct = b.Pct, EffectiveFrom = effectiveFrom,
+                    IsActive = true, CreatedBy = userId
+                }).ToList();
+                Db.EclLossRates.AddRange(rows);
+                Audit.Record(companyId, userId, "Ecl.RatesVersioned", "AR", nameof(EclLossRate),
+                    Guid.Empty, null, new { effectiveFrom, buckets = ordered });
+                await Db.SaveChangesAsync(token);
+                return rows;
+            }, ct);
         }
 
-        public async Task<EclProvisionRun> CalculateAsync(Guid companyId, DateTime asOf, Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
+        public Task<EclProvisionRun> CalculateAsync(Guid companyId, DateTime asOf,
+            Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
         {
-            var rates = await Db.EclLossRates.Where(r => r.CompanyId == companyId && r.IsActive).OrderBy(r => r.FromDays).ToListAsync(ct);
-            if (rates.Count == 0) throw new InvalidOperationException("Configure the loss-rate matrix first.");
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CalculateCoreAsync(companyId, asOf, badDebtExpenseAccountId,
+                    allowanceAccountId, userId, token);
+            }, ct);
+        }
+
+        private async Task<EclProvisionRun> CalculateCoreAsync(Guid companyId, DateTime asOf, Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
+        {
+            var rateVersions = await Db.EclLossRates.AsNoTracking()
+                .Where(r => r.CompanyId == companyId && r.EffectiveFrom.Date <= asOf.Date)
+                .Select(r => new { r.EffectiveFrom, r.FromDays, r.ToDays, r.LossRatePct })
+                .ToListAsync(ct);
+            var selectedMatrix = ValuationRules.SelectEffectiveLossRateMatrix(
+                rateVersions.Select(r => (r.EffectiveFrom, r.FromDays, r.ToDays, r.LossRatePct)), asOf);
+            var rates = selectedMatrix.Select(r => new EclLossRate
+            {
+                CompanyId = companyId, FromDays = r.FromDays, ToDays = r.ToDays,
+                LossRatePct = r.LossRatePct, EffectiveFrom = rateVersions.Max(x => x.EffectiveFrom)
+            }).ToList();
             await EnsureAccountsAsync(companyId, ct, badDebtExpenseAccountId, allowanceAccountId);
-            var open = await Db.ArInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct);
+            // Use the same historical source-evidence and IAS 21 closing-rate population
+            // as the IFRS 9 disclosure engine. Current invoice.Outstanding values are not a
+            // reporting-date population when receipts or credit notes were posted later.
+            var populationService = new NotesToFinancialStatementsService(
+                Db, new ArService(Db, Gl), new ApService(Db, Gl));
+            var population = await populationService.GetReceivableCreditLossPopulationAsync(companyId, asOf.Date, ct);
             var lastBucketEnd = rates.Max(r => r.ToDays);
-            var balances = open.Select(i => new ReceivableBalance(i.CustomerId.ToString(), Math.Min(Math.Max(0, (asOf.Date - i.DueDate.Date).Days), lastBucketEnd), i.Outstanding)).ToList();
+            var balances = population.Exposures.Select(x => new ReceivableBalance(
+                x.CustomerReference, Math.Min(Math.Max(0, x.DaysPastDue), lastBucketEnd), x.Exposure)).ToList();
             var matrix = rates.Select(r => new AgeingBucket(r.FromDays, r.ToDays, r.LossRatePct)).ToList();
             var required = ExpectedCreditLoss.Provision(balances, matrix);
-            var previous = await Db.EclProvisionRuns.Where(r => r.CompanyId == companyId && r.Status == "Posted").OrderByDescending(r => r.AsOfDate).Select(r => (decimal?)r.RequiredAllowance).FirstOrDefaultAsync(ct) ?? 0m;
+            var totalReceivables = population.Exposures.Sum(x => x.Exposure);
+            var previous = await Db.EclProvisionRuns.Where(r => r.CompanyId == companyId && r.Status == "Posted")
+                .OrderByDescending(r => r.AsOfDate).Select(r => (decimal?)r.RequiredAllowance)
+                .FirstOrDefaultAsync(ct) ?? 0m;
             var run = new EclProvisionRun
             {
-                CompanyId = companyId, AsOfDate = asOf.Date, TotalReceivables = open.Sum(i => i.Outstanding), RequiredAllowance = required, PreviousAllowance = previous, Movement = required - previous,
-                MatrixSnapshotJson = JsonSerializer.Serialize(matrix), BadDebtExpenseAccountId = badDebtExpenseAccountId, AllowanceAccountId = allowanceAccountId, CreatedBy = userId
+                CompanyId = companyId, AsOfDate = asOf.Date, TotalReceivables = totalReceivables,
+                RequiredAllowance = required, PreviousAllowance = previous, Movement = required - previous,
+                MatrixSnapshotJson = JsonSerializer.Serialize(new
+                {
+                    functionalCurrency = population.Basis.Currency,
+                    lossRateMatrix = matrix,
+                    sourceEvidenceReferences = population.Basis.SourceEvidenceReferences,
+                    exposures = population.Exposures
+                }),
+                BadDebtExpenseAccountId = badDebtExpenseAccountId, AllowanceAccountId = allowanceAccountId,
+                CreatedBy = userId
             };
             Db.EclProvisionRuns.Add(run);
             Audit.Record(companyId, userId, "Ecl.Calculated", "AR", nameof(EclProvisionRun), run.Id, null, new { required, previous });
@@ -752,16 +1002,24 @@ namespace ApexERP.Application.Services
         public Task<EclProvisionRun> PostRunAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token) ?? throw new InvalidOperationException("Provision run not found.");
                 if (r.Status != "Approved") throw new InvalidOperationException("Only approved runs can be posted.");
                 if (r.Movement != 0m)
                 {
+                    var functionalCurrency = await Db.Companies.Where(c => c.Id == companyId)
+                        .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                    if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+                        functionalCurrency.Trim().Length != 3 ||
+                        functionalCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z'))
+                        throw new InvalidOperationException("A valid company functional currency is required for ECL posting.");
+                    functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
                     var amt = Math.Abs(r.Movement); var increase = r.Movement > 0;
                     var je = await Gl.PostAsync(companyId, r.AsOfDate, JournalSource.Provision, "Expected credit loss allowance", $"ECL-{r.AsOfDate:yyyyMMdd}-{r.Id.ToString("N")[..6]}",
                         new[]
                         {
-                            new GlLineRequest(increase ? r.BadDebtExpenseAccountId!.Value : r.AllowanceAccountId!.Value, amt, 0, "USD", 1m, null, "ECL movement"),
-                            new GlLineRequest(increase ? r.AllowanceAccountId!.Value : r.BadDebtExpenseAccountId!.Value, 0, amt, "USD", 1m, null, "ECL movement")
+                            new GlLineRequest(increase ? r.BadDebtExpenseAccountId!.Value : r.AllowanceAccountId!.Value, amt, 0, functionalCurrency, 1m, null, "ECL movement"),
+                            new GlLineRequest(increase ? r.AllowanceAccountId!.Value : r.BadDebtExpenseAccountId!.Value, 0, amt, functionalCurrency, 1m, null, "ECL movement")
                         }, token, userId);
                     r.JournalEntryId = je.Id;
                 }

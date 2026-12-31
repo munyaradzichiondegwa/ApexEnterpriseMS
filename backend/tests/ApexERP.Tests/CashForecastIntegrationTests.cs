@@ -30,7 +30,7 @@ public sealed class CashForecastIntegrationTests
                 Id = companyId,
                 TenantId = tenantId,
                 Name = "Cash Forecast Currency Test",
-                BaseCurrency = "USD",
+                BaseCurrency = "EUR",
                 FunctionalCurrency = "USD"
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
@@ -64,6 +64,48 @@ public sealed class CashForecastIntegrationTests
                 new JournalLine { JournalEntryId = journal.Id, GlAccountId = usdBankGlId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
                 new JournalLine { JournalEntryId = journal.Id, GlAccountId = eurBankGlId, Debit = 200m, Currency = "EUR", ExchangeRate = 1.5m, BaseDebit = 300m },
                 new JournalLine { JournalEntryId = journal.Id, GlAccountId = incomeGlId, Credit = 400m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 400m });
+            // A forecast dated 9 December includes the whole day, but not 10 December.
+            var late = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "CASH-FORECAST-LATE",
+                EntryDate = new DateTime(2026, 12, 9, 18, 30, 0),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var nextDay = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "CASH-FORECAST-NEXT",
+                EntryDate = new DateTime(2026, 12, 10),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.AddRange(late, nextDay);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = late.Id, GlAccountId = usdBankGlId, Debit = 25m, BaseDebit = 25m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = late.Id, GlAccountId = incomeGlId, Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = nextDay.Id, GlAccountId = usdBankGlId, Debit = 50m, BaseDebit = 50m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = nextDay.Id, GlAccountId = incomeGlId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m });
+            var customer = new Customer { CompanyId = companyId, Code = "FC-C", Name = "Forecast customer" };
+            var supplier = new Supplier { CompanyId = companyId, Code = "FC-S", Name = "Forecast supplier" };
+            seed.Customers.Add(customer);
+            seed.Suppliers.Add(supplier);
+            seed.ArInvoices.Add(new ArInvoice { CompanyId = companyId, CustomerId = customer.Id,
+                InvoiceNo = "FUTURE-AR", InvoiceDate = new DateTime(2026, 12, 10), DueDate = new DateTime(2026, 12, 15),
+                Outstanding = 100m, Total = 100m, Status = InvoiceStatus.Posted });
+            seed.ApInvoices.Add(new ApInvoice { CompanyId = companyId, SupplierId = supplier.Id,
+                InvoiceNo = "FUTURE-AP", InvoiceDate = new DateTime(2026, 12, 10), DueDate = new DateTime(2026, 12, 15),
+                Outstanding = 200m, Total = 200m, Status = InvoiceStatus.Posted });
+            // A stale outstanding amount on a paid invoice must not become a forecast flow.
+            seed.ArInvoices.Add(new ArInvoice { CompanyId = companyId, CustomerId = customer.Id,
+                InvoiceNo = "PAID-AR", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
+                Outstanding = 100m, Total = 100m, ExchangeRate = 1m, Status = InvoiceStatus.Paid });
+            seed.ApInvoices.Add(new ApInvoice { CompanyId = companyId, SupplierId = supplier.Id,
+                InvoiceNo = "PAID-AP", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
+                Outstanding = 200m, Total = 200m, ExchangeRate = 1m, Status = InvoiceStatus.Paid });
+            seed.ArInvoices.Add(new ArInvoice { CompanyId = companyId, CustomerId = customer.Id,
+                InvoiceNo = "OPEN-AR", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
+                Outstanding = 40m, Total = 40m, ExchangeRate = 1.5m, Status = InvoiceStatus.Posted });
+            seed.ApInvoices.Add(new ApInvoice { CompanyId = companyId, SupplierId = supplier.Id,
+                InvoiceNo = "PARTIAL-AP", InvoiceDate = new DateTime(2026, 12, 5), DueDate = new DateTime(2026, 12, 8),
+                Outstanding = 30m, Total = 50m, ExchangeRate = 2m, Status = InvoiceStatus.Partial });
             await seed.SaveChangesAsync();
         }
 
@@ -78,6 +120,14 @@ public sealed class CashForecastIntegrationTests
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(result));
 
         Assert.Equal("USD", json.RootElement.GetProperty("Currency").GetString());
-        Assert.Equal(400m, json.RootElement.GetProperty("OpeningCash").GetDecimal());
+        Assert.Equal(425m, json.RootElement.GetProperty("OpeningCash").GetDecimal());
+        var weeks = json.RootElement.GetProperty("Weeks").EnumerateArray().ToArray();
+        Assert.Equal(60m, weeks[0].GetProperty("Inflow").GetDecimal());
+        Assert.Equal(60m, weeks[0].GetProperty("Outflow").GetDecimal());
+        foreach (var week in weeks.Skip(1))
+        {
+            Assert.Equal(0m, week.GetProperty("Inflow").GetDecimal());
+            Assert.Equal(0m, week.GetProperty("Outflow").GetDecimal());
+        }
     }
 }

@@ -376,6 +376,47 @@ public sealed class ManufacturingExecutionIntegrationTests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PostScrapAsync(companyId, scrap.Id, Guid.NewGuid(), date.AddDays(1)));
 
+            var exactScrapJournalId = scrap.JournalEntryId!.Value;
+            var exactReworkJournalId = rework.JournalEntryId!.Value;
+            var forgedScrapJournalId = Guid.NewGuid();
+            var forgedReworkJournalId = Guid.NewGuid();
+            var periodId = await ctx.AccountingPeriods.Select(x => x.Id).FirstAsync();
+            // Seed forged but balanced Manufacturing journals at insertion time. Posted ledger
+            // rows remain immutable; only the operational record's source link is challenged.
+            ctx.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = forgedScrapJournalId, CompanyId = companyId, EntryNo = "MFG-SCRAP-FORGED",
+                    EntryDate = date.AddDays(1), PeriodId = periodId, Source = JournalSource.Manufacturing,
+                    Reference = "MFG-SCRAP-FORGED", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { Id = Guid.NewGuid(), GlAccountId = expenseAccountId, Debit = 4.4m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 4.4m, BaseCredit = 0m, Narrative = "Forged scrap expense" },
+                        new() { Id = Guid.NewGuid(), GlAccountId = wipAccountId, Debit = 0m, Credit = 4.4m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 4.4m, Narrative = "Forged WIP credit" }
+                    }
+                },
+                new JournalEntry
+                {
+                    Id = forgedReworkJournalId, CompanyId = companyId, EntryNo = "MFG-REWORK-FORGED",
+                    EntryDate = date.AddDays(1), PeriodId = periodId, Source = JournalSource.Manufacturing,
+                    Reference = "MFG-REWORK-FORGED", Status = JournalStatus.Posted,
+                    Lines = new List<JournalLine>
+                    {
+                        new() { Id = Guid.NewGuid(), GlAccountId = wipAccountId, Debit = 2m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 2m, BaseCredit = 0m, Narrative = "Forged rework WIP" },
+                        new() { Id = Guid.NewGuid(), GlAccountId = expenseAccountId, Debit = 0m, Credit = 2m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 2m, Narrative = "Forged rework absorption" }
+                    }
+                });
+            await ctx.SaveChangesAsync();
+            scrap.JournalEntryId = forgedScrapJournalId;
+            rework.JournalEntryId = forgedReworkJournalId;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteAsync(companyId, workOrderId, 0.8m, 10m, 5m, date.AddDays(1),
+                    completedBy: Guid.NewGuid()));
+            scrap.JournalEntryId = exactScrapJournalId;
+            rework.JournalEntryId = exactReworkJournalId;
+            await ctx.SaveChangesAsync();
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteAsync(companyId, workOrderId, 0.8m, 11m, 5m, date.AddDays(1),
                     completedBy: Guid.NewGuid()));

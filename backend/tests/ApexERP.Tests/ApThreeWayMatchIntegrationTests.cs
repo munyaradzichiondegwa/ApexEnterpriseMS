@@ -59,6 +59,13 @@ namespace ApexERP.Tests
                 new GlAccount { Id = apId, CompanyId = companyId, Code = "2100", Name = "AP Control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = vatId, CompanyId = companyId, Code = "1400", Name = "VAT Input", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = whtId, CompanyId = companyId, Code = "2200", Name = "WHT Payable", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+            ctx.TaxAccountMappings.Add(new TaxAccountMapping
+            {
+                CompanyId = companyId, TaxType = TaxType.WHT, Purpose = "AP-WHT-PAYABLE",
+                GlAccountId = whtId, VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1),
+                Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
+                SubmittedAt = new DateTime(2026, 1, 1), ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1)
+            });
             ctx.InventoryItems.Add(new InventoryItem
             {
                 Id = itemId, CompanyId = companyId, Sku = "MATCH-ITEM",
@@ -348,6 +355,319 @@ namespace ApexERP.Tests
             Assert.Contains("already on payment hold", held.Message);
             await verify.Entry(supplier).ReloadAsync();
             Assert.True(supplier.PaymentHold);
+        }
+
+        [PostgresFact]
+        public async Task AP_payment_rejects_invalid_currency_and_missing_payment_date_before_allocating()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            await using var ctx = db.NewContext(f.CompanyId);
+            var (ap, _) = Services(ctx);
+            var allocations = new Dictionary<Guid, decimal> { [Guid.NewGuid()] = 10m };
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.PayAndAllocateAsync(f.CompanyId, f.SupplierId, new DateTime(2026, 12, 20),
+                    "US", 10m, PaymentMethod.BankTransfer, Guid.NewGuid(), f.ApControlAccountId, allocations));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.PayAndAllocateAsync(f.CompanyId, f.SupplierId, default,
+                    "USD", 10m, PaymentMethod.BankTransfer, Guid.NewGuid(), f.ApControlAccountId, allocations));
+            Assert.Empty(await ctx.ApPayments.ToListAsync());
+            Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        }
+
+        [PostgresFact]
+        public async Task AP_settlement_rejects_an_invoice_whose_source_journal_is_reversed()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            Guid invoiceId;
+            Guid journalId;
+            decimal outstanding;
+            await using (var ctx = db.NewContext(f.CompanyId))
+            {
+                ctx.AccountingPeriods.Add(new AccountingPeriod
+                {
+                    CompanyId = f.CompanyId, Year = 2026, PeriodNo = 12,
+                    StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+                });
+                await ctx.SaveChangesAsync();
+                var (ap, _) = Services(ctx);
+                var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 10), "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 10m, null, f.ExpenseAccountId) });
+                var posted = await ap.PostInvoiceAsync(f.CompanyId, invoice.Id,
+                    f.ApControlAccountId, f.VatAccountId, f.WhtAccountId);
+                Assert.Equal(InvoiceStatus.Posted, posted.Status);
+                invoiceId = posted.Id;
+                journalId = posted.JournalEntryId!.Value;
+                outstanding = posted.Outstanding;
+            }
+
+            await using (var reversalContext = db.NewContext(f.CompanyId))
+            {
+                var gl = new GlPostingService(reversalContext,
+                    new AuditService(reversalContext), new JournalControlOptions());
+                await gl.ReverseAsync(f.CompanyId, journalId,
+                    new DateTime(2026, 12, 20), "Reverse source invoice before attempted settlement");
+            }
+
+            await using var settlement = db.NewContext(f.CompanyId);
+            var (apService, _) = Services(settlement);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                apService.PayAndAllocateAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", outstanding,
+                    PaymentMethod.BankTransfer, Guid.NewGuid(), f.ApControlAccountId,
+                    new Dictionary<Guid, decimal> { [invoiceId] = outstanding }));
+            Assert.Contains("posted, unreversed source journal", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(await settlement.ApPayments.ToListAsync());
+        }
+
+        [PostgresFact]
+        public async Task AP_supplier_invoice_duplicate_identity_is_serialized_across_concurrent_requests()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            var invoiceDate = new DateTime(2026, 12, 20);
+
+            async Task<(ApInvoice? Invoice, string? Error)> Create(string supplierInvoiceNo)
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                try
+                {
+                    var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                        invoiceDate, "USD", 1m,
+                        new[] { new ApInvoiceLineRequest("Consulting", 1m, 25m, null, f.ExpenseAccountId) },
+                        supplierInvoiceNo: supplierInvoiceNo);
+                    return (invoice, null);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return (null, ex.Message);
+                }
+            }
+
+            // These identifiers normalize to the same supplier-document identity.
+            var results = await Task.WhenAll(Create("SUP-001/2026"), Create("sup1/2026"));
+            Assert.Single(results.Where(x => x.Invoice != null));
+            var rejected = Assert.Single(results.Where(x => x.Error != null));
+            Assert.Contains("already been captured", rejected.Error!, StringComparison.OrdinalIgnoreCase);
+
+            await using var verify = db.NewContext(f.CompanyId);
+            var persisted = await verify.ApInvoices.Where(x =>
+                x.CompanyId == f.CompanyId && x.SupplierId == f.SupplierId &&
+                x.SupplierInvoiceNo != null).ToListAsync();
+            Assert.Single(persisted);
+        }
+
+        [PostgresFact]
+        public async Task AP_invoice_numbers_are_unique_under_concurrent_creation_without_supplier_reference()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            var invoiceDate = new DateTime(2026, 12, 20);
+
+            async Task<ApInvoice> Create(decimal unitCost)
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                return await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    invoiceDate, "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, unitCost, null, f.ExpenseAccountId) });
+            }
+
+            var created = await Task.WhenAll(Create(30m), Create(31m));
+            Assert.Equal(2, created.Select(x => x.InvoiceNo).Distinct(StringComparer.Ordinal).Count());
+
+            await using var verify = db.NewContext(f.CompanyId);
+            var persisted = await verify.ApInvoices.Where(x =>
+                x.CompanyId == f.CompanyId && created.Select(y => y.Id).Contains(x.Id)).ToListAsync();
+            Assert.Equal(2, persisted.Count);
+        }
+
+        [PostgresFact]
+        public async Task AP_invoice_creation_serializes_same_supplier_amount_date_duplicates_with_different_invoice_numbers()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            var invoiceDate = new DateTime(2026, 12, 20);
+
+            async Task<(ApInvoice? Invoice, string? Error)> Create(string supplierInvoiceNo, decimal unitCost)
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                try
+                {
+                    var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId, invoiceDate, "USD", 1m,
+                        new[] { new ApInvoiceLineRequest("Consulting", 1m, unitCost, null, f.ExpenseAccountId) },
+                        supplierInvoiceNo: supplierInvoiceNo);
+                    return (invoice, null);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return (null, ex.Message);
+                }
+            }
+
+            // Numerically equal decimal values with different scales must share the same lock key.
+            var results = await Task.WhenAll(Create("SUP-100", 45m), Create("SUP-101", 45.00m));
+            Assert.Single(results.Where(x => x.Invoice != null));
+            var rejected = Assert.Single(results.Where(x => x.Error != null));
+            Assert.Contains("appears to duplicate", rejected.Error!, StringComparison.OrdinalIgnoreCase);
+
+            await using var verify = db.NewContext(f.CompanyId);
+            Assert.Single(await verify.ApInvoices.Where(x =>
+                x.CompanyId == f.CompanyId && x.SupplierId == f.SupplierId).ToListAsync());
+        }
+
+        [PostgresFact]
+        public async Task AP_posting_rechecks_supplier_activity_after_draft_capture()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            Guid invoiceId;
+
+            await using (var capture = db.NewContext(f.CompanyId))
+            {
+                var (ap, _) = Services(capture);
+                var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 25m, null, f.ExpenseAccountId) });
+                invoiceId = invoice.Id;
+            }
+
+            await using (var deactivate = db.NewContext(f.CompanyId))
+            {
+                var supplier = await deactivate.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+                supplier.IsActive = false;
+                await deactivate.SaveChangesAsync();
+            }
+
+            await using var posting = db.NewContext(f.CompanyId);
+            var (postingService, _) = Services(posting);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                postingService.PostInvoiceAsync(f.CompanyId, invoiceId,
+                    f.ApControlAccountId, f.VatAccountId, f.WhtAccountId));
+            Assert.Contains("supplier is inactive", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(await posting.JournalEntries.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+            Assert.Equal(InvoiceStatus.Draft,
+                (await posting.ApInvoices.SingleAsync(x => x.Id == invoiceId)).Status);
+        }
+
+        [PostgresFact]
+        public async Task AP_same_supplier_amount_and_date_in_different_currencies_are_not_duplicate_invoices()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            var invoiceDate = new DateTime(2026, 12, 20);
+
+            async Task<ApInvoice> Create(string currency, string supplierInvoiceNo)
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                return await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId, invoiceDate,
+                    currency, 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 45m, null, f.ExpenseAccountId) },
+                    supplierInvoiceNo: supplierInvoiceNo);
+            }
+
+            var usd = await Create("USD", "SUP-USD-100");
+            var zwg = await Create("ZWG", "SUP-ZWG-100");
+            Assert.NotEqual(usd.Id, zwg.Id);
+
+            await using var verify = db.NewContext(f.CompanyId);
+            var persisted = await verify.ApInvoices.Where(x =>
+                x.CompanyId == f.CompanyId && x.SupplierId == f.SupplierId).ToListAsync();
+            Assert.Equal(2, persisted.Count);
+            Assert.Contains(persisted, x => x.Currency == "USD");
+            Assert.Contains(persisted, x => x.Currency == "ZWG");
+        }
+
+        [PostgresFact]
+        public async Task AP_invoice_capture_reads_supplier_only_after_company_configuration_lock_is_acquired()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+
+            await using var blocker = db.NewContext(f.CompanyId);
+            await using var held = await blocker.Database.BeginTransactionAsync();
+            await blocker.AcquireCompanyAccountingConfigurationLockAsync(f.CompanyId);
+
+            async Task<ApInvoice> Capture()
+            {
+                await using var context = db.NewContext(f.CompanyId);
+                var (ap, _) = Services(context);
+                return await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Configuration race", 1m, 25m, null, f.ExpenseAccountId) });
+            }
+
+            var capture = Capture();
+            await Task.Delay(150);
+            Assert.False(capture.IsCompleted,
+                "AP invoice capture must wait for the shared company-accounting-configuration lock before reading its supplier.");
+
+            await using (var deactivate = db.NewContext(f.CompanyId))
+            {
+                var supplier = await deactivate.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+                supplier.IsActive = false;
+                await deactivate.SaveChangesAsync();
+            }
+
+            await held.CommitAsync();
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => capture);
+            Assert.Contains("inactive supplier", error.Message, StringComparison.OrdinalIgnoreCase);
+
+            await using var verify = db.NewContext(f.CompanyId);
+            Assert.Empty(await verify.ApInvoices.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+        }
+
+        [PostgresFact]
+        public async Task AP_posting_preserves_captured_WHT_amount_when_supplier_rate_changes_after_draft()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+
+            Guid invoiceId;
+            decimal capturedWht;
+            await using (var capture = db.NewContext(f.CompanyId))
+            {
+                var supplier = await capture.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+                supplier.WhtApplicable = true;
+                supplier.WhtRate = 0.05m;
+                await capture.SaveChangesAsync();
+
+                var (ap, _) = Services(capture);
+                var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                    new DateTime(2026, 12, 20), "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Consulting", 1m, 100m, null, f.ExpenseAccountId) });
+                invoiceId = invoice.Id;
+                capturedWht = invoice.WhtAmount;
+                Assert.Equal(5m, capturedWht);
+                Assert.Equal(95m, invoice.Outstanding);
+            }
+
+            await using (var rateChange = db.NewContext(f.CompanyId))
+            {
+                var supplier = await rateChange.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+                supplier.WhtRate = 0.10m;
+                await rateChange.SaveChangesAsync();
+            }
+
+            await using var posting = db.NewContext(f.CompanyId);
+            var (postingService, _) = Services(posting);
+            var posted = await postingService.PostInvoiceAsync(f.CompanyId, invoiceId,
+                f.ApControlAccountId, f.VatAccountId, f.WhtAccountId);
+            Assert.Equal(InvoiceStatus.Posted, posted.Status);
+            Assert.Equal(capturedWht, posted.WhtAmount);
+
+            var journal = await posting.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == posted.JournalEntryId);
+            Assert.Equal(capturedWht, journal.Lines.Where(x => x.GlAccountId == f.WhtAccountId)
+                .Sum(x => x.Credit));
+            Assert.Equal(95m, journal.Lines.Where(x => x.GlAccountId == f.ApControlAccountId)
+                .Sum(x => x.Credit));
         }
 
     }

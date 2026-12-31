@@ -34,7 +34,11 @@ describe("toCsv", () => {
 
 describe("format helpers", () => {
   it("formats money and numbers, and shows a dash for missing values", () => {
-    expect(fmtMoney(1234.5)).toBe("$1,234.50");
+    expect(fmtMoney(1234.5)).toBe("1,234.50");
+    expect(fmtMoney(1234.5, "USD")).toBe("$1,234.50");
+    expect(fmtMoney(1234.5, "ZWG")).toContain("ZWG");
+    expect(fmtMoney(1234.5, "ZWG")).toContain("1,234.50");
+    expect(fmtMoney(1234.5, "bad")).toBe("1,234.50");
     expect(fmtMoney(null)).toBe("-");
     expect(fmtMoney(Number.NaN)).toBe("-");
     expect(fmtNumber(1234.567, 1)).toBe("1,234.6");

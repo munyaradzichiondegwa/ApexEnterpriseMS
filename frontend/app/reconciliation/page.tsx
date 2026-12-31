@@ -4,11 +4,12 @@ import { useState } from "react";
 import AppShell from "@/components/AppShell";
 import { Badge, DataTable, Loading, Notice, PageHeader, Section, Stat, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { fmtDate, fmtMoney, today } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 
 type Row = Record<string, any>;
-const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Bank", "Tax"];
+const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Project", "Grant", "PublicSector", "Procurement", "Manufacturing", "Bank", "Tax"];
 
 export default function ReconciliationPage() {
   return (
@@ -20,6 +21,7 @@ export default function ReconciliationPage() {
 }
 
 function SubLedgers() {
+  const { user } = useAuth();
   const { data, loading, reload } = useLoad<Row[]>("/controls/ops/reconciliations", []);
   const act = useAction();
   const [asOf, setAsOf] = useState(today());
@@ -37,13 +39,13 @@ function SubLedgers() {
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
         {AREAS.map((a, i) => { const r = latest[i]; return (
           <Stat key={a} label={a} value={r ? <Badge text={r.status} /> : "Not run"} tone={r?.status === "Unreconciled" ? "bad" : r ? "good" : "neutral"}
-            hint={r ? `Difference ${fmtMoney(r.difference)} as at ${fmtDate(r.asOfDate)}` : "Run the reconciliation to see the position."} />); })}
+            hint={r ? `Difference ${fmtMoney(r.difference, user?.functionalCurrency)} as at ${fmtDate(r.asOfDate)}` : "Run the reconciliation to see the position."} />); })}
       </div>
       <Section title="History">
         {loading ? <Loading what="reconciliations" /> : <DataTable caption="Reconciliation runs" exportName="reconciliations" rowKey={(r) => r.id} rows={data} columns={[
           { header: "Area", cell: (r) => r.area }, { header: "As at", cell: (r) => fmtDate(r.asOfDate), csv: (r) => fmtDate(r.asOfDate) },
-          { header: "Sub-ledger", align: "right", cell: (r) => fmtMoney(r.subledgerTotal), csv: (r) => r.subledgerTotal }, { header: "General ledger", align: "right", cell: (r) => fmtMoney(r.glTotal), csv: (r) => r.glTotal },
-          { header: "Difference", align: "right", cell: (r) => fmtMoney(r.difference), csv: (r) => r.difference }, { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
+          { header: "Sub-ledger", align: "right", cell: (r) => fmtMoney(r.subledgerTotal, user?.functionalCurrency), csv: (r) => r.subledgerTotal }, { header: "General ledger", align: "right", cell: (r) => fmtMoney(r.glTotal, user?.functionalCurrency), csv: (r) => r.glTotal },
+          { header: "Difference", align: "right", cell: (r) => fmtMoney(r.difference, user?.functionalCurrency), csv: (r) => r.difference }, { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
           { header: "Action", cell: (r) => (
             <div className="flex gap-2">
               {r.status === "Unreconciled" && <button className="btn-secondary text-xs" onClick={() => { const t = window.prompt("Explain the difference (at least 15 characters):"); if (t) act.run(async () => { await api.post(`/controls/ops/reconciliations/${r.id}/explain`, { explanation: t }); await reload(); }, "Explanation recorded."); }}>Explain</button>}

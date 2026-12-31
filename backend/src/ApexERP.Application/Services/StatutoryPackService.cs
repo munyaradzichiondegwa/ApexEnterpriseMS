@@ -114,6 +114,7 @@ public sealed class StatutoryPackService
         var code = NormalizeCode(jurisdictionCode);
         return await _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
             await _db.AcquireTransactionLockAsync($"statutory-pack:{companyId:N}:{code}", token);
             var setting = await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == Key(code, version), token)
                 ?? throw new InvalidOperationException("Statutory pack not found.");

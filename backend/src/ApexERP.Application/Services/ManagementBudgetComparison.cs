@@ -14,6 +14,7 @@ public static class ManagementBudgetComparison
     public static bool IsAlignedPublicSectorScope(BudgetPerformanceReport budget,
         ManagementScenarioAnalysis scenarios, ManagementScenarioAnalysisRequest request) =>
         budget.Comparable && request.FundCentreId.HasValue && !request.CostCentreId.HasValue &&
+        !request.BranchId.HasValue && !request.SegmentId.HasValue &&
         scenarios.ActualsScope == "fund-centre" &&
         budget.PeriodStart?.Date == scenarios.ForecastStart.Date &&
         budget.PeriodEnd?.Date == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date;
@@ -30,7 +31,10 @@ public static class ManagementBudgetComparison
         IReadOnlyList<BudgetPerformanceLine> budget,
         IReadOnlyList<ManagementScenarioAccountProjection> projections)
     {
-        var budgets = budget.Where(x => x.HasApprovedBudget).GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
+        // An account may span several cost centres. A partially approved population
+        // is not a complete approved account budget, even if another row is approved.
+        var budgets = budget.GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
+            .Where(x => x.All(y => y.HasApprovedBudget))
             .ToDictionary(x => x.Key, x => x.Sum(y => y.Budget), StringComparer.OrdinalIgnoreCase);
         var forecasts = projections.GroupBy(x => x.AccountCode, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x.Key, x => new
@@ -38,7 +42,7 @@ public static class ManagementBudgetComparison
                 Types = x.Select(y => y.AccountType).Distinct().ToArray(),
                 Amount = x.Sum(y => y.ProjectedAmount)
             }, StringComparer.OrdinalIgnoreCase);
-        return budgets.Keys.Union(forecasts.Keys, StringComparer.OrdinalIgnoreCase)
+        return budget.Select(x => x.AccountCode).Union(forecasts.Keys, StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x, StringComparer.Ordinal)
             .Select(code =>
             {

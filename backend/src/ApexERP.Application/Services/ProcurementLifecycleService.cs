@@ -1418,9 +1418,9 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Financial linkage requires an approved public-sector purchase order assigned to a fund centre.");
             var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                 ?? throw new InvalidOperationException("Company not found.");
-            if (!string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+            if (!string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !await _db.FundCentres.AnyAsync(x => x.Id == po.FundCentreId.Value && x.CompanyId == companyId, token))
-                throw new InvalidOperationException("The PO currency must equal company base currency and its fund centre must belong to this company.");
+                throw new InvalidOperationException("The PO currency must equal company functional currency and its fund centre must belong to this company.");
             if (po.VendorId != draft.WinningVendorId)
                 throw new InvalidOperationException("The purchase-order vendor does not match the executed contract's awarded vendor.");
             if (string.IsNullOrWhiteSpace(po.Currency) ||
@@ -1596,7 +1596,7 @@ public sealed class ProcurementLifecycleService
                 po.VendorId != proposal.WinningVendorId ||
                 !await _db.FundCentres.AnyAsync(x => x.Id == proposal.FundCentreId && x.CompanyId == companyId, token) ||
                 !string.Equals(po.Currency, (await _db.Companies.Where(x => x.Id == companyId)
-                    .Select(x => x.BaseCurrency).SingleOrDefaultAsync(token)), StringComparison.OrdinalIgnoreCase) ||
+                    .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token)), StringComparison.OrdinalIgnoreCase) ||
                 po.FundCentreId != proposal.FundCentreId ||
                 po.Total != proposal.PurchaseOrderTotal ||
                 !string.Equals(po.Currency, proposal.PurchaseOrderCurrency, StringComparison.OrdinalIgnoreCase) ||
@@ -1738,9 +1738,9 @@ public sealed class ProcurementLifecycleService
                 commitment.RealisedAmount > commitment.Amount)
                 throw new InvalidOperationException("The linked PO and active commitment must still reconcile to the awarded vendor and fund centre and remain open for receipt.");
             if (string.IsNullOrWhiteSpace(po.Currency) ||
-                !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(po.Currency, amendment.Currency, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The PO, executed amendment and company base currency must match; FX-funded change orders are not supported.");
+                throw new InvalidOperationException("The PO, executed amendment and company functional currency must match; FX-funded change orders are not supported.");
             if (po.Lines.Count == 0 || po.Total != po.Lines.Sum(x => Math.Round(x.LineTotal, 6)))
                 throw new InvalidOperationException("The existing PO line schedule does not reconcile to its approved header total.");
             if (po.Status == PurchaseOrderStatus.Fulfilled ||
@@ -2105,7 +2105,7 @@ public sealed class ProcurementLifecycleService
             po.Total != proposal.OriginalPurchaseOrderTotal ||
             po.VendorId != proposal.VendorId || po.FundCentreId != proposal.FundCentreId ||
             !string.Equals(po.Currency, proposal.Currency, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
             po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
             throw new InvalidOperationException("The PO lines, header, vendor, fund centre or currency changed after the change-order proposal; re-propose against current approved records.");
         var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
@@ -3145,7 +3145,7 @@ public sealed class ProcurementLifecycleService
                 commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != po.FundCentreId ||
                 commitment.Amount != po.Total || commitment.Status != CommitmentStatus.Active ||
                 commitment.RealisedAmount < 0m || commitment.RealisedAmount >= commitment.Amount ||
-                !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(po.Currency, normalisedCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(contractCurrency, normalisedCurrency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The approved PO, vendor, currency and active budget commitment must reconcile to the executed contract before a payment milestone can be proposed.");
@@ -3320,28 +3320,52 @@ public sealed class ProcurementLifecycleService
 
             var accepted = await (from receiptLine in _db.GoodsReceiptLines
                 join receipt in _db.GoodsReceipts on receiptLine.GoodsReceiptId equals receipt.Id
+                join movement in _db.InventoryMovements on receiptLine.InventoryMovementId equals (Guid?)movement.Id
+                join journal in _db.JournalEntries on movement.JournalEntryId equals (Guid?)journal.Id
                 join acceptance in _db.PublicSectorGoodsReceiptAcceptances on receiptLine.Id equals acceptance.GoodsReceiptLineId
                 where receipt.CompanyId == companyId && receipt.PurchaseOrderId == po.Id &&
-                    acceptance.CompanyId == companyId
-                select new { receiptLine.InventoryItemId, acceptance.AcceptedQuantity }).ToListAsync(token);
-            var acceptedByItem = accepted.GroupBy(x => x.InventoryItemId)
+                    acceptance.CompanyId == companyId &&
+                    movement.CompanyId == companyId && movement.InventoryItemId == receiptLine.InventoryItemId &&
+                    movement.WarehouseId == receipt.WarehouseId && movement.MovementType == MovementType.GRN &&
+                    movement.Reference == receipt.GrnNo && movement.MovementDate.Date == receipt.ReceiptDate.Date &&
+                    movement.Quantity == receiptLine.QuantityReceived && movement.UnitCost == receiptLine.UnitCost &&
+                    journal.CompanyId == companyId && journal.Source == JournalSource.Procurement &&
+                    journal.Reference == receipt.GrnNo && journal.EntryDate.Date == receipt.ReceiptDate.Date &&
+                    journal.Status == JournalStatus.Posted
+                select new { receiptLine.PurchaseOrderLineId, receiptLine.InventoryItemId, acceptance.AcceptedQuantity }).ToListAsync(token);
+            var acceptedByPoLine = accepted.GroupBy(x => x.PurchaseOrderLineId)
                 .ToDictionary(x => x.Key, x => x.Sum(v => v.AcceptedQuantity));
-            var postedInvoices = await _db.ApInvoices.Include(x => x.Lines).Where(x =>
-                x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
-                x.Status == InvoiceStatus.Posted).ToListAsync(token);
-            foreach (var itemGroup in postedInvoices.SelectMany(x => x.Lines)
-                .Where(x => x.InventoryItemId.HasValue).GroupBy(x => x.InventoryItemId!.Value))
+            var poLines = await _db.PurchaseOrderLines.Where(x => x.PurchaseOrderId == po.Id).ToListAsync(token);
+            Guid? ResolvePoLine(ApInvoiceLine line)
             {
-                var invoicedQuantity = itemGroup.Sum(x => x.Quantity);
-                var acceptedQuantity = acceptedByItem.GetValueOrDefault(itemGroup.Key);
-                if (acceptedQuantity < invoicedQuantity)
-                    throw new InvalidOperationException($"Posted invoices for item {itemGroup.Key} exceed independently accepted goods-receipt quantity ({acceptedQuantity:0.####} accepted; {invoicedQuantity:0.####} invoiced).");
+                if (!line.InventoryItemId.HasValue) return null;
+                if (line.PurchaseOrderLineId.HasValue)
+                    return poLines.Any(x => x.Id == line.PurchaseOrderLineId.Value &&
+                        x.InventoryItemId == line.InventoryItemId.Value)
+                        ? line.PurchaseOrderLineId.Value : null;
+                var candidates = poLines.Where(x => x.InventoryItemId == line.InventoryItemId.Value).ToList();
+                return candidates.Count == 1 ? candidates[0].Id : null;
             }
             foreach (var line in invoice.Lines)
             {
-                var itemId = line.InventoryItemId!.Value;
-                if (!acceptedByItem.ContainsKey(itemId))
-                    throw new InvalidOperationException($"No independently accepted goods receipt exists for invoice item {itemId}.");
+                var poLineId = ResolvePoLine(line);
+                if (!poLineId.HasValue || !acceptedByPoLine.ContainsKey(poLineId.Value))
+                    throw new InvalidOperationException($"No independently accepted goods receipt exists for exact invoice PO line {line.PurchaseOrderLineId?.ToString() ?? line.InventoryItemId?.ToString() ?? "unknown"}.");
+            }
+            var postedInvoices = await _db.ApInvoices.Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && x.PurchaseOrderId == po.Id &&
+                x.Status == InvoiceStatus.Posted).ToListAsync(token);
+            var postedLineAttributions = postedInvoices.SelectMany(x => x.Lines)
+                .Select(line => (Line: line, PoLineId: ResolvePoLine(line))).ToList();
+            var unattributedLine = postedLineAttributions.FirstOrDefault(x => !x.PoLineId.HasValue);
+            if (unattributedLine.Line != null)
+                throw new InvalidOperationException($"Posted invoice line {unattributedLine.Line.Id} has no unambiguous exact purchase-order-line attribution.");
+            foreach (var lineGroup in postedLineAttributions.GroupBy(x => x.PoLineId!.Value))
+            {
+                var invoicedQuantity = lineGroup.Sum(x => x.Line.Quantity);
+                var acceptedQuantity = acceptedByPoLine.GetValueOrDefault(lineGroup.Key);
+                if (invoicedQuantity > acceptedQuantity)
+                    throw new InvalidOperationException($"Posted invoice quantity {invoicedQuantity:0.####} exceeds independently accepted quantity {acceptedQuantity:0.####} on PO line {lineGroup.Key}.");
             }
             if (certifierId == invoice.CreatedBy)
                 throw new InvalidOperationException("The AP invoice preparer cannot certify its payment milestone claim.");

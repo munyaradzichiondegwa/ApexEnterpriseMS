@@ -80,6 +80,19 @@ public sealed class ReportingDimensionDrilldownService
         }
 
         var endExclusive = ReportingDates.EndExclusive(periodEnd);
+        var companyAccountIds = await _db.GlAccounts.Where(x => x.CompanyId == companyId)
+            .Select(x => x.Id).ToListAsync(ct);
+        var movementAccountIds = await _db.JournalLines.AsNoTracking()
+            .Where(line => line.JournalEntry!.CompanyId == companyId &&
+                (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                line.JournalEntry.Source != JournalSource.YearEnd &&
+                line.JournalEntry.EntryDate >= ReportingDates.StartInclusive(periodStart) &&
+                line.JournalEntry.EntryDate < endExclusive)
+            .Select(line => line.GlAccountId).Distinct().ToListAsync(ct);
+        var allowedAccountIds = companyAccountIds.ToHashSet();
+        if (movementAccountIds.Any(id => !allowedAccountIds.Contains(id)))
+            throw new InvalidOperationException("Dimensional reporting found posted ledger account references outside the company's chart of accounts; the report is blocked.");
+
         var lines = from line in _db.JournalLines.AsNoTracking()
                     join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                     join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id

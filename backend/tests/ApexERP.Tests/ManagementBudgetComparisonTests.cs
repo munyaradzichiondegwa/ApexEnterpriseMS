@@ -40,6 +40,37 @@ public sealed class ManagementBudgetComparisonTests
             new[] { Projection("4000", GlAccountType.Income, 5m), Projection("4000", GlAccountType.Expense, 5m) }));
     }
 
+    [Fact]
+    public void Unapproved_actual_only_account_cannot_disappear_from_coverage()
+    {
+        var budget = new[]
+        {
+            Line("5000", 100m),
+            Line("6000", 0m) with { HasApprovedBudget = false, Actual = 25m }
+        };
+        var forecast = new[] { Projection("5000", GlAccountType.Expense, 100m) };
+        var rows = ManagementBudgetComparison.Compare(budget, forecast).ToDictionary(x => x.AccountCode);
+        Assert.False(rows["6000"].HasApprovedBudget);
+        Assert.False(rows["6000"].HasScenarioBaseline);
+        Assert.False(ManagementBudgetComparison.HasCompleteAccountCoverage(budget, forecast));
+    }
+
+    [Fact]
+    public void Partially_approved_account_dimensions_do_not_count_as_complete_budget()
+    {
+        var budget = new[]
+        {
+            Line("5000", 100m),
+            Line("5000", 0m) with { DimensionCode = "OTHER", HasApprovedBudget = false, Actual = 20m }
+        };
+        var forecast = new[] { Projection("5000", GlAccountType.Expense, 100m) };
+        var row = Assert.Single(ManagementBudgetComparison.Compare(budget, forecast));
+        Assert.False(row.HasApprovedBudget);
+        Assert.Null(row.ApprovedBudget);
+        Assert.Null(row.Variance);
+        Assert.False(ManagementBudgetComparison.HasCompleteAccountCoverage(budget, forecast));
+    }
+
     private static BudgetPerformanceLine Line(string code, decimal amount) =>
         new("CC", "Cost centre", code, code, amount, 0m, 0m, 0m, "test", false);
     private static ManagementScenarioAccountProjection Projection(string code, GlAccountType type, decimal amount) =>
@@ -83,6 +114,8 @@ public sealed class ManagementBudgetComparisonTests
         Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios with { HorizonMonths = 6 }, request));
         Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios with { ActualsScope = "company-wide" }, request));
         Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { CostCentreId = Guid.NewGuid() }));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { BranchId = Guid.NewGuid() }));
+        Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { SegmentId = Guid.NewGuid() }));
         Assert.False(ManagementBudgetComparison.IsAlignedPublicSectorScope(budget, scenarios, request with { FundCentreId = null }));
     }
 }

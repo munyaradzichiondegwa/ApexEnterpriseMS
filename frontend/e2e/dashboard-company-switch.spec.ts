@@ -8,7 +8,7 @@ test("dashboard reloads all panels after switching legal entity", async ({ page 
   let company = first;
   await page.addInitScript(({ first, userId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
-      userId, companyId: first, email: "reader@example.test", role: "Reader",
+      userId, companyId: first, email: "reader@example.test", role: "Reader", functionalCurrency: "USD",
       permissions, expiresAt: "2027-12-31T23:59:59Z",
     }));
   }, { first, userId, permissions });
@@ -19,7 +19,7 @@ test("dashboard reloads all panels after switching legal entity", async ({ page 
       return route.fulfill({ json: {} });
     }
     if (path === "/auth/refresh") return route.fulfill({ json: {
-      accessToken: "test-token", userId, companyId: company, role: "Reader", permissions,
+      accessToken: "test-token", userId, companyId: company, role: "Reader", functionalCurrency: "USD", permissions,
       expiresAt: "2027-12-31T23:59:59Z",
     }});
     if (path === "/auth/companies") return route.fulfill({ json: [
@@ -52,7 +52,7 @@ test("mounted inventory workspace reloads when the active legal entity changes",
   await page.addInitScript(({ first, userId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
       userId, companyId: first, email: "inventory-reader@example.test",
-      role: "InventoryReader", permissions, expiresAt: "2027-12-31T23:59:59Z",
+      role: "InventoryReader", functionalCurrency: "USD", permissions, expiresAt: "2027-12-31T23:59:59Z",
     }));
   }, { first, userId, permissions });
   await page.route("**/backend/api/v1/**", async route => {
@@ -63,7 +63,7 @@ test("mounted inventory workspace reloads when the active legal entity changes",
     }
     if (path === "/auth/refresh") return route.fulfill({ json: {
       accessToken: "inventory-test-token", userId, companyId: company,
-      role: "InventoryReader", permissions, expiresAt: "2027-12-31T23:59:59Z",
+      role: "InventoryReader", functionalCurrency: "USD", permissions, expiresAt: "2027-12-31T23:59:59Z",
     }});
     if (path === "/auth/companies") return route.fulfill({ json: [
       { id: first, name: "First", isActive: true }, { id: second, name: "Second", isActive: true },

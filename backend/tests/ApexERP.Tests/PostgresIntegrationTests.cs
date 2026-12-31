@@ -910,6 +910,35 @@ namespace ApexERP.Tests
             var fund = Guid.NewGuid();
             var grant = Guid.NewGuid();
             var costCentre = Guid.NewGuid();
+            var donor = Guid.NewGuid();
+            await using (var dimensions = db.NewContext(company))
+            {
+                dimensions.Customers.Add(new Customer
+                {
+                    Id = donor, CompanyId = company, Code = "DONOR-REVERSAL",
+                    Name = "Reversal test donor", Currency = "USD"
+                });
+                dimensions.FundCentres.Add(new FundCentre
+                {
+                    Id = fund, CompanyId = company, Code = "VOTE-REVERSAL",
+                    Name = "Reversal test vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                dimensions.Grants.Add(new Grant
+                {
+                    Id = grant, CompanyId = company, GrantNo = "GRANT-REVERSAL",
+                    Title = "Reversal test grant", DonorCustomerId = donor,
+                    AwardAmount = 1000m, Currency = "USD",
+                    StartDate = Oct15.AddDays(-1), EndDate = Oct15.AddDays(30),
+                    Status = GrantStatus.Active
+                });
+                dimensions.CostCentres.Add(new CostCentre
+                {
+                    Id = costCentre, CompanyId = company, Code = "CC-REVERSAL",
+                    Name = "Reversal test cost centre", IsActive = true
+                });
+                await dimensions.SaveChangesAsync();
+            }
 
             var original = await PostAsync(db, company, Oct15, Dr(cash, 50m, fund, grant, costCentre), Cr(revenue, 50m, fund, grant, costCentre));
 
@@ -1099,7 +1128,7 @@ namespace ApexERP.Tests
             var close = new PeriodCloseService(ctx, new SettingsService(ctx), new AuditService(ctx));
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() => close.AssertReadyAsync(company, period.Id));
             Assert.Contains("mandatory period-close controls are incomplete", error.Message);
-            Assert.Equal(8, await ctx.PeriodCloseTasks.CountAsync(t => t.CompanyId == company && t.PeriodId == period.Id));
+            Assert.Equal(12, await ctx.PeriodCloseTasks.CountAsync(t => t.CompanyId == company && t.PeriodId == period.Id));
 
             // A legacy/partially-created checklist must be backfilled, not treated as complete evidence.
             var partialPeriod = new AccountingPeriod { CompanyId = company, Year = 2026, PeriodNo = 9,
@@ -1110,7 +1139,7 @@ namespace ApexERP.Tests
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() => close.AssertReadyAsync(company, partialPeriod.Id));
             var partialTasks = await ctx.PeriodCloseTasks.Where(t => t.CompanyId == company && t.PeriodId == partialPeriod.Id).ToListAsync();
-            Assert.Equal(8, partialTasks.Count);
+            Assert.Equal(12, partialTasks.Count);
             Assert.Contains(partialTasks, t => t.Code == "TRIAL_BALANCE_BALANCES" && t.IsAutomatic);
             Assert.Contains(partialTasks, t => t.Code == "SUBLEDGERS_RECONCILED" && t.IsAutomatic);
         }
@@ -1178,6 +1207,11 @@ namespace ApexERP.Tests
             var taxCodeId = Guid.NewGuid();
             await using (var seed = db.NewContext(company))
             {
+                seed.Companies.Add(new Company
+                {
+                    Id = company, Name = "Tax settlement allocation company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
                 seed.GlAccounts.AddRange(accounts.Values);
                 seed.Customers.Add(new Customer { Id = customerId, CompanyId = company, Code = "C001", Name = "Test customer" });
                 seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = company, Code = "S001", Name = "Test supplier", WhtApplicable = true, WhtRate = 0.10m });
@@ -1240,6 +1274,7 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var company = Guid.NewGuid();
+            var tenantId = Guid.NewGuid();
             var otherCompany = Guid.NewGuid();
             var customerId = Guid.NewGuid();
             var wrongCustomerId = Guid.NewGuid();
@@ -1273,8 +1308,14 @@ namespace ApexERP.Tests
                 ["wht"] = new() { CompanyId = company, Code = "2230", Name = "WHT Payable", Type = GlAccountType.Liability }
             };
             var effectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-            await using (var seed = db.NewContext(company))
+            await using (var seed = db.NewContext(company, tenantId: tenantId))
             {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Tax settlement tenant" });
+                seed.Companies.Add(new Company
+                {
+                    Id = company, TenantId = tenantId, Name = "Tax settlement component allocation",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
                 seed.GlAccounts.AddRange(accounts.Values);
                 seed.BankAccounts.Add(new BankAccount
                 {
@@ -1363,7 +1404,7 @@ namespace ApexERP.Tests
             Guid arInvoiceId2;
             Guid arLine1Id2;
             Guid arLine2Id2;
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ar = new ArService(ctx, Gl(ctx));
                 var invoice = await ar.CreateInvoiceAsync(company, customerId, Oct15, "USD", 1m,
@@ -1394,7 +1435,7 @@ namespace ApexERP.Tests
             Guid apInvoiceId2;
             Guid apLine1Id2;
             Guid apLine2Id2;
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ap = new ApService(ctx, Gl(ctx));
                 var invoice = await ap.CreateInvoiceAsync(company, supplierId, Oct15, "USD", 1m,
@@ -1431,7 +1472,7 @@ namespace ApexERP.Tests
             Guid arVat2b;
             Guid apVat1b;
             Guid apVat2b;
-            await using (var verify = db.NewContext(company))
+            await using (var verify = db.NewContext(company, tenantId: tenantId))
             {
                 var arTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AR" && x.InvoiceId == arInvoiceId).ToListAsync();
                 var apTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AP" && x.InvoiceId == apInvoiceId).ToListAsync();
@@ -1451,7 +1492,7 @@ namespace ApexERP.Tests
                 apVat2b = apTaxes2.Single(x => x.InvoiceLineId == apLine2Id2 && x.TaxType == TaxType.VAT).Id;
             }
 
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ar = new ArService(ctx, Gl(ctx));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -1472,7 +1513,7 @@ namespace ApexERP.Tests
                         PaymentMethod.BankTransfer, "AR-TAX-PARTIAL-MISSING", accounts["bank"].Id,
                         accounts["ar"].Id, noEvidence));
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ar = new ArService(ctx, Gl(ctx));
                 var allocations = new Dictionary<Guid, decimal> { [arInvoiceId] = 115m, [arInvoiceId2] = 115m };
@@ -1487,12 +1528,12 @@ namespace ApexERP.Tests
                     new SettlementComponentInput(arInvoiceId2, arLine2Id2, null, 50m),
                     new SettlementComponentInput(arInvoiceId2, null, arVat2b, 7.5m)
                 };
-                await ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 230m,
+                await ar.ReceiveAndAllocateAsync(company, customerId, Oct15.AddDays(1), "USD", 230m,
                     PaymentMethod.BankTransfer, "AR-TAX-MULTI-INVOICE", accounts["bank"].Id,
                     accounts["ar"].Id, allocations, componentAllocations: components);
             }
 
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var audit = new AuditService(ctx);
                 var settings = new SettingsService(ctx);
@@ -1511,7 +1552,7 @@ namespace ApexERP.Tests
                     ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 105m,
                         PaymentMethod.BankTransfer, accounts["bank"].Id, accounts["ap"].Id, noEvidence));
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var ap = new ApService(ctx, Gl(ctx));
                 var allocations = new Dictionary<Guid, decimal> { [apInvoiceId] = 105m, [apInvoiceId2] = 105m };
@@ -1526,12 +1567,12 @@ namespace ApexERP.Tests
                     new SettlementComponentInput(apInvoiceId2, apLine2Id2, null, 40m),
                     new SettlementComponentInput(apInvoiceId2, null, apVat2b, 7.5m)
                 };
-                await ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 210m,
+                await ap.PayAndAllocateAsync(company, supplierId, Oct15.AddDays(1), "USD", 210m,
                     PaymentMethod.BankTransfer, accounts["bank"].Id, accounts["ap"].Id,
                     allocations, componentAllocations: components);
             }
 
-            await using (var verify = db.NewContext(company))
+            await using (var verify = db.NewContext(company, tenantId: tenantId))
             {
                 var arAllocation = await verify.ArReceiptAllocations.SingleAsync(x => x.ArInvoiceId == arInvoiceId);
                 arAllocationId = arAllocation.Id;
@@ -1560,25 +1601,25 @@ namespace ApexERP.Tests
 
             // Approved mappings, budget policies, posted tax components and settlement
             // evidence remain immutable after their valid source relationships exist.
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var mapping = await ctx.TaxAccountMappings.SingleAsync(x => x.Id == arMappingId);
                 mapping.GlAccountId = accounts["vatIn"].Id;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var policy = await ctx.PublicSectorTaxBudgetPolicies.SingleAsync(x => x.Id == policyId);
                 policy.Treatment = TaxBudgetTreatment.ExcludeFromBudgetActual;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var component = await ctx.InvoiceTaxComponents.SingleAsync(x => x.Id == arVat1);
                 component.Amount = 16m;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
-            await using (var ctx = db.NewContext(company))
+            await using (var ctx = db.NewContext(company, tenantId: tenantId))
             {
                 var allocation = await ctx.SettlementComponentAllocations.SingleAsync(x => x.Id == arSettlementComponentId);
                 allocation.AmountApplied = 11m;
@@ -1676,7 +1717,7 @@ namespace ApexERP.Tests
             async Task<Guid> SeedWhtRemittanceBankTransactionAsync(
                 decimal journalAmount, decimal debit, decimal credit, string reference)
             {
-                await using var ctx = db.NewContext(company);
+                await using var ctx = db.NewContext(company, tenantId: tenantId);
                 var journal = await Gl(ctx).PostAsync(company, Oct15, JournalSource.Manual,
                     "WHT remittance", reference,
                     new[] { Dr(accounts["wht"].Id, journalAmount), Cr(accounts["bank"].Id, journalAmount) });
@@ -1714,7 +1755,7 @@ namespace ApexERP.Tests
                     ('{Guid.NewGuid()}', '{company}', 'TX', '{validRemittanceId}', '{apInvoiceId}',
                      1, NULL, '{apWht}', 20, NOW());
                 """);
-            await using (var verifyRemittance = db.NewContext(company))
+            await using (var verifyRemittance = db.NewContext(company, tenantId: tenantId))
             {
                 var remittance = await verifyRemittance.SettlementComponentAllocations.SingleAsync(x =>
                     x.SettlementKind == "TX" && x.SettlementAllocationId == validRemittanceId);
@@ -2031,7 +2072,7 @@ public async Task Login_issues_tenant_claims_and_preserves_the_existing_password
                 seed.Companies.Add(new Company
                 {
                     Id = companyId, TenantId = tenantId, Name = "Tenant Login Test Company",
-                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                    BaseCurrency = "ZWG", FunctionalCurrency = "ZWG", IsActive = true
                 });
                 seed.Roles.Add(new Role
                 {
@@ -2052,6 +2093,7 @@ public async Task Login_issues_tenant_claims_and_preserves_the_existing_password
             {
                 var auth = new AuthService(loginContext, jwtSecret, "ApexERP.IntegrationTests");
                 var result = await auth.LoginAsync(email, password);
+                Assert.Equal("ZWG", result.FunctionalCurrency);
                 var token = new JwtSecurityTokenHandler().ReadJwtToken(result.AccessToken);
 
                 Assert.Equal(userId.ToString(), token.Claims.Single(c => c.Type == "sub").Value);
@@ -2598,7 +2640,12 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 new[] { new GlLineRequest(cashId, 20m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 20m, "USD", 1m) }, postedBy: userId);
 
             await gl.PostAsync(companyId, new DateTime(2026, 4, 15, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Sales receipt", "FY-TEST-SALES",
-                new[] { new GlLineRequest(cashId, 100m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 100m, "USD", 1m) }, postedBy: userId);
+                new[] { new GlLineRequest(cashId, 100m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 100m, "USD", 1m) });
+            var attributedJournal = await context.JournalEntries.SingleAsync(x => x.Reference == "FY-TEST-SALES");
+            Assert.Equal(userId, attributedJournal.CreatedBy);
+            var attributedAudit = await context.AuditLogs.SingleAsync(x =>
+                x.EntityId == attributedJournal.Id && x.Action == "Journal.Posted");
+            Assert.Equal(userId, attributedAudit.UserId);
             await gl.PostAsync(companyId, new DateTime(2026, 4, 16, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Rent payment", "FY-TEST-RENT",
                 new[] { new GlLineRequest(expenseId, 30m, 0m, "USD", 1m), new GlLineRequest(cashId, 0m, 30m, "USD", 1m) }, postedBy: userId);
 
@@ -2628,6 +2675,21 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             var repeat = await fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
             Assert.True(repeat.AlreadyClosed);
             Assert.Equal(result.ClosingJournal.Id, repeat.ClosingJournal!.Id);
+
+            var draftCloseReversal = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = result.ClosingJournal.PeriodId,
+                EntryNo = "FY-CLOSE-DRAFT-REV", EntryDate = new DateTime(2027, 3, 31),
+                Source = JournalSource.YearEnd, Reference = result.ClosingJournal.Reference,
+                Status = JournalStatus.Draft, ReversalOfId = result.ClosingJournal.Id
+            };
+            context.JournalEntries.Add(draftCloseReversal);
+            await context.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fiscal.CloseFiscalYearAsync(
+                companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc)));
+            context.JournalEntries.Remove(draftCloseReversal);
+            await context.SaveChangesAsync();
+
             await Assert.ThrowsAsync<InvalidOperationException>(() => gl.PostAsync(companyId,
                 new DateTime(2027, 3, 30, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Late year-end posting", "AFTER-FY-CLOSE",
                 new[] { new GlLineRequest(cashId, 1m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 1m, "USD", 1m) }, postedBy: userId));
@@ -2719,6 +2781,64 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.GetRetainedEarningsAccountAsync(companyA));
                 Assert.Null(await service.GetRetainedEarningsAccountAsync(companyB));
             }
+        }
+
+        [PostgresFact]
+        public async Task Concurrent_checklist_initialization_does_not_duplicate_tasks()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            await using (var seed = db.NewContext(company))
+            {
+                seed.AccountingPeriods.Add(new AccountingPeriod
+                {
+                    Id = periodId, CompanyId = company, Year = 2026, PeriodNo = 10,
+                    StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2026, 10, 31),
+                    Status = PeriodStatus.Open
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            async Task InitializeAsync()
+            {
+                await using var context = db.NewContext(company, Guid.NewGuid());
+                var service = new PeriodCloseService(context, new SettingsService(context), new AuditService(context));
+                await service.EnsureChecklistAsync(company, periodId);
+            }
+
+            await Task.WhenAll(InitializeAsync(), InitializeAsync());
+            await using var verify = db.NewContext(company);
+            var tasks = await verify.PeriodCloseTasks.Where(t => t.CompanyId == company && t.PeriodId == periodId).ToListAsync();
+            Assert.Equal(12, tasks.Count);
+            Assert.All(tasks.GroupBy(t => t.Code), group => Assert.Single(group));
+        }
+
+        [PostgresFact]
+        public async Task Manager_cannot_certify_using_stale_automatic_task_status()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var user = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            await using var context = db.NewContext(company, user);
+            context.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = company, Year = 2026, PeriodNo = 10,
+                StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2026, 10, 31),
+                Status = PeriodStatus.Open
+            });
+            var automatic = new PeriodCloseTask { CompanyId = company, PeriodId = periodId,
+                Code = "UNKNOWN_AUTOMATIC", IsAutomatic = true, Status = "Done" };
+            var certification = new PeriodCloseTask { CompanyId = company, PeriodId = periodId,
+                Code = "MANAGER_CERTIFICATION", IsAutomatic = false, Status = "Open" };
+            context.PeriodCloseTasks.AddRange(automatic, certification);
+            await context.SaveChangesAsync();
+            var close = new PeriodCloseService(context, new SettingsService(context), new AuditService(context));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                close.CompleteManualAsync(company, certification.Id, user, "Review complete", true));
+            Assert.Equal("Blocked", automatic.Status);
+            Assert.Equal("Open", certification.Status);
         }
     }
 }
@@ -2867,6 +2987,44 @@ namespace ApexERP.Tests
                 .Where(x => x.CompanyId == companyId && x.EntityId == exceptionId &&
                     x.Action == "Exception.Resolved").ToListAsync());
         }
+        [PostgresFact]
+        public async Task Close_rechecks_waived_automatic_controls_and_invalidates_stale_certification()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            var user = Guid.NewGuid();
+            await using var context = db.NewContext(company, user);
+            context.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = company, Year = 2026, PeriodNo = 10,
+                StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2026, 10, 31),
+                Status = PeriodStatus.Open
+            });
+            var automatic = new PeriodCloseTask
+            {
+                CompanyId = company, PeriodId = periodId, Code = "UNKNOWN_AUTOMATIC",
+                IsAutomatic = true, Status = "Waived"
+            };
+            var certification = new PeriodCloseTask
+            {
+                CompanyId = company, PeriodId = periodId, Code = "MANAGER_CERTIFICATION",
+                IsAutomatic = false, Status = "Done", CompletedBy = user, CompletedAt = DateTime.UtcNow
+            };
+            context.PeriodCloseTasks.AddRange(automatic, certification);
+            await context.SaveChangesAsync();
+            var close = new PeriodCloseService(context, new SettingsService(context), new AuditService(context));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                close.WaiveAsync(company, certification.Id, user, "Manager certification cannot be bypassed."));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                close.WaiveAsync(company, automatic.Id, user, "Automatic controls cannot be bypassed."));
+            await close.EvaluateAsync(company, periodId);
+            Assert.Equal("Blocked", automatic.Status);
+            Assert.Equal("Open", certification.Status);
+            Assert.Null(certification.CompletedBy);
+            Assert.Null(certification.CompletedAt);
+        }
+
     }
 
 }

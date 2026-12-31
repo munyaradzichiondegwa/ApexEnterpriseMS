@@ -8,7 +8,9 @@ public sealed class FrameworkSourceScheduleEngineTests
     private static SourceScheduleBasis Basis() =>
         new(Guid.NewGuid(), "USD", new[] { "GL-TRIAL-BALANCE-2026", "SUBLEDGER-EXPORT-2026",
             "ACT-2026-001", "ACT-2026-001-SENS", "PRICE-2026-12-31", "CURVE-2026-12-31",
-            "CURVE-2026-12-31-L", "VALUATION-2026-12-31", "VALUATION-2026-12-31-L" },
+            "CURVE-2026-12-31-L", "VALUATION-2026-12-31", "VALUATION-2026-12-31-L",
+            "TAX-RECOVERABILITY-2026", "TAX-LOSS-UTILISATION-2026", "TAX-CREDIT-REGISTER-2026",
+            "TAX-RATE-ZW-2026", "TAX-RATE-US-2026", "TAX-RATE-CURRENT-2026" },
             "Approved IFRS measurement policy; reporting date 31 December 2026");
 
     [Fact]
@@ -57,6 +59,16 @@ public sealed class FrameworkSourceScheduleEngineTests
             new EclAgeingBand(0, 30, 1m), new EclAgeingBand(32, int.MaxValue, 10m) } } };
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, gap));
+        var missingLeadingDays = new[] { scenarios[0] with
+            { Bands = new[] { new EclAgeingBand(1, int.MaxValue, 10m) } } };
+        var missingTrailingDays = new[] { scenarios[0] with
+            { Bands = new[] { new EclAgeingBand(0, 90, 1m) } } };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, missingLeadingDays));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), receivables, missingTrailingDays));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(Basis(), null!, scenarios));
     }
 
     [Fact]
@@ -121,13 +133,24 @@ public sealed class FrameworkSourceScheduleEngineTests
             new[]
             {
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Deductible temporary difference",
-                    100m, 25m, true, 20m, 0m, 5m) { SourceReference = "GL-TRIAL-BALANCE-2026" },
+                    100m, 25m, true, 20m, 0m, 5m)
+                    {
+                        SourceReference = "GL-TRIAL-BALANCE-2026",
+                        ProbableFutureTaxableProfit = true,
+                        RecoverabilityEvidenceReference = "TAX-RECOVERABILITY-2026",
+                        TaxRateEvidenceReference = "TAX-RATE-ZW-2026"
+                    },
                 new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Taxable temporary difference",
-                    80m, 25m, false, 0m, 20m, 0m) { SourceReference = "GL-TRIAL-BALANCE-2026" },
+                    80m, 25m, false, 0m, 20m, 0m)
+                    { SourceReference = "GL-TRIAL-BALANCE-2026", TaxRateEvidenceReference = "TAX-RATE-ZW-2026" },
                 new TaxTemporaryDifference("US", "IRS", "USD", "US taxable temporary difference",
-                    40m, 21m, false, 0m, 8.4m, 0m) { SourceReference = "SUBLEDGER-EXPORT-2026" }
+                    40m, 21m, false, 0m, 8.4m, 0m)
+                    { SourceReference = "SUBLEDGER-EXPORT-2026", TaxRateEvidenceReference = "TAX-RATE-US-2026" }
             })
         {
+            TaxLossUtilisationEvidenceReference = "TAX-LOSS-UTILISATION-2026",
+            TaxCreditEvidenceReference = "TAX-CREDIT-REGISTER-2026",
+            CurrentTaxRateEvidenceReference = "TAX-RATE-CURRENT-2026",
             DeferredTaxRollForwards = new[]
             {
                 new DeferredTaxRollForward("ZW", "ZIMRA", "USD",
@@ -166,8 +189,116 @@ public sealed class FrameworkSourceScheduleEngineTests
         };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTemporaryDifferenceEvidence)
             .DeferredTaxEvidenceComplete);
+        var missingTaxRateEvidence = input with
+        {
+            TemporaryDifferences = input.TemporaryDifferences.Select(x => x with
+                { TaxRateEvidenceReference = "UNLINKED-TAX-RATE" }).ToArray()
+        };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTaxRateEvidence)
+            .DeferredTaxEvidenceComplete);
+        var missingRecoverabilityEvidence = input with
+        {
+            TemporaryDifferences = input.TemporaryDifferences.Select(x => x.IsDeductible
+                ? x with { RecoverabilityEvidenceReference = "UNLINKED-RECOVERABILITY" }
+                : x).ToArray()
+        };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingRecoverabilityEvidence)
+            .DeferredTaxEvidenceComplete);
+        var unsupportedRecoverabilityAssessment = input with
+        {
+            TemporaryDifferences = input.TemporaryDifferences.Select(x => x.IsDeductible
+                ? x with { ProbableFutureTaxableProfit = false }
+                : x).ToArray()
+        };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(unsupportedRecoverabilityAssessment)
+            .DeferredTaxEvidenceComplete);
         var mismatch = input with { CurrentTax = input.CurrentTax with { ClosingPayableReported = 150m } };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch).CurrentTaxReconciled);
+        var missingTaxLossEvidence = input with { TaxLossUtilisationEvidenceReference = null };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTaxLossEvidence).CurrentTaxReconciled);
+        var missingTaxCreditEvidence = input with { TaxCreditEvidenceReference = "UNLINKED-TAX-CREDITS" };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTaxCreditEvidence).CurrentTaxReconciled);
+        var missingCurrentTaxRateEvidence = input with { CurrentTaxRateEvidenceReference = null };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingCurrentTaxRateEvidence).CurrentTaxReconciled);
+    }
+
+    [Fact]
+    public void Tax_schedule_accepts_no_temporary_differences_only_with_explicit_evidenced_nil_assessment()
+    {
+        var basis = Basis();
+        var input = new TaxScheduleInput(basis, 1000m, 0m, 0m, 0m, 0m, 0m, 25m, 0m,
+            new CurrentTaxRollForward(0m, 250m, 0m, 100m, 0m, 150m),
+            Array.Empty<TaxTemporaryDifference>())
+        {
+            CurrentTaxRateEvidenceReference = "TAX-RATE-CURRENT-2026"
+        };
+
+        var unconfirmed = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
+        Assert.False(unconfirmed.DeferredTaxEvidenceComplete);
+
+        var confirmed = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input with
+        {
+            NoTemporaryDifferencesConfirmed = true,
+            NoTemporaryDifferencesEvidenceReference = "GL-TRIAL-BALANCE-2026"
+        });
+        Assert.True(confirmed.DeferredTaxEvidenceComplete);
+        Assert.Empty(confirmed.DeferredTax);
+
+        var unsupportedReference = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input with
+        {
+            NoTemporaryDifferencesConfirmed = true,
+            NoTemporaryDifferencesEvidenceReference = "UNLINKED-NIL-ASSESSMENT"
+        });
+        Assert.False(unsupportedReference.DeferredTaxEvidenceComplete);
+
+        var contradictory = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input with
+        {
+            NoTemporaryDifferencesConfirmed = true,
+            NoTemporaryDifferencesEvidenceReference = "GL-TRIAL-BALANCE-2026",
+            TemporaryDifferences = new[]
+            {
+                new TaxTemporaryDifference("ZW", "ZIMRA", "USD", "Taxable temporary difference",
+                    100m, 25m, false, 0m, 25m, 0m) { SourceReference = "GL-TRIAL-BALANCE-2026" }
+            }
+        });
+        Assert.False(contradictory.DeferredTaxEvidenceComplete);
+    }
+
+    [Fact]
+    public void Current_tax_overpayments_are_reconciled_as_a_separate_current_tax_asset()
+    {
+        var basis = Basis();
+        var input = new TaxScheduleInput(basis, 800m, 0m, 0m, 0m, 0m, 0m, 25m, 0m,
+            new CurrentTaxRollForward(100m, 200m, 0m, 250m, 10m, 40m),
+            Array.Empty<TaxTemporaryDifference>())
+        {
+            CurrentTaxReceivable = new CurrentTaxReceivableRollForward(10m, 40m, 5m, 10m, 35m),
+            NoTemporaryDifferencesConfirmed = true,
+            NoTemporaryDifferencesEvidenceReference = "GL-TRIAL-BALANCE-2026",
+            CurrentTaxRateEvidenceReference = "TAX-RATE-CURRENT-2026"
+        };
+
+        var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(input);
+        Assert.True(result.CurrentTaxReconciled);
+        Assert.True(result.CurrentTaxReceivableReconciled);
+        Assert.Equal(40m, result.CurrentTaxPayableClosing);
+        Assert.Equal(35m, result.CurrentTaxReceivableClosing);
+        Assert.Equal(0m, result.CurrentTaxReceivableDifference);
+
+        var mismatch = input with
+        {
+            CurrentTaxReceivable = input.CurrentTaxReceivable with { ClosingReceivableReported = 36m }
+        };
+        var mismatchResult = FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch);
+        Assert.False(mismatchResult.CurrentTaxReceivableReconciled);
+        Assert.False(mismatchResult.CurrentTaxReconciled);
+
+        var unsupportedOffset = input with
+        {
+            CurrentTaxReceivable = input.CurrentTaxReceivable with { AppliedAgainstPayable = 11m }
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkSourceScheduleEngine.CalculateTaxSchedule(unsupportedOffset));
     }
 
     [Fact]

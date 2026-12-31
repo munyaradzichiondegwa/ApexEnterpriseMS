@@ -60,19 +60,22 @@ public sealed class BudgetPerformanceReportingService
             "Posted GL actuals on the same fiscal-year, fund-centre, cost-centre and GL-account dimensions",
             x.PostedActuals > x.ApprovedBudget) { HasApprovedBudget = x.HasApprovedBudget }).ToList();
         var budgetAccountIds = lines.Select(x => x.GlAccountId).Distinct().ToList();
-        var unattributedActual = budgetAccountIds.Count == 0 ? 0m :
-            (await (from line in _db.JournalLines.AsNoTracking()
+        // Netting opposite unallocated postings can conceal missing fund attribution.
+        // Count non-zero source lines instead of relying on a net balance.
+        var unattributedLines = budgetAccountIds.Count == 0 ? 0 :
+            await (from line in _db.JournalLines.AsNoTracking()
                 join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                 where journal.CompanyId == companyId && budgetAccountIds.Contains(line.GlAccountId) &&
                     !line.FundCentreId.HasValue && journal.EntryDate >= start &&
                     journal.EntryDate < start.AddYears(1) && journal.Source != JournalSource.YearEnd &&
-                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
-                select (decimal?)(line.BaseDebit - line.BaseCredit)).SumAsync(ct)) ?? 0m;
-        var comparable = rows.Count > 0 && rows.All(x => x.Budget != 0m || x.Actual == 0m) &&
-            unattributedActual == 0m;
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    (line.BaseDebit != 0m || line.BaseCredit != 0m)
+                select line.Id).CountAsync(ct);
+        var comparable = rows.Count > 0 && rows.All(x => x.HasApprovedBudget) &&
+            unattributedLines == 0;
         var basis = comparable
             ? "Approved Public Sector Budget Allocation variance report using posted accrual GL actuals on the same fiscal-year, fund-centre, cost-centre and GL-account dimensions. IPSAS 24 original/final budget comparison remains a separate versioned statement workflow."
-            : $"Not fully comparable: actual-only dimensions, unallocated GL movements on budget accounts (net {unattributedActual}), or missing approved budget coverage must be explained; this operational allocation report is not the separate IPSAS 24 original/final budget statement.";
+            : $"Not fully comparable: actual-only dimensions, {unattributedLines} unallocated GL movement line(s) on budget accounts, or missing approved budget coverage must be explained; this operational allocation report is not the separate IPSAS 24 original/final budget statement.";
         return Build(companyId, "public-sector", "Approved fiscal-year budget vs posted accrual GL actuals",
             start, start.AddYears(1).AddTicks(-1), financialYear, comparable, basis, rows);
     }
@@ -333,10 +336,10 @@ public sealed class BudgetPerformanceReportingService
                     grouped.Sum(x => x.BaseDebit - x.BaseCredit))).ToListAsync(ct);
             accountLines = actuals.OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
             postedExpense = accountLines.Sum(x => x.PostedExpense);
-            variance = project.Budget - postedExpense.Value;
             // A lifetime project budget cannot be compared with partial-life actuals.
-            // Keep the GL bridge visible, but withhold comparability until the project period ends.
+            // Keep the GL bridge visible, but withhold the variance until the project period ends.
             comparable = projectPeriodComplete;
+            variance = comparable ? project.Budget - postedExpense.Value : null;
             allocationStatus = directLineCount > 0
                 ? legacyCostCentreIsExclusive
                     ? "DirectProjectTagWithExclusiveLegacyCostCentre"

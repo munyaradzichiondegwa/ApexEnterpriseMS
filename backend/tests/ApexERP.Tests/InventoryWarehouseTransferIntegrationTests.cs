@@ -852,4 +852,78 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         Assert.Single(await verify.InventoryMovements.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Repeated_fifo_lot_transfers_preserve_each_source_layer_provenance()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var sourceId = Guid.NewGuid();
+        var middleId = Guid.NewGuid();
+        var destinationId = Guid.NewGuid();
+        var receiptId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 1);
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "FIFO lot provenance transfer",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Warehouses.AddRange(
+                new Warehouse { Id = sourceId, CompanyId = companyId, Code = "FIFO-S", Name = "FIFO source" },
+                new Warehouse { Id = middleId, CompanyId = companyId, Code = "FIFO-M", Name = "FIFO middle" },
+                new Warehouse { Id = destinationId, CompanyId = companyId, Code = "FIFO-D", Name = "FIFO destination" });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "FIFO-LOT-PROVENANCE",
+                Name = "FIFO lot provenance", QuantityOnHand = 10m, AverageCost = 4m,
+                ValuationMethod = ValuationMethod.FIFO, RequiresLotTracking = true
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = receiptId, CompanyId = companyId, InventoryItemId = itemId,
+                WarehouseId = sourceId, MovementDate = date, MovementType = MovementType.GRN,
+                Quantity = 10m, UnitCost = 4m, Reference = "FIFO-LOT-RECEIPT"
+            });
+            seed.InventoryLotBalances.Add(new InventoryLotBalance
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceId,
+                LotNumber = "LOT-PROVENANCE-1", QuantityOnHand = 10m,
+                UnitCost = 4m, SourceMovementId = receiptId
+            });
+            seed.InventoryCostLayers.Add(new InventoryCostLayer
+            {
+                CompanyId = companyId, InventoryItemId = itemId, WarehouseId = sourceId,
+                ReceiptDate = date, OriginalQuantity = 10m, RemainingQuantity = 10m,
+                UnitCost = 4m, SourceMovementId = receiptId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new InventoryService(ctx,
+                new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
+            await service.TransferAsync(companyId, itemId, sourceId, middleId, 4m, new DateTime(2026, 12, 10));
+            await service.TransferAsync(companyId, itemId, sourceId, middleId, 3m, new DateTime(2026, 12, 11));
+            await service.TransferAsync(companyId, itemId, middleId, destinationId, 7m, new DateTime(2026, 12, 12));
+        }
+
+        await using var verify = db.NewContext(companyId);
+        var layers = await verify.InventoryCostLayers.Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId).ToListAsync();
+        Assert.Equal(3m, layers.Where(x => x.WarehouseId == sourceId).Sum(x => x.RemainingQuantity));
+        Assert.Equal(0m, layers.Where(x => x.WarehouseId == middleId).Sum(x => x.RemainingQuantity));
+        Assert.Equal(7m, layers.Where(x => x.WarehouseId == destinationId).Sum(x => x.RemainingQuantity));
+        Assert.Equal(40m, layers.Sum(x => x.RemainingQuantity * x.UnitCost));
+        var balances = await verify.InventoryLotBalances.Where(x => x.CompanyId == companyId && x.InventoryItemId == itemId).ToListAsync();
+        Assert.Equal(3m, balances.Where(x => x.WarehouseId == sourceId).Sum(x => x.QuantityOnHand));
+        Assert.Equal(0m, balances.Where(x => x.WarehouseId == middleId).Sum(x => x.QuantityOnHand));
+        Assert.Equal(7m, balances.Where(x => x.WarehouseId == destinationId).Sum(x => x.QuantityOnHand));
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
+        Assert.Equal(7, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId && x.InventoryItemId == itemId));
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+    }
+
+
 }

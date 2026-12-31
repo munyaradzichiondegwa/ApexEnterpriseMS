@@ -14,6 +14,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var assetTenantId = Guid.NewGuid();
         var otherCompanyId = Guid.NewGuid();
         var otherComponentId = Guid.NewGuid();
         var parentCategoryId = Guid.NewGuid();
@@ -35,15 +36,16 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = assetTenantId, Name = "Asset test tenant", IsActive = true });
             seed.Companies.AddRange(
                 new Company
                 {
-                    Id = companyId, Name = "Component allocation acceptance",
+                    Id = companyId, TenantId = assetTenantId, Name = "Component allocation acceptance",
                     BaseCurrency = "USD", FunctionalCurrency = "USD"
                 },
                 new Company
                 {
-                    Id = otherCompanyId, Name = "Other component allocation company",
+                    Id = otherCompanyId, TenantId = assetTenantId, Name = "Other component allocation company",
                     BaseCurrency = "USD", FunctionalCurrency = "USD"
                 });
             seed.AccountingPeriods.Add(new AccountingPeriod
@@ -122,7 +124,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         }
 
         Guid batchId;
-        await using (var ctx = db.NewContext(companyId))
+        await using (var ctx = db.NewContext(companyId, tenantId: assetTenantId))
         {
             var service = new FixedAssetService(ctx,
                 new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions()));
@@ -161,7 +163,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
             await ctx.SaveChangesAsync();
             async Task<(bool Success, string? Error)> TryPostAsync(Guid postingUserId)
             {
-                await using var postingContext = db.NewContext(companyId);
+                await using var postingContext = db.NewContext(companyId, tenantId: assetTenantId);
                 var postingService = new FixedAssetService(postingContext,
                     new GlPostingService(postingContext, new AuditService(postingContext), new JournalControlOptions()));
                 try
@@ -183,7 +185,7 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
                 string.Join(" || ", concurrentPosts.Where(x => !x.Success).Select(x => x.Error)));
         }
 
-        await using var verify = db.NewContext(companyId);
+        await using var verify = db.NewContext(companyId, tenantId: assetTenantId);
         var parent = await verify.FixedAssets.SingleAsync(x => x.Id == parentId);
         var componentOne = await verify.FixedAssets.SingleAsync(x => x.Id == componentOneId);
         var componentTwo = await verify.FixedAssets.SingleAsync(x => x.Id == componentTwoId);
@@ -206,6 +208,27 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         Assert.Equal(720m, journal.Lines.Sum(x => x.Debit));
         Assert.Equal(2, await verify.FixedAssetComponentAllocations.CountAsync(x => x.BatchId == batchId));
 
+        var notesGl = new GlPostingService(verify, new AuditService(verify), new JournalControlOptions());
+        var notesService = new NotesToFinancialStatementsService(
+            verify, new ArService(verify, notesGl), new ApService(verify, notesGl));
+        var notes = await notesService.GetNotesAsync(
+            companyId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 31));
+        var parentPpe = notes.PropertyPlantEquipment.Single(x => x.CategoryName == "Plant and equipment");
+        var componentPpe = notes.PropertyPlantEquipment.Single(x => x.CategoryName == "Plant components");
+        Assert.Equal(500m, parentPpe.ComponentCostTransfersOut);
+        Assert.Equal(500m, componentPpe.ComponentCostTransfersIn);
+        Assert.Equal(100m, parentPpe.ComponentAccumulatedDepreciationTransfersOut);
+        Assert.Equal(100m, componentPpe.ComponentAccumulatedDepreciationTransfersIn);
+        Assert.Equal(60m, parentPpe.ComponentRevaluationSurplusTransfersOut);
+        Assert.Equal(60m, componentPpe.ComponentRevaluationSurplusTransfersIn);
+        Assert.Equal(0m, parentPpe.CostMovementReconciliationDifference);
+        Assert.Equal(0m, componentPpe.CostMovementReconciliationDifference);
+        Assert.Equal(0m, parentPpe.AccumulatedDepreciationMovementReconciliationDifference);
+        Assert.Equal(0m, componentPpe.AccumulatedDepreciationMovementReconciliationDifference);
+        Assert.All(notes.PropertyPlantEquipment, x => Assert.True(x.IsReconciled,
+            string.Join(" | ", x.ComponentTransferEvidenceExceptions)));
+        Assert.Contains("reconcile", notes.PpeMovementStatus, StringComparison.OrdinalIgnoreCase);
+
         var impairmentAudit = new AuditService(verify);
         var impairmentGl = new GlPostingService(verify, impairmentAudit, new JournalControlOptions());
         var impairmentGovernance = new GovernanceService(verify, impairmentAudit, new SettingsService(verify));
@@ -221,10 +244,13 @@ public sealed class FixedAssetComponentAllocationIntegrationTests
         var depreciation = await depreciationService.RunMonthlyDepreciationAsync(companyId,
             new DateTime(2027, 1, 31));
         Assert.Equal(3, depreciation.Count);
-        Assert.Equal(12.5m, Math.Round(depreciation.Sum(x => x.Amount), 2));
-        Assert.Contains(depreciation, x => x.FixedAssetId == parentId);
-        Assert.Contains(depreciation, x => x.FixedAssetId == componentOneId);
-        Assert.Contains(depreciation, x => x.FixedAssetId == componentTwoId);
+        // Component allocation transfers the revaluation-adjusted carrying amount.
+        // Depreciation therefore uses each asset's current NBV less residual value,
+        // allocated over the remaining life, rather than reverting to gross cost.
+        Assert.Equal(3m, depreciation.Single(x => x.FixedAssetId == parentId).Amount);
+        Assert.Equal(4.6m, depreciation.Single(x => x.FixedAssetId == componentOneId).Amount);
+        Assert.Equal(3.833333m, depreciation.Single(x => x.FixedAssetId == componentTwoId).Amount);
+        Assert.Equal(11.43m, Math.Round(depreciation.Sum(x => x.Amount), 2));
         Assert.All(depreciation, x => Assert.NotEqual(Guid.Empty, x.JournalEntryId));
 
         var impairmentPreparer = Guid.NewGuid();

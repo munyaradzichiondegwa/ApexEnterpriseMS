@@ -142,14 +142,14 @@ public sealed class OrganisationManagementController : ApiControllerBase
     {
         if (DenyManagement() is { } denied) return denied;
         var name = request.Name?.Trim();
-        var baseCurrency = (request.Currency ?? "USD").Trim().ToUpperInvariant();
-        var functionalCurrency = (request.FunctionalCurrency ?? request.Currency ?? "USD").Trim().ToUpperInvariant();
+        var requestedBaseCurrency = string.IsNullOrWhiteSpace(request.Currency)
+            ? null : request.Currency.Trim().ToUpperInvariant();
+        var requestedFunctionalCurrency = string.IsNullOrWhiteSpace(request.FunctionalCurrency)
+            ? null : request.FunctionalCurrency.Trim().ToUpperInvariant();
         var timezone = (request.Timezone ?? "UTC").Trim();
         var sector = string.IsNullOrWhiteSpace(request.Sector) ? null : request.Sector.Trim();
         if (name is null || name.Length is < 2 or > 250 || request.FiscalYearStartMonth is < 1 or > 12)
             return BadRequest(new { error = "A company name (2-250 characters) and valid fiscal year start month (1-12) are required." });
-        if (!IsThreeLetterCurrencyCode(baseCurrency) || !IsThreeLetterCurrencyCode(functionalCurrency))
-            return BadRequest(new { error = "Base and functional currencies must be three-letter ISO 4217 codes." });
         if (!IsValidTimeZoneId(timezone))
             return BadRequest(new { error = "Enter a recognised IANA time-zone identifier." });
         if (request.RegistrationNo?.Length > 100 || sector?.Length > 80)
@@ -182,13 +182,24 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var tenantProfile = tenantProfileId.HasValue
             ? await _db.DeploymentProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tenantProfileId.Value && x.IsActive, ct)
             : null;
+
+        // Deployment profiles are sector/workflow templates, not currency authorities.
+        // Default each new legal entity from the authenticated active company; explicit
+        // base/functional currency overrides remain independently configurable.
+        var currentCompany = await _db.Companies.IgnoreQueryFilters().AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == CompanyId && x.TenantId == TenantId && x.IsActive, ct)
+            ?? throw new UnauthorizedAccessException("The active legal-entity context is unavailable.");
+        var baseCurrency = requestedBaseCurrency ?? requestedFunctionalCurrency ?? currentCompany.BaseCurrency.Trim().ToUpperInvariant();
+        var functionalCurrency = requestedFunctionalCurrency ?? requestedBaseCurrency ?? currentCompany.FunctionalCurrency.Trim().ToUpperInvariant();
+        if (!IsThreeLetterCurrencyCode(baseCurrency) || !IsThreeLetterCurrencyCode(functionalCurrency))
+            return BadRequest(new { error = "The active legal entity must have valid base and functional currencies, or valid currency overrides must be supplied." });
         var sourceRoles = await _db.Roles.IgnoreQueryFilters().Where(x => x.CompanyId == CompanyId).AsNoTracking().ToListAsync(ct);
         if (sourceRoles.Count == 0) sourceRoles.Add(new Role { CompanyId = CompanyId, Name = "Administrator", IsSystemRole = true, PermissionsJson = System.Text.Json.JsonSerializer.Serialize(new[] { "*" }) });
         var company = new Company
         {
             TenantId = TenantId, Name = name, RegistrationNo = string.IsNullOrWhiteSpace(request.RegistrationNo) ? null : request.RegistrationNo.Trim(),
-            BaseCurrency = baseCurrency,
-            FunctionalCurrency = functionalCurrency,
+            BaseCurrency = baseCurrency!,
+            FunctionalCurrency = functionalCurrency!,
             FiscalYearStartMonth = request.FiscalYearStartMonth, Timezone = timezone,
             Sector = sector ?? tenantProfile?.Sector,
             ParentCompanyId = request.ParentCompanyId,
@@ -833,31 +844,76 @@ public sealed class OrganisationManagementController : ApiControllerBase
             request.FiscalYearStartMonth is < 1 or > 12 ||
             (!string.IsNullOrEmpty(timezone) && !IsValidTimeZoneId(timezone)))
             return BadRequest(new { error = "Country code, three-letter currency codes, reporting framework, timezone or fiscal year are invalid." });
-        using var scope = _db.SystemAccessScope("tenant configuration: set jurisdiction");
-        var profile = await _db.JurisdictionProfiles.SingleOrDefaultAsync(x => x.CountryCode == countryCode && x.IsActive, ct);
-        if (profile is null) return BadRequest(new { error = "The jurisdiction is not in the configured country catalogue." });
+
         var targetCompanyId = request.CompanyId ?? CompanyId;
-        var targetCompany = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == targetCompanyId && x.TenantId == TenantId && x.IsActive, ct);
-        if (targetCompany is null) return BadRequest(new { error = "The jurisdiction must be assigned to an active company in this tenant." });
-        var row = await _db.TenantJurisdictions.SingleOrDefaultAsync(x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.CountryCode == profile.CountryCode, ct);
-        if (row is null) { row = new TenantJurisdiction { TenantId = TenantId, CompanyId = targetCompanyId, CountryCode = profile.CountryCode }; _db.TenantJurisdictions.Add(row); }
-        row.FunctionalCurrency = functionalCurrency!;
-        row.FiscalYearStartMonth = request.FiscalYearStartMonth;
-        row.ReportingFramework = reportingFramework!;
-        row.TaxConfigurationJson = "{}"; // Tax packs require verified, effective-dated legal configuration.
-        row.IsPrimary = request.IsPrimary;
-        row.ConfigurationStatus = "PendingStatutoryReview";
-        targetCompany.FunctionalCurrency = row.FunctionalCurrency;
-        targetCompany.BaseCurrency = baseCurrency ?? profile.DefaultCurrency.Trim().ToUpperInvariant();
-        targetCompany.FiscalYearStartMonth = row.FiscalYearStartMonth;
-        if (!string.IsNullOrEmpty(timezone)) targetCompany.Timezone = timezone;
-        if (request.IsPrimary)
+        using var scope = _db.SystemAccessScope("tenant configuration: set jurisdiction");
+        return await _db.InTransactionAsync<IActionResult>(async token =>
         {
-            var others = await _db.TenantJurisdictions.Where(x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.Id != row.Id).ToListAsync(ct);
-            foreach (var other in others) other.IsPrimary = false;
-        }
-        await _db.SaveChangesAsync(ct);
-        return Ok(row);
+            // The same transaction lock is acquired by GL posting and fiscal-year setup before
+            // those workflows read the company's currency or fiscal-year configuration.
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(targetCompanyId, token);
+            var profile = await _db.JurisdictionProfiles.SingleOrDefaultAsync(
+                x => x.CountryCode == countryCode && x.IsActive, token);
+            if (profile is null) return BadRequest(new { error = "The jurisdiction is not in the configured country catalogue." });
+
+            var targetCompany = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(
+                x => x.Id == targetCompanyId && x.TenantId == TenantId && x.IsActive, token);
+            if (targetCompany is null) return BadRequest(new { error = "The jurisdiction must be assigned to an active company in this tenant." });
+
+            var effectiveBaseCurrency = baseCurrency ?? profile.DefaultCurrency.Trim().ToUpperInvariant();
+            if (!IsThreeLetterCurrencyCode(effectiveBaseCurrency))
+                return BadRequest(new { error = "The jurisdiction's default base currency is invalid; configure a valid three-letter currency code." });
+            var oldFunctionalCurrency = targetCompany.FunctionalCurrency;
+            var oldBaseCurrency = targetCompany.BaseCurrency;
+            var oldFiscalYearStartMonth = targetCompany.FiscalYearStartMonth;
+            var currencyChanged =
+                !string.Equals(oldFunctionalCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(oldBaseCurrency, effectiveBaseCurrency, StringComparison.OrdinalIgnoreCase);
+            var fiscalYearChanged = oldFiscalYearStartMonth != request.FiscalYearStartMonth;
+            if (currencyChanged || fiscalYearChanged)
+            {
+                var hasJournalEntries = await _db.JournalEntries.AnyAsync(j => j.CompanyId == targetCompanyId, token);
+                if (currencyChanged && await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(_db, targetCompanyId, token))
+                    return BadRequest(new { error = "The company's base and functional currencies cannot be changed once financial source records or journal entries exist." });
+                if (fiscalYearChanged && (hasJournalEntries ||
+                    await _db.AccountingPeriods.AnyAsync(p => p.CompanyId == targetCompanyId, token)))
+                    return BadRequest(new { error = "The fiscal-year start month cannot be changed once accounting periods or journal entries exist." });
+            }
+
+            var row = await _db.TenantJurisdictions.SingleOrDefaultAsync(
+                x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.CountryCode == profile.CountryCode, token);
+            if (row is null)
+            {
+                row = new TenantJurisdiction { TenantId = TenantId, CompanyId = targetCompanyId, CountryCode = profile.CountryCode };
+                _db.TenantJurisdictions.Add(row);
+            }
+            row.FunctionalCurrency = functionalCurrency!;
+            row.FiscalYearStartMonth = request.FiscalYearStartMonth;
+            row.ReportingFramework = reportingFramework!;
+            row.TaxConfigurationJson = "{}"; // Tax packs require verified, effective-dated legal configuration.
+            row.IsPrimary = request.IsPrimary;
+            row.ConfigurationStatus = "PendingStatutoryReview";
+            targetCompany.FunctionalCurrency = row.FunctionalCurrency;
+            targetCompany.BaseCurrency = effectiveBaseCurrency;
+            targetCompany.FiscalYearStartMonth = row.FiscalYearStartMonth;
+            if (!string.IsNullOrEmpty(timezone)) targetCompany.Timezone = timezone;
+            if (request.IsPrimary)
+            {
+                var others = await _db.TenantJurisdictions.Where(
+                    x => x.TenantId == TenantId && x.CompanyId == targetCompanyId && x.Id != row.Id).ToListAsync(token);
+                foreach (var other in others) other.IsPrimary = false;
+            }
+
+            _audit.Record(targetCompanyId, UserId, "Company.JurisdictionConfigured", "Organisation",
+                nameof(TenantJurisdiction), row.Id,
+                new { countryCode = row.CountryCode, functionalCurrency = oldFunctionalCurrency,
+                    baseCurrency = oldBaseCurrency, fiscalYearStartMonth = oldFiscalYearStartMonth },
+                new { countryCode = row.CountryCode, functionalCurrency = row.FunctionalCurrency,
+                    baseCurrency = targetCompany.BaseCurrency, fiscalYearStartMonth = row.FiscalYearStartMonth,
+                    row.ReportingFramework, row.ConfigurationStatus, row.IsPrimary });
+            await _db.SaveChangesAsync(token);
+            return Ok(row);
+        }, ct);
     }
 
     [HttpGet("deployment-profiles")]
@@ -1052,7 +1108,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
     }
 }
 
-public sealed record CreateLegalCompanyRequest(string Name, string? RegistrationNo, string? Currency = "USD",
+public sealed record CreateLegalCompanyRequest(string Name, string? RegistrationNo, string? Currency = null,
     string? FunctionalCurrency = null, int FiscalYearStartMonth = 1, string? Timezone = "UTC",
     string? Sector = null, Guid? ParentCompanyId = null, decimal? OwnershipPercentage = null, bool? IsPublicSectorEntity = null);
 public sealed record CreateBranchRequest(string Code, string Name, Guid? ParentBranchId = null);

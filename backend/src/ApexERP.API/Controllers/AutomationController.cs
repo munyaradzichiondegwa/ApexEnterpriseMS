@@ -8,11 +8,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record CreateAccrualRequest(string Description, decimal Amount, string Currency, DateTime AccrualDate, Guid ExpenseAccountId, Guid AccruedLiabilityAccountId,
+    public record CreateAccrualRequest(string Description, decimal Amount, string? Currency, DateTime AccrualDate, Guid ExpenseAccountId, Guid AccruedLiabilityAccountId,
         Guid? SupplierId, bool AutoReverse = true, Guid? CostCentreId = null);
-    public record CreatePrepaymentRequest(string Description, decimal TotalAmount, string Currency, DateTime StartDate, int Months, Guid PrepaidAssetAccountId, Guid ExpenseAccountId,
+    public record CreatePrepaymentRequest(string Description, decimal TotalAmount, string? Currency, DateTime StartDate, int Months, Guid PrepaidAssetAccountId, Guid ExpenseAccountId,
         Guid? SupplierId = null, Guid? CostCentreId = null);
-    public record CreateContractRequest(string ContractNo, Guid CustomerId, DateTime StartDate, DateTime? EndDate, decimal TransactionPrice, string Currency, Guid ReceivableAccountId,
+    public record CreateContractRequest(string ContractNo, Guid CustomerId, DateTime StartDate, DateTime? EndDate, decimal TransactionPrice, string? Currency, Guid ReceivableAccountId,
         Guid ContractLiabilityAccountId, Guid? ContractAssetAccountId, List<ObligationRequest> Obligations);
     public record BillContractRequest(decimal Amount, DateTime? Date);
     public record SatisfyObligationRequest(DateTime? Date);
@@ -44,7 +44,7 @@ namespace ApexERP.API.Controllers
         public Task<IActionResult> ApproveAccrual(Guid id) => Run(async () => Ok(await _accruals.ApproveAsync(CompanyId, id, UserId)));
         [HasPermission(Permissions.GlWrite)]
         [HttpPost("accruals/{id:guid}/post")] public Task<IActionResult> PostAccrual(Guid id) => Run(async () => Ok(await _accruals.PostAsync(CompanyId, id, UserId)));
-        [HasPermission(Permissions.GlWrite)]
+        [HasPermission(Permissions.GlJournalsReverse)]
         [HttpPost("accruals/reverse-due")] public Task<IActionResult> ReverseDue([FromQuery] DateTime? asOf) => Run(async () => Ok(await _accruals.ReverseDueAsync(CompanyId, DateOrToday(asOf), UserId)));
         [HasPermission(Permissions.GlWrite)]
         [HttpPost("accruals/{id:guid}/match/{invoiceId:guid}")] public Task<IActionResult> MatchAccrual(Guid id, Guid invoiceId) => Run(async () => Ok(await _accruals.MatchToInvoiceAsync(CompanyId, id, invoiceId, UserId)));

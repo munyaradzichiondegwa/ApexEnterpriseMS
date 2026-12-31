@@ -133,3 +133,68 @@ test("AP and AR settle multiple invoices and require explicit tax-component evid
   await expect.poll(() => arReceipt?.componentAllocations?.length).toBe(2);
   expect(arReceipt.componentAllocations.reduce((sum: number, item: any) => sum + item.amountApplied, 0)).toBe(115);
 });
+
+
+test("AP payment reversal requires the GL reversal permission and refreshes the payment register", async ({ page }) => {
+  const paymentId = "ab000000-0000-4000-8000-000000000001";
+  let reversed = false;
+  let reversalRequest: any = null;
+  const permissions = ["ap.read", "ap.write", "ap.payments.create", "reports.financial.read", "gl.journals.reverse"];
+
+  await page.addInitScript(({ companyId, permissions }) => {
+    localStorage.setItem("apexerp_user", JSON.stringify({
+      userId: "a8000000-0000-4000-8000-000000000001",
+      companyId,
+      email: "ap-reversal-e2e@example.test",
+      role: "FinanceReviewer",
+      permissions,
+      expiresAt: "2027-12-31T23:59:59Z",
+    }));
+  }, { companyId, permissions });
+
+  page.on("dialog", async dialog => {
+    await dialog.accept(dialog.message().startsWith("Reason")
+      ? "Duplicate supplier payment"
+      : "BANK-REV-001");
+  });
+
+  await page.route("**/backend/api/v1/**", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace("/backend/api/v1", "");
+    if (path === "/auth/refresh" && request.method() === "POST") {
+      return route.fulfill({ json: {
+        accessToken: "ap-reversal-e2e-token",
+        userId: "a8000000-0000-4000-8000-000000000001",
+        companyId,
+        role: "FinanceReviewer",
+        permissions,
+        expiresAt: "2027-12-31T23:59:59Z",
+      }});
+    }
+    if (path === "/auth/companies") return route.fulfill({ json: [{ id: companyId, name: "AP Reversal Test Company", isActive: true }] });
+    if (path === "/ap/payments" && request.method() === "GET") return route.fulfill({ json: [{
+      id: paymentId, paymentNo: "PAY-REV-001", supplierId,
+      paymentDate: "2026-12-29", currency: "USD", amount: 250,
+      bankReference: "BANK-001", canReverse: !reversed
+    }] });
+    if (path === `/ap/payments/${paymentId}/reverse` && request.method() === "POST") {
+      reversalRequest = request.postDataJSON();
+      reversed = true;
+      return route.fulfill({ json: { id: paymentId, reversalStatus: "Posted" } });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await page.goto("/ap");
+  await expect(page.getByRole("heading", { name: "Accounts Payable" })).toBeVisible();
+  await page.getByRole("button", { name: "Payments" }).click();
+  await expect(page.getByRole("button", { name: "Reverse payment" })).toBeVisible();
+  await page.getByRole("button", { name: "Reverse payment" }).click();
+
+  await expect.poll(() => reversalRequest?.reason).toBe("Duplicate supplier payment");
+  expect(reversalRequest.reversalDate).toBeTruthy();
+  expect(reversalRequest.bankReference).toBe("BANK-REV-001");
+  await expect(page.getByText("Not reversible")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reverse payment" })).toHaveCount(0);
+});

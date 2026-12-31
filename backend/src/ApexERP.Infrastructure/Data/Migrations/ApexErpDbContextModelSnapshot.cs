@@ -1430,7 +1430,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("JournalEntryId");
                     b.HasIndex("ReversalJournalEntryId");
                     b.HasIndex("CompanyId", "CreditNoteNo").IsUnique();
-                    b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId");
+                    b.HasIndex("CompanyId", "SupplierReturnId", "ApInvoiceId")
+                        .IsUnique().HasFilter("\"Status\" <> 2");
                     b.HasIndex("CompanyId", "SupplierId", "Status", "CreditNoteDate");
                     b.ToTable("ApSupplierCreditNotes", t =>
                     {
@@ -4211,6 +4212,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasColumnType("numeric(20,6)");
 
                     b.Property<DateTime>("AcquisitionDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("AvailableForUseDate")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("AssetNo")
@@ -7089,9 +7093,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.Property<string>("Currency")
                         .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("text")
-                        .HasDefaultValue("USD");
+                        .HasColumnType("text");
 
                     b.Property<int>("PeriodMonth")
                         .HasColumnType("integer");
@@ -8501,6 +8503,113 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasKey("Id");
 
                     b.ToTable("SubAwardDisbursements");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.SupplierFinanceArrangement", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+
+                    b.Property<string>("ArrangementReference")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("EffectiveFrom")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EffectiveTo")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FinanceProviderName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("SecurityAndGuarantees")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TermsAndConditions")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "ArrangementReference").IsUnique();
+                    b.ToTable("SupplierFinanceArrangements");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.SupplierFinanceLiability", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+
+                    b.Property<Guid>("ApInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ArrangementId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("EntityPaymentDueDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<string>("StatementOfFinancialPositionLineItem")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("ArrangementId");
+                    b.HasIndex("ApInvoiceId");
+                    b.HasIndex("CompanyId", "ApInvoiceId").IsUnique();
+                    b.HasIndex("CompanyId", "ArrangementId");
+                    b.ToTable("SupplierFinanceLiabilities");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.SupplierFinanceProviderPayment", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("numeric(20,6)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("EvidenceReference")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("PaymentDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ProviderReference")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SupplierFinanceLiabilityId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("SupplierFinanceLiabilityId");
+                    b.ToTable("SupplierFinanceProviderPayments", t => t.HasCheckConstraint("CK_SupplierFinanceProviderPayments_Amount", "\"Amount\" > 0"));
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.Supplier", b =>

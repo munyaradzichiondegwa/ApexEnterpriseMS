@@ -69,6 +69,9 @@ namespace ApexERP.Application.Services
             CancellationToken ct = default,
             Guid? postedBy = null)
         {
+            // Preserve the authenticated request actor for every source-module posting, even
+            // when a legacy service call does not pass postedBy explicitly.
+            postedBy ??= _db.CurrentUserId;
             var lineList = lines.ToList();
             return _db.InTransactionAsync(
                 token => PostCoreAsync(companyId, entryDate, source, description, reference, lineList,
@@ -81,6 +84,13 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<GlLineRequest> lines, Guid? postedBy, Guid? reversalOfId, bool allowInactiveAccounts,
             CancellationToken ct)
         {
+            // Serialize posting against account-level cash-flow classification changes.
+            // Acquire in stable account-id order so multi-line journals cannot deadlock.
+            foreach (var accountId in lines.Select(line => line.GlAccountId)
+                .Where(id => id != Guid.Empty).Distinct().OrderBy(id => id))
+                await _db.AcquireTransactionLockAsync(
+                    $"gl-account-cash-flow:{companyId:N}:{accountId:N}", ct);
+
             await EnsureFiscalYearOpenForPostingAsync(companyId, entryDate, source, reference, ct);
             if (reversalOfId == null) lines = await ApplyFxControlsAsync(companyId, entryDate, lines, ct);
             var validated = JournalValidator.ValidateLines(lines, allowZeroLines: true);
@@ -104,6 +114,9 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException($"Project {project.ProjectNo} requires its configured cost-centre dimension on the journal line.");
                 }
             }
+
+            await ValidatePostingDimensionsAsync(companyId, entryDate, validated,
+                allowHistoricalDimensions: reversalOfId.HasValue, ct);
 
             // Lock order: fiscal year -> period -> journal number. Posting and year-end close share this order.
             var period = await GetPeriodUnderLockAsync(companyId, entryDate, ct);
@@ -139,6 +152,74 @@ namespace ApexERP.Application.Services
             return journal;
         }
 
+        /// <summary>
+        /// Enforces company ownership and lifecycle validity for every accounting dimension at the
+        /// ledger boundary. Source modules still perform their richer business validations; this
+        /// shared check prevents manual journals and future posting paths from bypassing them.
+        /// Reversals retain historical dimensions even when a cost centre, fund centre, grant or
+        /// tax code has since been closed or expired, but those references must still belong here.
+        /// </summary>
+        private async Task ValidatePostingDimensionsAsync(
+            Guid companyId, DateTime entryDate, IReadOnlyCollection<ValidatedLine> lines,
+            bool allowHistoricalDimensions, CancellationToken ct)
+        {
+            var costCentreIds = lines.Where(x => x.Source.CostCentreId.HasValue)
+                .Select(x => x.Source.CostCentreId!.Value).Distinct().ToList();
+            if (costCentreIds.Count > 0)
+            {
+                var costCentres = await _db.CostCentres.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && costCentreIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (costCentres.Count != costCentreIds.Count)
+                    throw new InvalidOperationException("Every journal cost centre must belong to the posting company.");
+                if (!allowHistoricalDimensions && costCentres.Any(x => !x.IsActive))
+                    throw new InvalidOperationException("A journal cannot post to an inactive cost centre.");
+            }
+
+            var fundCentreIds = lines.Where(x => x.Source.FundCentreId.HasValue)
+                .Select(x => x.Source.FundCentreId!.Value).Distinct().ToList();
+            if (fundCentreIds.Count > 0)
+            {
+                var fundCentres = await _db.FundCentres.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && fundCentreIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (fundCentres.Count != fundCentreIds.Count)
+                    throw new InvalidOperationException("Every journal fund centre must belong to the posting company.");
+                if (!allowHistoricalDimensions && fundCentres.Any(x => x.IsClosed))
+                    throw new InvalidOperationException("A journal cannot post to a closed fund centre.");
+            }
+
+            var grantIds = lines.Where(x => x.Source.GrantId.HasValue)
+                .Select(x => x.Source.GrantId!.Value).Distinct().ToList();
+            if (grantIds.Count > 0)
+            {
+                var grants = await _db.Grants.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && grantIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (grants.Count != grantIds.Count)
+                    throw new InvalidOperationException("Every journal grant must belong to the posting company.");
+                if (!allowHistoricalDimensions && grants.Any(x =>
+                    x.Status != GrantStatus.Active || entryDate.Date < x.StartDate.Date ||
+                    entryDate.Date > x.EndDate.Date))
+                    throw new InvalidOperationException("A journal cannot post outside an active grant's approved date range.");
+            }
+
+            var taxCodeIds = lines.Where(x => x.Source.TaxCodeId.HasValue)
+                .Select(x => x.Source.TaxCodeId!.Value).Distinct().ToList();
+            if (taxCodeIds.Count > 0)
+            {
+                var taxCodes = await _db.TaxCodes.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && taxCodeIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (taxCodes.Count != taxCodeIds.Count)
+                    throw new InvalidOperationException("Every journal tax code must belong to the posting company.");
+                if (!allowHistoricalDimensions && taxCodes.Any(x =>
+                    !x.IsActive || entryDate.Date < x.EffectiveFrom.Date ||
+                    (x.EffectiveTo.HasValue && entryDate.Date > x.EffectiveTo.Value.Date)))
+                    throw new InvalidOperationException("A journal cannot post with an inactive or out-of-period tax code.");
+            }
+        }
+
         // =============================================================================================
         // Reversal (finding 4: atomic; finding 6: keeps dimension tags)
         // =============================================================================================
@@ -152,20 +233,64 @@ namespace ApexERP.Application.Services
         public Task<JournalEntry> ReverseAsync(Guid companyId, Guid journalEntryId, DateTime reversalDate, string reason,
             CancellationToken ct = default, Guid? userId = null)
         {
+            userId ??= _db.CurrentUserId;
             if (string.IsNullOrWhiteSpace(reason))
                 throw new InvalidOperationException("A reason is required to reverse a journal entry.");
 
             return _db.InTransactionAsync(async token =>
             {
+                // Global order: company accounting configuration before any journal/document lock.
+                // This also protects direct GL reversal calls, not only subledger wrappers.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // Serialise concurrent attempts to reverse the same journal.
                 await _db.AcquireTransactionLockAsync($"journal:{journalEntryId:N}", token);
 
                 var original = await LoadJournalAsync(companyId, journalEntryId, includeLines: true, token);
 
+                if (original.Source == JournalSource.FxRevaluation)
+                {
+                    var allocatedInvoiceIds = original.Lines
+                        .Where(line => line.Narrative != null)
+                        .Select(line =>
+                        {
+                            const string marker = "ApexERP-FX-INV:";
+                            var start = line.Narrative!.IndexOf(marker, StringComparison.Ordinal);
+                            if (start < 0) return (Guid?)null;
+                            var value = line.Narrative.Substring(start + marker.Length).Split(';')[0].Trim();
+                            return Guid.TryParseExact(value, "N", out var id) ? id : (Guid?)null;
+                        })
+                        .Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+                    var settlementNarratives = allocatedInvoiceIds.SelectMany(id => new[]
+                    {
+                        "AR settlement invoice " + id.ToString("N"),
+                        "AP settlement invoice " + id.ToString("N")
+                    }).ToArray();
+                    if (settlementNarratives.Length > 0 && await _db.JournalLines.AnyAsync(line =>
+                        line.JournalEntry!.CompanyId == companyId &&
+                        line.JournalEntry.Status == JournalStatus.Posted &&
+                        line.JournalEntry.EntryDate >= original.EntryDate &&
+                        settlementNarratives.Contains(line.Narrative!), token))
+                        throw new InvalidOperationException("An FX revaluation allocation already consumed by a posted AR/AP settlement cannot be reversed until the consuming settlements are reversed.");
+                }
+
                 if (original.Status == JournalStatus.Reversed)
                     throw new InvalidOperationException($"Journal entry {original.EntryNo} has already been reversed.");
                 if (original.Status != JournalStatus.Posted)
                     throw new InvalidOperationException("Only posted journal entries can be reversed.");
+
+                // Inventory valuation postings change cost layers and/or physical quantities as well
+                // as the GL. A journal-only reversal would leave those source ledgers unchanged.
+                // NRV reversals must be reassessed against remaining stock; write-off recoveries must
+                // be evidenced by a physical count and a posted stock-restoration movement.
+                var inventoryValuation = await _db.InventoryNrvAssessments.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.JournalEntryId == original.Id && x.Status == "Posted", token);
+                if (inventoryValuation != null)
+                {
+                    var message = string.Equals(inventoryValuation.Kind, "WriteOff", StringComparison.OrdinalIgnoreCase)
+                        ? "An inventory write-off cannot be reversed through a GL-only journal reversal. Verify recovered stock through a controlled physical inventory count and post the resulting inventory adjustment so quantity, location, traceability and valuation evidence are restored together."
+                        : "An inventory NRV or obsolescence posting cannot be reversed through a GL-only journal reversal. Reassess the remaining stock under IAS 2 and post a source-aware valuation adjustment so cost layers and carrying values remain aligned.";
+                    throw new InvalidOperationException(message);
+                }
                 if (await (from asset in _db.FixedAssets
                     join line in _db.JournalLines on asset.AcquisitionJournalLineId equals (Guid?)line.Id
                     where asset.CompanyId == companyId && line.JournalEntryId == original.Id
@@ -187,7 +312,13 @@ namespace ApexERP.Application.Services
                 // reports are neutralised exactly as the original was recorded.
                 var reversedLines = original.Lines.Select(l => new GlLineRequest(
                     l.GlAccountId, l.Credit, l.Debit, l.Currency, l.ExchangeRate,
-                    l.CostCentreId, $"Reversal: {reason}", l.FundCentreId, l.GrantId, l.TaxCodeId, l.ProjectId)).ToList();
+                    l.CostCentreId,
+                    l.Narrative != null && l.Narrative.Contains("ApexERP-FX-INV:", StringComparison.Ordinal)
+                        ? l.Narrative
+                        : l.Narrative != null
+                            ? $"Reversal: {l.Narrative}; reason: {reason}"
+                            : $"Reversal: {reason}",
+                    l.FundCentreId, l.GrantId, l.TaxCodeId, l.ProjectId)).ToList();
 
                 var reversal = await PostCoreAsync(companyId, reversalDate, original.Source,
                     $"Reversal of {original.EntryNo}: {reason}", original.Reference, reversedLines,
@@ -298,6 +429,8 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
+                // Keep the same lock order as all source-module posting and reversal workflows.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"journal:{journalId:N}", token);
                 var entry = await LoadJournalAsync(companyId, journalId, includeLines: true, token);
 
@@ -476,8 +609,11 @@ namespace ApexERP.Application.Services
 
         private async Task EnsureFiscalYearOpenForPostingAsync(Guid companyId, DateTime entryDate, JournalSource source, string? reference, CancellationToken ct)
         {
-            if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
-                throw new UnauthorizedAccessException("Ledger posting must use the authenticated company context.");
+            if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId && !_db.AllowCrossTenant)
+                throw new UnauthorizedAccessException("Ledger posting must use the authenticated company context or an explicit, signed cross-company workflow scope.");
+            // Lock before reading currency/fiscal-year settings so a concurrent configuration update
+            // cannot pass its no-postings check while this journal is being assembled.
+            await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, ct);
             var startMonth = await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId)
                 .Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
             if (startMonth == 0) startMonth = 1; // Company defaults to January for legacy records.
@@ -533,46 +669,84 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>
-        /// GL-004. Off unless the company configures it (settings gl.fx.*), so existing behaviour is unchanged:
-        ///   gl.fx.rateTolerancePct   - a foreign-currency line's rate must be within this % of the rate on file (ExchangeRates) for the entry date,
-        ///                              and a rate no older than gl.fx.rateMaxAgeDays (default 7) must exist.
-        ///   gl.fx.roundingAccountId  - a base-currency imbalance of at most gl.fx.roundingTolerance (default 0.05) caused by rounding foreign
-        ///                              amounts is posted to this account instead of rejecting the journal.
+        /// GL-004. Off unless the company configures it (settings gl.fx.*):
+        ///   gl.fx.rateTolerancePct   - a foreign-currency line's rate must be within this % of the effective
+        ///                              direct or inverse rate to the company's functional currency.
+        ///   gl.fx.rateMaxAgeDays     - maximum age of the effective quote (default 7 days).
+        ///   gl.fx.roundingAccountId - a small functional-currency imbalance caused by rounding is posted here.
         /// </summary>
         private async Task<IReadOnlyCollection<GlLineRequest>> ApplyFxControlsAsync(Guid companyId, DateTime entryDate, IReadOnlyCollection<GlLineRequest> lines, CancellationToken ct)
         {
             var settings = await _db.CompanySettings.Where(x => x.CompanyId == companyId && x.Key.StartsWith("gl.fx.")).ToDictionaryAsync(x => x.Key, x => x.Value, ct);
             if (settings.Count == 0) return lines;
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            var baseCurrency = await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId).Select(c => c.BaseCurrency).FirstAsync(ct);
+            var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                .Where(c => c.Id == companyId)
+                .Select(c => c.FunctionalCurrency).SingleAsync(ct);
+            functionalCurrency = functionalCurrency?.Trim().ToUpperInvariant() ?? string.Empty;
+            if (JournalValidator.NormaliseCurrency(functionalCurrency) is null)
+                throw new InvalidOperationException("The company's functional currency is not a valid three-letter currency code.");
             var list = lines.ToList();
 
-            if (settings.TryGetValue("gl.fx.rateTolerancePct", out var tolText) && decimal.TryParse(tolText, System.Globalization.NumberStyles.Number, inv, out var tolerance))
+            if (settings.TryGetValue("gl.fx.rateTolerancePct", out var tolText))
             {
-                var maxAge = settings.TryGetValue("gl.fx.rateMaxAgeDays", out var ageText) && int.TryParse(ageText, out var a) ? a : 7;
-                foreach (var cur in list.Select(l => JournalValidator.NormaliseCurrency(l.Currency)).Where(c => c != null && c != baseCurrency).Distinct().ToList())
+                if (!decimal.TryParse(tolText, System.Globalization.NumberStyles.Number, inv, out var tolerance) ||
+                    tolerance < 0m)
+                    throw new InvalidOperationException("The configured FX rate tolerance must be a valid non-negative percentage.");
+
+                var maxAge = 7;
+                if (settings.TryGetValue("gl.fx.rateMaxAgeDays", out var ageText) &&
+                    (!int.TryParse(ageText, System.Globalization.NumberStyles.Integer, inv, out maxAge) || maxAge < 0))
+                    throw new InvalidOperationException("The configured FX rate maximum age must be a valid non-negative whole number of days.");
+
+                foreach (var cur in list.Select(l => JournalValidator.NormaliseCurrency(l.Currency))
+                    .Where(c => c != null && c != functionalCurrency).Distinct().ToList())
                 {
-                    var onFile = await _db.ExchangeRates.Where(r => r.CompanyId == companyId && r.FromCurrency == cur && r.ToCurrency == baseCurrency
-                            && r.RateDate <= entryDate.Date && r.RateDate >= entryDate.Date.AddDays(-maxAge))
-                        .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct)
-                        ?? throw new InvalidOperationException($"No {cur}/{baseCurrency} exchange rate is on file within {maxAge} days of {entryDate:yyyy-MM-dd}. Record the rate first.");
-                    foreach (var l in list.Where(x => JournalValidator.NormaliseCurrency(x.Currency) == cur))
+                    var rateStart = entryDate.Date.AddDays(-maxAge);
+                    var rateEnd = entryDate.Date.AddDays(1);
+                    var rates = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
+                        r.RateDate >= rateStart && r.RateDate < rateEnd && r.Rate > 0m &&
+                        ((r.FromCurrency.ToUpper() == cur && r.ToCurrency.ToUpper() == functionalCurrency) ||
+                         (r.FromCurrency.ToUpper() == functionalCurrency && r.ToCurrency.ToUpper() == cur)))
+                        .ToListAsync(ct);
+                    var selected = ExchangeRateResolver.SelectEffectiveRate(
+                        rates.Where(r => r.FromCurrency.Equals(cur, StringComparison.OrdinalIgnoreCase)),
+                        rates.Where(r => r.FromCurrency.Equals(functionalCurrency, StringComparison.OrdinalIgnoreCase)),
+                        entryDate)
+                        ?? throw new InvalidOperationException($"No {cur}/{functionalCurrency} exchange rate is on file within {maxAge} days of {entryDate:yyyy-MM-dd}. Record the rate first.");
+                    var effectiveRate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                    foreach (var line in list.Where(x => JournalValidator.NormaliseCurrency(x.Currency) == cur))
                     {
-                        var deviation = Math.Abs(l.ExchangeRate - onFile.Rate) / onFile.Rate * 100m;
+                        var deviation = Math.Abs(line.ExchangeRate - effectiveRate) / effectiveRate * 100m;
                         if (deviation > tolerance)
-                            throw new InvalidOperationException($"The {cur} rate {l.ExchangeRate} differs from the rate on file ({onFile.Rate} on {onFile.RateDate:yyyy-MM-dd}) by {deviation:0.##}%, more than the {tolerance}% allowed.");
+                            throw new InvalidOperationException($"The {cur} rate {line.ExchangeRate} differs from the functional-currency rate on file ({effectiveRate} on {selected.Rate.RateDate:yyyy-MM-dd}) by {deviation:0.##}%, more than the {tolerance}% allowed.");
                     }
                 }
             }
 
-            if (settings.TryGetValue("gl.fx.roundingAccountId", out var accText) && Guid.TryParse(accText, out var roundingAccountId))
+            if (settings.TryGetValue("gl.fx.roundingAccountId", out var accText))
             {
-                var roundingTolerance = settings.TryGetValue("gl.fx.roundingTolerance", out var rtText) && decimal.TryParse(rtText, System.Globalization.NumberStyles.Number, inv, out var rt) ? rt : 0.05m;
+                if (!Guid.TryParse(accText, out var roundingAccountId) || roundingAccountId == Guid.Empty)
+                    throw new InvalidOperationException("The configured FX rounding account identifier is invalid.");
+
+                var roundingTolerance = 0.05m;
+                if (settings.TryGetValue("gl.fx.roundingTolerance", out var rtText) &&
+                    (!decimal.TryParse(rtText, System.Globalization.NumberStyles.Number, inv, out roundingTolerance) ||
+                     roundingTolerance < 0m))
+                    throw new InvalidOperationException("The configured FX rounding tolerance must be a valid non-negative amount.");
+
+                var roundingAccount = await _db.GlAccounts.AsNoTracking().FirstOrDefaultAsync(account =>
+                    account.CompanyId == companyId && account.Id == roundingAccountId, ct)
+                    ?? throw new InvalidOperationException("The configured FX rounding account does not belong to this company.");
+                if (!roundingAccount.IsActive || !roundingAccount.IsPostable ||
+                    roundingAccount.Type is not (GlAccountType.Income or GlAccountType.Expense))
+                    throw new InvalidOperationException("The FX rounding account must be active, postable and classified as Income or Expense.");
+
                 var diff = list.Sum(l => JournalValidator.Round(l.Debit * l.ExchangeRate)) - list.Sum(l => JournalValidator.Round(l.Credit * l.ExchangeRate));
                 if (diff != 0m && Math.Abs(diff) <= roundingTolerance)
                     list.Add(diff > 0m
-                        ? new GlLineRequest(roundingAccountId, 0m, diff, baseCurrency, 1m, null, "FX rounding difference")
-                        : new GlLineRequest(roundingAccountId, -diff, 0m, baseCurrency, 1m, null, "FX rounding difference"));
+                        ? new GlLineRequest(roundingAccountId, 0m, diff, functionalCurrency, 1m, null, "FX rounding difference")
+                        : new GlLineRequest(roundingAccountId, -diff, 0m, functionalCurrency, 1m, null, "FX rounding difference"));
             }
             return list;
         }

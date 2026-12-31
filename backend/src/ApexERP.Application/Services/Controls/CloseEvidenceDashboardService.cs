@@ -15,14 +15,23 @@ namespace ApexERP.Application.Services
         private readonly ApexErpDbContext _db;
         private readonly SettingsService _settings;
         private readonly AuditService _audit;
+        private readonly ApService _ap;
 
-        public PeriodCloseService(ApexErpDbContext db, SettingsService settings, AuditService audit) { _db = db; _settings = settings; _audit = audit; }
+        public PeriodCloseService(ApexErpDbContext db, SettingsService settings, AuditService audit, ApService? ap = null)
+        {
+            _db = db; _settings = settings; _audit = audit;
+            _ap = ap ?? new ApService(db, new GlPostingService(db, audit, new JournalControlOptions()));
+        }
 
         private static readonly (string Code, string Description, bool Auto)[] Standard =
         {
             ("NO_DRAFT_JOURNALS", "No draft or submitted journals remain in the period", true),
-            ("SUBLEDGERS_RECONCILED", "AP, AR, inventory, fixed assets, payroll and bank reconciled to the GL (no unexplained differences)", true),
+            ("JOURNAL_PERIOD_ALIGNMENT", "Journal dates and assigned accounting periods agree", true),
+            ("SUBLEDGERS_RECONCILED", "All subledger and control areas reconciled to the GL (no unexplained differences)", true),
             ("BANK_RECS_CERTIFIED", "Every bank account has a certified reconciliation dated exactly on period end", true),
+            ("BANK_STATEMENTS_RESOLVED", "Every imported bank statement overlapping the period is authenticated and completeness-certified or formally rejected", true),
+            ("SUPPLIER_CREDIT_NOTES_POSTED", "Supplier credit notes and applications have exact AP journals and controlled reversal chains", true),
+            ("FX_REVALUATION_COMPLETE", "Foreign-currency monetary balances are revalued at the period-end rate with no missing rates or unposted adjustments", true),
             ("SCHEDULES_POSTED", "Accrual, prepayment and revenue schedules due in the period are posted", true),
             ("NO_CRITICAL_EXCEPTIONS", "No open critical control exceptions", true),
             ("TRIAL_BALANCE_BALANCES", "Trial balance debits equal credits", true),
@@ -32,6 +41,11 @@ namespace ApexERP.Application.Services
 
         public async Task<List<PeriodCloseTask>> EnsureChecklistAsync(Guid companyId, Guid periodId, CancellationToken ct = default)
         {
+            // Serialize initialization across requests before reading the existing tasks.
+            // The transaction ends before evaluation, which can also be invoked independently.
+            {
+            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+            await _db.AcquireTransactionLockAsync("period-close-checklist:" + companyId.ToString("N") + ":" + periodId.ToString("N"), ct);
             var period = await _db.AccountingPeriods.FirstOrDefaultAsync(p => p.Id == periodId && p.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Period not found.");
             var existing = await _db.PeriodCloseTasks.Where(t => t.CompanyId == companyId && t.PeriodId == periodId).ToListAsync(ct);
@@ -54,6 +68,8 @@ namespace ApexERP.Application.Services
                 _db.PeriodCloseTasks.Add(new PeriodCloseTask { CompanyId = companyId, PeriodId = periodId, Code = "YEAR_END_CLOSE_JOURNAL",
                     Description = "Fiscal-year income and expense balances transferred to the configured retained-earnings account", IsAutomatic = true, SortOrder = existing.Count + 1 });
             await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+            }
             return await EvaluateAsync(companyId, periodId, ct);
         }
 
@@ -61,11 +77,24 @@ namespace ApexERP.Application.Services
         {
             var period = await _db.AccountingPeriods.FirstAsync(p => p.Id == periodId && p.CompanyId == companyId, ct);
             var tasks = await _db.PeriodCloseTasks.Where(t => t.CompanyId == companyId && t.PeriodId == periodId).OrderBy(t => t.SortOrder).ToListAsync(ct);
-            foreach (var t in tasks.Where(t => t.IsAutomatic && t.Status != "Waived"))
+            foreach (var t in tasks.Where(t => t.IsAutomatic))
             {
                 var (ok, note) = await CheckAsync(companyId, period, t.Code, ct);
                 t.Status = ok ? "Done" : "Blocked"; t.Note = note;
                 if (ok) { t.CompletedAt ??= DateTime.UtcNow; } else { t.CompletedAt = null; }
+            }
+            // A manager's certification is no longer valid when a live control
+            // becomes blocked. Require a new certification after remediation.
+            if (tasks.Any(t => t.IsAutomatic && t.Status != "Done"))
+            {
+                var certification = tasks.FirstOrDefault(t => t.Code == "MANAGER_CERTIFICATION");
+                if (certification != null && certification.Status == "Done")
+                {
+                    certification.Status = "Open";
+                    certification.CompletedBy = null;
+                    certification.CompletedAt = null;
+                    certification.Note = "Certification invalidated by an outstanding automatic control.";
+                }
             }
             await _db.SaveChangesAsync(ct);
             return tasks;
@@ -77,8 +106,22 @@ namespace ApexERP.Application.Services
             {
                 case "NO_DRAFT_JOURNALS":
                 {
-                    var n = await _db.JournalEntries.CountAsync(j => j.CompanyId == companyId && j.PeriodId == p.Id && (j.Status == JournalStatus.Draft || j.Status == JournalStatus.Submitted || j.Status == JournalStatus.Approved), ct);
+                    var start = p.StartDate.Date;
+                    var end = p.EndDate.Date.AddDays(1);
+                    var n = await _db.JournalEntries.CountAsync(j => j.CompanyId == companyId && (j.PeriodId == p.Id || (j.EntryDate >= start && j.EntryDate < end)) && (j.Status == JournalStatus.Draft || j.Status == JournalStatus.Submitted || j.Status == JournalStatus.Approved), ct);
                     return (n == 0, n == 0 ? "None outstanding." : $"{n} journal(s) are not yet posted or cancelled.");
+                }
+                case "JOURNAL_PERIOD_ALIGNMENT":
+                {
+                    var start = p.StartDate.Date;
+                    var end = p.EndDate.Date.AddDays(1);
+                    var mismatches = await _db.JournalEntries.AsNoTracking()
+                        .Where(j => j.CompanyId == companyId &&
+                            ((j.PeriodId == p.Id && (j.EntryDate < start || j.EntryDate >= end)) ||
+                             (j.PeriodId != p.Id && j.EntryDate >= start && j.EntryDate < end)))
+                        .Select(j => j.EntryNo).ToListAsync(ct);
+                    return (mismatches.Count == 0, mismatches.Count == 0 ? "All journal dates align with the assigned period." :
+                        $"{mismatches.Count} journal(s) have inconsistent period assignments: {string.Join(", ", mismatches.Take(10))}.");
                 }
                 case "SUBLEDGERS_RECONCILED":
                 {
@@ -104,6 +147,126 @@ namespace ApexERP.Application.Services
                     foreach (var b in banks)
                         if (!await _db.BankReconciliations.AnyAsync(r => r.CompanyId == companyId && r.BankAccountId == b && r.Status == "Certified" && r.StatementDate == p.EndDate.Date, ct)) missing++;
                     return (missing == 0, missing == 0 ? "All bank accounts certified." : $"{missing} bank account(s) lack a certified reconciliation.");
+                }
+                case "BANK_STATEMENTS_RESOLVED":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(p.EndDate);
+                    var unresolved = await _db.BankStatementImportBatches.CountAsync(x =>
+                        x.CompanyId == companyId && x.PeriodStart < endExclusive &&
+                        x.PeriodEnd > p.StartDate &&
+                        (x.Status == BankStatementImportStatus.PendingAuthentication ||
+                         x.Status == BankStatementImportStatus.Authenticated), ct);
+                    return (unresolved == 0, unresolved == 0
+                        ? "No overlapping statement import is awaiting authentication or completeness certification."
+                        : $"{unresolved} bank statement import batch(es) remain unauthenticated or uncertified.");
+                }
+                case "SUPPLIER_CREDIT_NOTES_POSTED":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(p.EndDate);
+                    var drafts = await _db.ApSupplierCreditNotes.CountAsync(x =>
+                        x.CompanyId == companyId && x.CreditNoteDate < endExclusive &&
+                        x.Status == ApSupplierCreditNoteStatus.Draft, ct);
+                    if (drafts > 0)
+                        return (false, $"{drafts} supplier credit note(s) dated on or before period end remain Draft.");
+                    var postedNotes = await _db.ApSupplierCreditNotes
+                        .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive &&
+                            x.Status == ApSupplierCreditNoteStatus.Posted)
+                        .Select(x => new { x.Id, x.CreditNoteNo, x.CreditNoteDate, x.Currency,
+                            x.ExchangeRate, x.SupplierCreditAmount, x.ApControlAccountId, x.JournalEntryId })
+                        .ToListAsync(ct);
+                    foreach (var note in postedNotes)
+                    {
+                        if (!note.JournalEntryId.HasValue)
+                            return (false, $"Supplier credit note {note.CreditNoteNo} has no posted source journal.");
+                        var journal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, ct);
+                        var apControlLines = journal?.Lines.Where(x =>
+                            x.GlAccountId == note.ApControlAccountId &&
+                            x.Narrative == "Supplier credit " + note.CreditNoteNo).ToList() ?? new List<JournalLine>();
+                        if (journal == null || journal.Source != JournalSource.AP ||
+                            journal.Reference != note.CreditNoteNo ||
+                            journal.EntryDate.Date != note.CreditNoteDate.Date ||
+                            journal.Status != JournalStatus.Posted || journal.ReversalOfId.HasValue ||
+                            journal.Lines.Count < 2 || apControlLines.Count != 1 ||
+                            apControlLines[0].Debit != note.SupplierCreditAmount || apControlLines[0].Credit != 0m ||
+                            journal.Lines.Any(line => !string.Equals(line.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
+                                Math.Abs(line.ExchangeRate - note.ExchangeRate) > 0.0000001m ||
+                                Math.Abs(line.BaseDebit - Math.Round(line.Debit * line.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
+                                Math.Abs(line.BaseCredit - Math.Round(line.Credit * line.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m) ||
+                            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
+                                journal.Lines.Sum(line => line.BaseCredit)) > 0.01m ||
+                            await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                                x.ReversalOfId == journal.Id, ct))
+                            return (false, $"Supplier credit note {note.CreditNoteNo} does not have its exact posted, balanced AP source journal.");
+                    }
+                    var reversedNotes = await _db.ApSupplierCreditNotes
+                        .Where(x => x.CompanyId == companyId && x.CreditNoteDate < endExclusive &&
+                            x.Status == ApSupplierCreditNoteStatus.Reversed)
+                        .Select(x => new { x.CreditNoteNo, x.CreditNoteDate, x.Currency, x.ExchangeRate,
+                            x.SupplierCreditAmount, x.ApControlAccountId, x.JournalEntryId,
+                            x.ReversalJournalEntryId, x.ReversedAtUtc })
+                        .ToListAsync(ct);
+                    foreach (var note in reversedNotes)
+                    {
+                        if (!note.JournalEntryId.HasValue || !note.ReversalJournalEntryId.HasValue ||
+                            !note.ReversedAtUtc.HasValue)
+                            return (false, $"Reversed supplier credit note {note.CreditNoteNo} has incomplete reversal evidence.");
+                        var original = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                            x.CompanyId == companyId && x.Id == note.JournalEntryId.Value, ct);
+                        var reversalSiblings = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                            .Where(x => x.CompanyId == companyId && x.ReversalOfId == note.JournalEntryId.Value)
+                            .ToListAsync(ct);
+                        var reversal = reversalSiblings.Count == 1 ? reversalSiblings[0] : null;
+                        var apControlLines = original?.Lines.Where(x =>
+                            x.GlAccountId == note.ApControlAccountId &&
+                            x.Narrative == "Supplier credit " + note.CreditNoteNo).ToList() ?? new List<JournalLine>();
+                        if (original == null || reversalSiblings.Count != 1 || reversal == null ||
+                            reversal.Id != note.ReversalJournalEntryId.Value || original.Source != JournalSource.AP ||
+                            original.Reference != note.CreditNoteNo ||
+                            original.EntryDate.Date != note.CreditNoteDate.Date ||
+                            original.Status != JournalStatus.Reversed || original.ReversalOfId.HasValue ||
+                            apControlLines.Count != 1 || apControlLines[0].Debit != note.SupplierCreditAmount ||
+                            apControlLines[0].Credit != 0m ||
+                            original.Lines.Any(line => !string.Equals(line.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) ||
+                                Math.Abs(line.ExchangeRate - note.ExchangeRate) > 0.0000001m ||
+                                Math.Abs(line.BaseDebit - Math.Round(line.Debit * line.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m ||
+                                Math.Abs(line.BaseCredit - Math.Round(line.Credit * line.ExchangeRate, 6, MidpointRounding.AwayFromZero)) > 0.01m) ||
+                            Math.Abs(original.Lines.Sum(line => line.BaseDebit) -
+                                original.Lines.Sum(line => line.BaseCredit)) > 0.01m ||
+                            reversal.Source != JournalSource.AP || reversal.Reference != note.CreditNoteNo ||
+                            reversal.Status != JournalStatus.Posted || reversal.ReversalOfId != original.Id ||
+                            reversal.EntryDate.Date != note.ReversedAtUtc.Value.Date ||
+                            reversal.EntryDate.Date < note.CreditNoteDate.Date ||
+                            !JournalReversesExactly(original, reversal))
+                            return (false, $"Reversed supplier credit note {note.CreditNoteNo} does not have its exact posted AP reversal journal.");
+                    }
+                    try
+                    {
+                        await _ap.ValidateSupplierCreditApplicationEvidenceAsync(companyId, p.EndDate, ct: ct);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        return (false, ex.Message);
+                    }
+                    return (true, "Supplier credit notes and applications have exact AP settlement journals and verified reversal chains.");
+                }
+                case "FX_REVALUATION_COMPLETE":
+                {
+                    try
+                    {
+                        var fx = new FxRevaluationService(_db,
+                            new GlPostingService(_db, _audit, new JournalControlOptions()));
+                        var preview = await fx.PreviewAsync(companyId, p.EndDate, ct);
+                        if (preview.MissingRates.Count > 0)
+                            return (false, "Missing period-end exchange rates: " + string.Join(", ", preview.MissingRates) + ".");
+                        if (preview.Lines.Count > 0)
+                            return (false, $"{preview.Lines.Count} foreign-currency monetary account/currency balance(s) still require revaluation; net adjustment {preview.NetAdjustment:N2} {preview.FunctionalCurrency}.");
+                        return (true, "All foreign-currency monetary balances are carried at the period-end rate; no further adjustment is required.");
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        return (false, "FX revaluation preview could not be validated: " + ex.Message);
+                    }
                 }
                 case "SCHEDULES_POSTED":
                 {
@@ -144,6 +307,9 @@ namespace ApexERP.Application.Services
             }
         }
 
+        private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal) =>
+            ReconciliationService.JournalReversesExactly(original, reversal);
+
         public async Task<PeriodCloseTask> CompleteManualAsync(Guid companyId, Guid taskId, Guid userId, string note, bool canCertify = false, CancellationToken ct = default)
         {
             var t = await _db.PeriodCloseTasks.FirstOrDefaultAsync(x => x.Id == taskId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Task not found.");
@@ -152,6 +318,8 @@ namespace ApexERP.Application.Services
             if (t.Code == "MANAGER_CERTIFICATION")
             {
                 if (!canCertify) throw new InvalidOperationException("Only a person with period-certification authority can certify the period.");
+                // Never certify against stale cached task statuses or a partial legacy checklist.
+                await EnsureChecklistAsync(companyId, t.PeriodId, ct);
                 var others = await _db.PeriodCloseTasks.Where(x => x.CompanyId == companyId && x.PeriodId == t.PeriodId && x.Id != t.Id && x.Status != "Done" && x.Status != "Waived").CountAsync(ct);
                 if (others > 0) throw new InvalidOperationException("Certification is the last step: other tasks are still open.");
             }
@@ -164,7 +332,7 @@ namespace ApexERP.Application.Services
         {
             var t = await _db.PeriodCloseTasks.FirstOrDefaultAsync(x => x.Id == taskId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Task not found.");
             if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 15) throw new InvalidOperationException("A waiver needs a documented reason (at least 15 characters).");
-            if (t.Code is "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "NO_CRITICAL_EXCEPTIONS" or "YEAR_END_CLOSE_JOURNAL")
+            if (t.IsAutomatic || t.Code is "MANAGER_CERTIFICATION" or "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "BANK_STATEMENTS_RESOLVED" or "SUPPLIER_CREDIT_NOTES_POSTED" or "FX_REVALUATION_COMPLETE" or "NO_CRITICAL_EXCEPTIONS" or "YEAR_END_CLOSE_JOURNAL")
                 throw new InvalidOperationException("This task protects core ledger, reconciliation or control integrity and cannot be waived.");
             t.Status = "Waived"; t.CompletedBy = userId; t.CompletedAt = DateTime.UtcNow; t.Note = "Waived: " + reason.Trim();
             _audit.Record(companyId, userId, "PeriodClose.TaskWaived", "GL", nameof(PeriodCloseTask), t.Id, null, new { t.Code, reason });
@@ -472,13 +640,34 @@ namespace ApexERP.Application.Services
             return new { Current = current, Days1to30 = d30, Days31to60 = d60, Days61to90 = d90, Over90 = over, Total = current + d30 + d60 + d90 + over };
         }
 
+        public static async Task<decimal> GetCashBalanceAsync(
+            ApexErpDbContext db, Guid companyId, DateTime asOf, CancellationToken ct = default)
+        {
+            var cashAccountIds = await db.GlAccounts
+                .Where(account => account.CompanyId == companyId &&
+                    (account.IsBankAccount || account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents))
+                .Select(account => account.Id)
+                .ToListAsync(ct);
+            if (cashAccountIds.Count == 0) return 0m;
+
+            var endExclusive = ReportingDates.EndExclusive(asOf);
+            return await (
+                from line in db.JournalLines
+                join journal in db.JournalEntries on line.JournalEntryId equals journal.Id
+                where cashAccountIds.Contains(line.GlAccountId) && journal.CompanyId == companyId &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate < endExclusive
+                select (decimal?)(line.BaseDebit - line.BaseCredit)
+            ).SumAsync(ct) ?? 0m;
+        }
+
         public async Task<object> GetAsync(Guid companyId, DateTime asOf, CancellationToken ct = default)
         {
             asOf = asOf.Date;
             var since90 = asOf.AddDays(-90);
 
             // A. Financial position
-            var cash = await _db.BankAccounts.Where(b => b.CompanyId == companyId).SumAsync(b => (decimal?)b.CurrentBalance, ct) ?? 0m;
+            var cash = await GetCashBalanceAsync(_db, companyId, asOf, ct);
             var ar = (await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
             var ap = (await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
             var sales90 = await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.InvoiceDate >= since90 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).SumAsync(i => (decimal?)(i.Total * i.ExchangeRate), ct) ?? 0m;
@@ -601,31 +790,99 @@ namespace ApexERP.Application.Services
         public StatutoryRateService(ApexErpDbContext db, AuditService audit) { _db = db; _audit = audit; }
         private static readonly HashSet<string> Codes = new() { "NSSA_EMPLOYEE", "NSSA_EMPLOYER", "AIDS_LEVY", "ZIMDEF", "NEC_LEVY" };
 
-        public async Task<StatutoryRate> ProposeAsync(Guid companyId, string code, decimal ratePct, decimal? ceiling, string currency, DateTime effectiveFrom, string sourceReference, Guid userId, CancellationToken ct = default)
+        public Task<StatutoryRate> ProposeAsync(Guid companyId, string code, decimal ratePct, decimal? ceiling,
+            string currency, DateTime effectiveFrom, string sourceReference, Guid userId, CancellationToken ct = default)
         {
+            code = (code ?? string.Empty).Trim().ToUpperInvariant();
+            currency = JournalValidator.NormaliseCurrency(currency)
+                ?? throw new InvalidOperationException("A statutory rate requires a valid three-letter currency code.");
             if (!Codes.Contains(code)) throw new InvalidOperationException("Code must be one of: " + string.Join(", ", Codes));
             if (ratePct < 0 || ratePct > 100) throw new InvalidOperationException("The rate must be between 0 and 100.");
             if (ceiling is < 0) throw new InvalidOperationException("The ceiling cannot be negative.");
+            if (effectiveFrom == default) throw new InvalidOperationException("A statutory rate effective date is required.");
             if (string.IsNullOrWhiteSpace(sourceReference)) throw new InvalidOperationException("Record the notice or instrument this rate comes from.");
-            var r = new StatutoryRate { CompanyId = companyId, Code = code, RatePct = ratePct, Ceiling = ceiling, Currency = currency, EffectiveFrom = effectiveFrom.Date, SourceReference = sourceReference, CreatedBy = userId };
-            _db.StatutoryRates.Add(r);
-            _audit.Record(companyId, userId, "StatutoryRate.Proposed", "Payroll", nameof(StatutoryRate), r.Id, null, new { code, ratePct, ceiling, effectiveFrom });
-            await _db.SaveChangesAsync(ct); return r;
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync(
+                    $"payroll-statutory-rate:{companyId:N}:{code}:{currency}", token);
+                if (await _db.StatutoryRates.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Code == code && x.Currency == currency && x.EffectiveFrom == effectiveFrom.Date, token))
+                    throw new InvalidOperationException(
+                        $"A {code} rate for {currency} already exists with effective date {effectiveFrom:yyyy-MM-dd}.");
+                var r = new StatutoryRate
+                {
+                    CompanyId = companyId, Code = code, RatePct = ratePct, Ceiling = ceiling,
+                    Currency = currency, EffectiveFrom = effectiveFrom.Date,
+                    SourceReference = sourceReference.Trim(), CreatedBy = userId
+                };
+                _db.StatutoryRates.Add(r);
+                _audit.Record(companyId, userId, "StatutoryRate.Proposed", "Payroll",
+                    nameof(StatutoryRate), r.Id, null,
+                    new { code, ratePct, ceiling, currency, effectiveFrom = effectiveFrom.Date, sourceReference });
+                await _db.SaveChangesAsync(token);
+                return r;
+            }, ct);
         }
 
-        public async Task<StatutoryRate> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var r = await _db.StatutoryRates.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Rate not found.");
-            if (r.CreatedBy == approver) throw new InvalidOperationException("A statutory rate must be approved by someone other than its proposer.");
-            // close the previous open-ended rate for this code the day before this one starts
-            foreach (var prev in await _db.StatutoryRates.Where(x => x.CompanyId == companyId && x.Code == r.Code && x.ApprovedBy != null && x.EffectiveTo == null && x.EffectiveFrom < r.EffectiveFrom).ToListAsync(ct))
-                prev.EffectiveTo = r.EffectiveFrom.AddDays(-1);
-            r.ApprovedBy = approver;
-            _audit.Record(companyId, approver, "StatutoryRate.Approved", "Payroll", nameof(StatutoryRate), r.Id, null, new { r.Code, r.RatePct });
-            await _db.SaveChangesAsync(ct); return r;
-        }
+        public Task<StatutoryRate> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var candidate = await _db.StatutoryRates.FirstOrDefaultAsync(
+                    x => x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Rate not found.");
+                var currency = JournalValidator.NormaliseCurrency(candidate.Currency)
+                    ?? throw new InvalidOperationException("The proposed statutory rate has an invalid currency; correct the proposal before approval.");
+                var code = (candidate.Code ?? string.Empty).Trim().ToUpperInvariant();
+                if (!Codes.Contains(code) || candidate.RatePct is < 0m or > 100m ||
+                    candidate.Ceiling is <= 0m || candidate.EffectiveFrom == default ||
+                    string.IsNullOrWhiteSpace(candidate.SourceReference))
+                    throw new InvalidOperationException("The proposed statutory rate is incomplete or outside its permitted range; correct it before approval.");
+                await _db.AcquireTransactionLockAsync(
+                    $"payroll-statutory-rate:{companyId:N}:{code}:{currency}", token);
+
+                // Re-read after the lock: another approver may have approved this row while we waited.
+                await _db.Entry(candidate).ReloadAsync(token);
+                if (candidate.ApprovedBy.HasValue)
+                    throw new InvalidOperationException("This statutory rate has already been approved.");
+                candidate.Code = code;
+                candidate.EffectiveFrom = candidate.EffectiveFrom.Date;
+                if (candidate.CreatedBy == approver)
+                    throw new InvalidOperationException("A statutory rate must be approved by someone other than its proposer.");
+
+                var approved = await _db.StatutoryRates.AsNoTracking().Where(x =>
+                    x.CompanyId == companyId && x.Code == candidate.Code && x.Currency == currency &&
+                    x.ApprovedBy != null).OrderBy(x => x.EffectiveFrom).ToListAsync(token);
+                if (approved.Any(x => x.EffectiveFrom.Date == candidate.EffectiveFrom.Date))
+                    throw new InvalidOperationException(
+                        $"An approved {candidate.Code} rate for {currency} already exists on {candidate.EffectiveFrom:yyyy-MM-dd}.");
+
+                var priorRates = approved.Where(x => x.EffectiveFrom.Date < candidate.EffectiveFrom.Date &&
+                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= candidate.EffectiveFrom.Date)).ToList();
+                foreach (var prior in priorRates)
+                {
+                    var trackedPrior = await _db.StatutoryRates.SingleAsync(x =>
+                        x.Id == prior.Id && x.CompanyId == companyId, token);
+                    trackedPrior.EffectiveTo = candidate.EffectiveFrom.Date.AddDays(-1);
+                }
+
+                var nextRate = approved.Where(x => x.EffectiveFrom.Date > candidate.EffectiveFrom.Date)
+                    .OrderBy(x => x.EffectiveFrom).FirstOrDefault();
+                candidate.EffectiveTo = nextRate?.EffectiveFrom.Date.AddDays(-1);
+                candidate.Currency = currency;
+                candidate.ApprovedBy = approver;
+                _audit.Record(companyId, approver, "StatutoryRate.Approved", "Payroll",
+                    nameof(StatutoryRate), candidate.Id, null,
+                    new { candidate.Code, candidate.RatePct, candidate.Ceiling, candidate.Currency,
+                        candidate.EffectiveFrom, candidate.EffectiveTo });
+                await _db.SaveChangesAsync(token);
+                return candidate;
+            }, ct);
 
         public Task<List<StatutoryRate>> ListAsync(Guid companyId, CancellationToken ct = default) =>
-            _db.StatutoryRates.Where(r => r.CompanyId == companyId).OrderBy(r => r.Code).ThenByDescending(r => r.EffectiveFrom).ToListAsync(ct);
+            _db.StatutoryRates.Where(r => r.CompanyId == companyId)
+                .OrderBy(r => r.Code).ThenBy(r => r.Currency).ThenByDescending(r => r.EffectiveFrom)
+                .ToListAsync(ct);
     }
 }

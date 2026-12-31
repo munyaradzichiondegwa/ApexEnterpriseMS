@@ -118,6 +118,22 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
     }
     if (path.endsWith("/schedule/ZIMRA") && request.method() === "GET") return route.fulfill({ json: { agency: "ZIMRA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { paye: 100 } } });
     if (path.endsWith("/schedule/NSSA") && request.method() === "GET") return route.fulfill({ json: { agency: "NSSA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { employeeContribution: 45 } } });
+    if (/\/payroll\/statutory-returns\/[^/]+\/eligible-bank-transactions$/.test(path) && request.method() === "GET") {
+      const agency = url.searchParams.get("agency") || "ZIMRA";
+      const accepted = statutoryEvents.some(x => {
+        if (x.action !== "PayrollStatutoryReturn.Acknowledged" && x.action !== "PayrollStatutoryReturn.Rejected") return false;
+        const evidence = JSON.parse(x.afterValueJson);
+        return evidence.agency === agency && evidence.accepted === true;
+      });
+      if (!accepted) return route.fulfill({ json: [] });
+      const candidates: Record<string, any[]> = {
+        ZIMRA: [{ id: "banktx-zimra-001", bankAccountId: "bank-account-usd", bankAccountName: "Main USD Bank", currency: "USD", transactionDate: new Date().toISOString(), amount: 103, reference: "BANK-PAY-001" }],
+        NSSA: [{ id: "banktx-nssa-001", bankAccountId: "bank-account-usd", bankAccountName: "Main USD Bank", currency: "USD", transactionDate: new Date().toISOString(), amount: 90, reference: "NSSA-PAY-001" }],
+      };
+      const used = new Set(statutoryEvents.filter(x => x.action === "PayrollStatutoryReturn.PaymentConfirmed")
+        .map(x => JSON.parse(x.afterValueJson).bankTransactionId));
+      return route.fulfill({ json: (candidates[agency] || []).filter(x => !used.has(x.id)) });
+    }
     if (path === "/payroll/statutory-returns/" + statutoryReturns[0]?.filingId && request.method() === "GET") {
       return route.fulfill({ json: statutoryEvents });
     }
@@ -130,8 +146,8 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
       return route.fulfill({ json: { status: request.postDataJSON().accepted ? "Acknowledged" : "Rejected" } });
     }
     if (path.endsWith("/payment") && request.method() === "POST") {
-      statutoryEvents.push({ id: "audit-payment", action: "PayrollStatutoryReturn.PaymentConfirmed", timestamp: new Date().toISOString(), afterValueJson: JSON.stringify(request.postDataJSON()) });
-      return route.fulfill({ json: { outstanding: 0 } });
+      statutoryEvents.push({ id: "audit-payment-" + statutoryEvents.length, action: "PayrollStatutoryReturn.PaymentConfirmed", timestamp: new Date().toISOString(), afterValueJson: JSON.stringify(request.postDataJSON()) });
+      return route.fulfill({ json: { bankTransactionId: request.postDataJSON().bankTransactionId, outstanding: 0 } });
     }
     if (path === "/gl/accounts") return route.fulfill({ json: [] });
     if (path === "/payroll/departments" && request.method() === "POST") {
@@ -187,6 +203,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
 
   await page.getByRole("button", { name: "Prepare return snapshot" }).click();
   await expect(page.getByRole("heading", { name: /Filing evidence/ })).toBeVisible();
+  await expect(page.getByText(/No eligible payment is available/)).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles({ name: "zimra-return.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 test filing evidence") });
   await page.getByPlaceholder("Submission receipt, acknowledgement or payment proof").fill("ZIMRA submission receipt");
   await page.getByRole("button", { name: "Upload evidence" }).click();
@@ -205,10 +222,9 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await page.getByRole("button", { name: "Record acknowledgement" }).click();
   await expect(page.getByText(/Acknowledged ·/)).toBeVisible();
 
-  await page.getByPlaceholder("Amount").fill("193");
-  await page.getByPlaceholder("Payment reference").fill("BANK-PAY-001");
-  await page.getByPlaceholder("Evidence reference / URI").nth(2).fill("evidence://bank/payment/001");
-  await page.getByRole("button", { name: "Record payment" }).click();
+  await page.getByLabel("Certified bank payment transaction").selectOption("banktx-zimra-001");
+  await page.getByPlaceholder("Payment filing evidence reference / URI").fill("evidence://bank/payment/001");
+  await page.getByRole("button", { name: "Record linked payment" }).click();
   await expect(page.getByText(/PaymentConfirmed ·/)).toBeVisible();
 
   await page.getByLabel("Submission agency").selectOption("NSSA");
@@ -222,9 +238,8 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await page.getByRole("button", { name: "Record acknowledgement" }).click();
 
   await page.getByLabel("Payment agency").selectOption("NSSA");
-  await page.getByPlaceholder("Amount").fill("90");
-  await page.getByPlaceholder("Payment reference").fill("NSSA-PAY-001");
-  await page.getByPlaceholder("Evidence reference / URI").nth(2).fill("evidence://nssa/payment/001");
-  await page.getByRole("button", { name: "Record payment" }).click();
+  await page.getByLabel("Certified bank payment transaction").selectOption("banktx-nssa-001");
+  await page.getByPlaceholder("Payment filing evidence reference / URI").fill("evidence://nssa/payment/001");
+  await page.getByRole("button", { name: "Record linked payment" }).click();
   await expect(page.getByText(/PaymentConfirmed ·/).last()).toBeVisible();
 });

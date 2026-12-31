@@ -175,12 +175,12 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
             var gl = Gl(posting);
             bankJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.Manual,
                 "Cashbook bank source match", "BANK-REF-25",
-                new[] { Dr(bankGlId, 25m), Cr(clearingGlId, 25m) }, default, matcherId)).Id;
-            arJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.Manual,
-                "Cashbook AR receipt source match", "AR-REF-50",
+                new[] { Cr(bankGlId, 25m), Dr(clearingGlId, 25m) }, default, matcherId)).Id;
+            arJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.AR,
+                "Cashbook AR receipt source match", "RCPT-001",
                 new[] { Dr(bankGlId, 50m), Cr(arGlId, 50m) }, default, matcherId)).Id;
-            apJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.Manual,
-                "Cashbook AP payment source match", "AP-REF-20",
+            apJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.AP,
+                "Cashbook AP payment source match", "PAY-001",
                 new[] { Dr(apGlId, 20m), Cr(bankGlId, 20m) }, default, matcherId)).Id;
 
             posting.BankTransactions.Add(new BankTransaction
@@ -234,20 +234,78 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
             .GetValue(winningBankResult.Value)!;
         Assert.Contains(matchedBankRowId, new[] { bankRowId, duplicateBankRowId });
 
+        var losingBankRowId = matchedBankRowId == bankRowId ? duplicateBankRowId : bankRowId;
+        await using (var bankStatementReconciliation = db.NewContext(companyId, matcherId))
+        {
+            var bankTransaction = await bankStatementReconciliation.BankTransactions
+                .SingleAsync(x => x.Id == bankTransactionId);
+            bankTransaction.IsReconciled = true;
+            bankTransaction.MatchedStatementLineHash = Guid.NewGuid();
+            await bankStatementReconciliation.SaveChangesAsync();
+        }
+        var doubleAllocated = await MatchBankAsync(losingBankRowId);
+        Assert.IsType<BadRequestObjectResult>(doubleAllocated);
+
+        // A Draft reversal sibling makes the still-Posted receipt journal ambiguous.
+        await using (var addDraftArReversal = db.NewContext(companyId, matcherId))
+        {
+            var original = await addDraftArReversal.JournalEntries.SingleAsync(x => x.Id == arJournalId);
+            addDraftArReversal.JournalEntries.Add(new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = original.PeriodId,
+                EntryNo = "AR-DRAFT-REV", EntryDate = transactionDate,
+                Source = JournalSource.AR, Reference = original.Reference,
+                Status = JournalStatus.Draft, ReversalOfId = original.Id
+            });
+            await addDraftArReversal.SaveChangesAsync();
+        }
+        IActionResult arBlocked;
+        await using (var context = db.NewContext(companyId, matcherId))
+            arBlocked = await Controller(context, companyId, matcherId).MatchArReceipt(
+                batchId, arRowId, new MatchExternalCashbookSourceRequest(receiptId), default);
+        Assert.IsType<BadRequestObjectResult>(arBlocked);
+        await using (var removeDraftArReversal = db.NewContext(companyId, matcherId))
+        {
+            var draft = await removeDraftArReversal.JournalEntries.SingleAsync(x => x.EntryNo == "AR-DRAFT-REV");
+            removeDraftArReversal.JournalEntries.Remove(draft);
+            await removeDraftArReversal.SaveChangesAsync();
+        }
+
         IActionResult arMatch;
         await using (var context = db.NewContext(companyId, matcherId))
-        {
             arMatch = await Controller(context, companyId, matcherId).MatchArReceipt(
                 batchId, arRowId, new MatchExternalCashbookSourceRequest(receiptId), default);
-        }
         Assert.IsType<OkObjectResult>(arMatch);
+
+        // Apply the same lifecycle rule to AP payment source journals.
+        await using (var addDraftApReversal = db.NewContext(companyId, matcherId))
+        {
+            var original = await addDraftApReversal.JournalEntries.SingleAsync(x => x.Id == apJournalId);
+            addDraftApReversal.JournalEntries.Add(new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = original.PeriodId,
+                EntryNo = "AP-DRAFT-REV", EntryDate = transactionDate,
+                Source = JournalSource.AP, Reference = original.Reference,
+                Status = JournalStatus.Draft, ReversalOfId = original.Id
+            });
+            await addDraftApReversal.SaveChangesAsync();
+        }
+        IActionResult apBlocked;
+        await using (var context = db.NewContext(companyId, matcherId))
+            apBlocked = await Controller(context, companyId, matcherId).MatchApPayment(
+                batchId, apRowId, new MatchExternalCashbookSourceRequest(paymentId), default);
+        Assert.IsType<BadRequestObjectResult>(apBlocked);
+        await using (var removeDraftApReversal = db.NewContext(companyId, matcherId))
+        {
+            var draft = await removeDraftApReversal.JournalEntries.SingleAsync(x => x.EntryNo == "AP-DRAFT-REV");
+            removeDraftApReversal.JournalEntries.Remove(draft);
+            await removeDraftApReversal.SaveChangesAsync();
+        }
 
         IActionResult apMatch;
         await using (var context = db.NewContext(companyId, matcherId))
-        {
             apMatch = await Controller(context, companyId, matcherId).MatchApPayment(
                 batchId, apRowId, new MatchExternalCashbookSourceRequest(paymentId), default);
-        }
         Assert.IsType<OkObjectResult>(apMatch);
 
         IActionResult exclusion;

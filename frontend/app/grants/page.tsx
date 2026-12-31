@@ -3,8 +3,10 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 
 export default function GrantsPage() {
+  const { user } = useAuth();
   const [tab, setTab] = useState<"grants" | "beneficiaries" | "oversight">("grants");
   const [grants, setGrants] = useState<any[]>([]);
   const [beneficiaries, setBeneficiaries] = useState<any[]>([]);
@@ -19,7 +21,7 @@ export default function GrantsPage() {
   const [closeout, setCloseout] = useState<any>(null);
   const [donorReport, setDonorReport] = useState<any>(null);
   const [budgetForm, setBudgetForm] = useState({ glAccountId: "", costCentreId: "", year: new Date().getFullYear(), month: "", amount: 0 });
-  const [subAwardForm, setSubAwardForm] = useState({ subAwardeeName: "", vendorId: "", amount: 0, currency: "USD", startDate: "", endDate: "", reportingRequirements: "" });
+  const [subAwardForm, setSubAwardForm] = useState({ subAwardeeName: "", vendorId: "", amount: 0, currency: "", startDate: "", endDate: "", reportingRequirements: "" });
   const [disbursementAmount, setDisbursementAmount] = useState(0);
   const [disbursementDate, setDisbursementDate] = useState(new Date().toISOString().slice(0,10));
   const [distributionForm, setDistributionForm] = useState({ beneficiaryId: "", distributionDate: new Date().toISOString().slice(0,10), itemsOrServices: "", quantity: 1 });
@@ -28,7 +30,7 @@ export default function GrantsPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [newGrant, setNewGrant] = useState({
-    grantNo: "", title: "", donorCustomerId: "", awardAmount: 0, currency: "USD",
+    grantNo: "", title: "", donorCustomerId: "", awardAmount: 0, currency: user?.functionalCurrency ?? "",
     startDate: "", endDate: "", indirectCostRatePct: 10, restrictionsJson: "{}", enforceRestriction: true,
   });
   const [newBeneficiary, setNewBeneficiary] = useState({ name: "", idNo: "", location: "", gender: "", vulnerabilityCategory: "" });
@@ -40,6 +42,10 @@ export default function GrantsPage() {
     api.get("/gl/cost-centres").then((r) => setCostCentres(r.data.filter((x:any)=>x.isActive))).catch(() => setCostCentres([]));
   }
   useEffect(load, []);
+  useEffect(() => {
+    if (!newGrant.currency && user?.functionalCurrency)
+      setNewGrant(current => ({ ...current, currency: user.functionalCurrency! }));
+  }, [newGrant.currency, user?.functionalCurrency]);
 
   async function createGrant(e: React.FormEvent) {
     e.preventDefault();
@@ -97,7 +103,7 @@ export default function GrantsPage() {
     e.preventDefault(); if(!selectedGrant) return;
     try {
       await api.post(`/grants/${selectedGrant.id}/sub-awards`, {...subAwardForm,vendorId:subAwardForm.vendorId||null});
-      setSubAwardForm({subAwardeeName:"",vendorId:"",amount:0,currency:"USD",startDate:"",endDate:"",reportingRequirements:""});
+      setSubAwardForm({subAwardeeName:"",vendorId:"",amount:0,currency:"",startDate:"",endDate:"",reportingRequirements:""});
       await viewGrant(selectedGrant); setMsg("Sub-award created.");
     } catch(err) { setError(extractErrorMessage(err)); }
   }
@@ -243,7 +249,7 @@ export default function GrantsPage() {
                 <h2 className="font-semibold">Create sub-award — {selectedGrant.grantNo}</h2>
                 <div><label className="label">Sub-awardee</label><input className="input" required value={subAwardForm.subAwardeeName} onChange={e=>setSubAwardForm({...subAwardForm,subAwardeeName:e.target.value})}/></div>
                 <div><label className="label">Vendor ID (optional)</label><input className="input" value={subAwardForm.vendorId} onChange={e=>setSubAwardForm({...subAwardForm,vendorId:e.target.value})}/></div>
-                <div className="grid grid-cols-2 gap-2"><div><label className="label">Amount</label><input className="input" type="number" min="0.01" step="0.01" required value={subAwardForm.amount} onChange={e=>setSubAwardForm({...subAwardForm,amount:Number(e.target.value)})}/></div><div><label className="label">Currency</label><select className="input" value={subAwardForm.currency} onChange={e=>setSubAwardForm({...subAwardForm,currency:e.target.value})}><option>USD</option><option>ZWG</option><option>ZWL</option></select></div></div>
+                <div className="grid grid-cols-2 gap-2"><div><label className="label">Amount</label><input className="input" type="number" min="0.01" step="0.01" required value={subAwardForm.amount} onChange={e=>setSubAwardForm({...subAwardForm,amount:Number(e.target.value)})}/></div><div><label className="label">Currency</label><select className="input" value={subAwardForm.currency} onChange={e=>setSubAwardForm({...subAwardForm,currency:e.target.value})}><option value="">Use grant currency</option><option>USD</option><option>ZWG</option><option>ZWL</option></select></div></div>
                 <div className="grid grid-cols-2 gap-2"><div><label className="label">Start</label><input className="input" type="date" required value={subAwardForm.startDate} onChange={e=>setSubAwardForm({...subAwardForm,startDate:e.target.value})}/></div><div><label className="label">End</label><input className="input" type="date" required value={subAwardForm.endDate} onChange={e=>setSubAwardForm({...subAwardForm,endDate:e.target.value})}/></div></div>
                 <div><label className="label">Reporting requirements</label><textarea className="input" rows={2} value={subAwardForm.reportingRequirements} onChange={e=>setSubAwardForm({...subAwardForm,reportingRequirements:e.target.value})}/></div>
                 <button className="btn-primary w-full">Create sub-award</button>
@@ -258,7 +264,7 @@ export default function GrantsPage() {
               <form onSubmit={createDistribution} className="card space-y-3"><h2 className="font-semibold">Beneficiary distribution</h2><div><label className="label">Beneficiary</label><select className="input" required value={distributionForm.beneficiaryId} onChange={e=>setDistributionForm({...distributionForm,beneficiaryId:e.target.value})}><option value="">Select beneficiary</option>{beneficiaries.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></div><div><label className="label">Date</label><input className="input" type="date" required value={distributionForm.distributionDate} onChange={e=>setDistributionForm({...distributionForm,distributionDate:e.target.value})}/></div><div><label className="label">Items or services</label><input className="input" required value={distributionForm.itemsOrServices} onChange={e=>setDistributionForm({...distributionForm,itemsOrServices:e.target.value})}/></div><div><label className="label">Quantity</label><input className="input" type="number" min="0.0001" step="0.0001" required value={distributionForm.quantity} onChange={e=>setDistributionForm({...distributionForm,quantity:Number(e.target.value)})}/></div><button className="btn-primary w-full" disabled={!beneficiaries.length}>Record distribution</button></form>
               <section className="card space-y-3"><h2 className="font-semibold">Grant closeout</h2>{!closeout?<button className="btn-secondary" onClick={startCloseout}>Initiate closeout checklist</button>:<><p className="text-sm">Checklist status: {closeout.acknowledgedAt?"Acknowledged":"In progress"}</p>{([["allExpendituresPosted","All expenditures posted"],["subAwardsClosed","Sub-awards closed"],["indirectCostCalculated","Indirect cost calculated"],["finalReportGenerated","Final donor report generated"]] as const).map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={closeoutForm[key]} onChange={e=>setCloseoutForm({...closeoutForm,[key]:e.target.checked})}/>{label}</label>)}<div><label className="label">Surplus amount (optional)</label><input className="input" type="number" min="0" step="0.01" value={closeoutForm.surplusAmount} onChange={e=>setCloseoutForm({...closeoutForm,surplusAmount:e.target.value})}/></div><div><label className="label">Surplus disposition</label><input className="input" value={closeoutForm.surplusDisposition} onChange={e=>setCloseoutForm({...closeoutForm,surplusDisposition:e.target.value})}/></div><button className="btn-primary" onClick={saveCloseout}>Save closeout evidence</button></>}</section>
             </div>
-            <section className="card space-y-3"><h2 className="font-semibold">Donor financial report</h2><div className="grid grid-cols-1 md:grid-cols-3 gap-3"><div><label className="label">From</label><input className="input" type="date" value={reportPeriod.from} onChange={e=>setReportPeriod({...reportPeriod,from:e.target.value})}/></div><div><label className="label">To</label><input className="input" type="date" value={reportPeriod.to} onChange={e=>setReportPeriod({...reportPeriod,to:e.target.value})}/></div><div className="flex items-end"><button className="btn-primary w-full" onClick={generateDonorReport}>Generate donor report</button></div></div>{donorReport&&<div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm"><div><p className="text-slate-500">Budget</p><p className="font-semibold">{fmt(donorReport.totalBudget)}</p></div><div><p className="text-slate-500">Actual</p><p className="font-semibold">{fmt(donorReport.totalActual)}</p></div><div><p className="text-slate-500">Beneficiaries</p><p className="font-semibold">{donorReport.beneficiaryCount}</p></div><div><p className="text-slate-500">Distributed</p><p className="font-semibold">{fmt(donorReport.totalDistributed)}</p></div></div>}</section>
+            <section className="card space-y-3"><h2 className="font-semibold">Donor financial report</h2><div className="grid grid-cols-1 md:grid-cols-3 gap-3"><div><label className="label">From</label><input className="input" type="date" value={reportPeriod.from} onChange={e=>setReportPeriod({...reportPeriod,from:e.target.value})}/></div><div><label className="label">To</label><input className="input" type="date" value={reportPeriod.to} onChange={e=>setReportPeriod({...reportPeriod,to:e.target.value})}/></div><div className="flex items-end"><button className="btn-primary w-full" onClick={generateDonorReport}>Generate donor report</button></div></div>{donorReport&&<><div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm"><div><p className="text-slate-500">Budget</p><p className="font-semibold">{fmt(donorReport.totalBudget)}</p></div><div><p className="text-slate-500">Actual</p><p className="font-semibold">{fmt(donorReport.totalActual)}</p></div><div><p className="text-slate-500">Beneficiaries</p><p className="font-semibold">{donorReport.beneficiaryCount}</p></div><div><p className="text-slate-500">Distributed</p><p className="font-semibold">{fmt(donorReport.totalDistributed)}</p></div></div><div className="border-t pt-3 text-sm"><p className="font-medium">Foreign-exchange variance</p><p className={donorReport.fxVariance == null ? "text-amber-700" : "text-slate-700"}>{donorReport.fxVariance == null ? "Not calculated" : fmt(donorReport.fxVariance)}</p><p className="text-xs text-slate-500">{donorReport.fxVarianceStatus}</p></div></>}</section>
           </>}
         </div>
       )}

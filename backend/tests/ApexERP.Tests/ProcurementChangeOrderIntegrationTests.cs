@@ -16,6 +16,48 @@ public sealed class ProcurementChangeOrderIntegrationTests
             audit, () => now, new PublicSectorService(context, audit));
     }
 
+    private static InventoryMovement AddPostedGrnEvidence(
+        ApexErpDbContext context, Guid companyId, Guid itemId, Guid? warehouseId,
+        DateTime receiptDate, string grnNo, decimal quantity, decimal unitCost,
+        Guid inventoryAccountId, Guid grniAccountId)
+    {
+        var value = Math.Round(quantity * unitCost, 6);
+        var journal = new JournalEntry
+        {
+            CompanyId = companyId,
+            EntryNo = "GRN-TEST-" + Guid.NewGuid().ToString("N")[..12],
+            EntryDate = receiptDate,
+            Source = JournalSource.Procurement,
+            Reference = grnNo,
+            Status = JournalStatus.Posted,
+            Lines = new List<JournalLine>
+            {
+                new()
+                {
+                    GlAccountId = inventoryAccountId, Debit = value,
+                    Currency = "USD", ExchangeRate = 1m, BaseDebit = value,
+                    Narrative = "Inventory receipt"
+                },
+                new()
+                {
+                    GlAccountId = grniAccountId, Credit = value,
+                    Currency = "USD", ExchangeRate = 1m, BaseCredit = value,
+                    Narrative = "Goods received not invoiced"
+                }
+            }
+        };
+        var movement = new InventoryMovement
+        {
+            CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+            MovementDate = receiptDate, MovementType = MovementType.GRN,
+            Quantity = quantity, UnitCost = unitCost, Reference = grnNo,
+            JournalEntryId = journal.Id
+        };
+        context.JournalEntries.Add(journal);
+        context.InventoryMovements.Add(movement);
+        return movement;
+    }
+
     [PostgresFact]
     public async Task Contract_to_po_link_review_rejects_original_contract_preparer_and_executor()
     {
@@ -58,6 +100,40 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
             x.TenderNoticeId == scenario.TenderNoticeId &&
             x.EventType == "ProcurementContractPurchaseOrderLinkReviewed").ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Public_sector_procurement_links_and_change_orders_use_functional_currency_not_base_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: true, baseCurrency: "USD", functionalCurrency: "ZWG");
+
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "Functional-currency PO and commitment reconciled",
+            "AUTH-FUNCTIONAL-CURRENCY-CHANGE-ORDER", scenario.ChangeOrderReviewerId,
+            "po-change-functional-currency-review");
+
+        await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-FUNCTIONAL-CURRENCY",
+            "Procurement Executive", "Accounting Officer", "AUTH-SIGN-PO-CHANGE-FUNCTIONAL-CURRENCY",
+            null, scenario.ChangeOrderExecutorId, "po-change-functional-currency-execute");
+
+        scenario.Context.ChangeTracker.Clear();
+        var company = await scenario.Context.Companies.SingleAsync(x => x.Id == scenario.CompanyId);
+        var po = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        var commitment = await scenario.Context.Commitments.SingleAsync(x => x.Id == scenario.CommitmentId);
+
+        Assert.Equal("USD", company.BaseCurrency);
+        Assert.Equal("ZWG", company.FunctionalCurrency);
+        Assert.Equal("ZWG", po.Currency);
+        Assert.Equal(120m, po.Total);
+        Assert.Equal(120m, commitment.Amount);
+        Assert.Equal(1, await scenario.Context.CommitmentLedgerEntries.CountAsync(x =>
+            x.CommitmentId == scenario.CommitmentId && x.EventType == "Adjusted"));
     }
 
     [PostgresFact]
@@ -729,16 +805,16 @@ public sealed class ProcurementChangeOrderIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Rejected_payment_milestone_does_not_consume_contract_schedule_capacity()
+    public async Task Rejected_payment_milestone_does_not_consume_contract_schedule_capacity_with_functional_currency()
     {
         await using var db = await TestDb.CreateAsync();
         var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
-            createChangeOrderProposal: false);
+            createChangeOrderProposal: false, baseCurrency: "USD", functionalCurrency: "ZWG");
         var proposer = Guid.NewGuid();
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-REJECTED", "Rejected tranche",
-            80m, "USD", new DateOnly(2027, 2, 1), proposer, "milestone-reject-propose");
+            80m, "ZWG", new DateOnly(2027, 2, 1), proposer, "milestone-reject-propose");
         await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, false,
             "Unsupported deliverable", "AUTH-MILESTONE-REJECT",
@@ -747,7 +823,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var replacement = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-REPLACEMENT", "Replacement tranche",
-            100m, "USD", new DateOnly(2027, 3, 1), Guid.NewGuid(), "milestone-replacement");
+            100m, "ZWG", new DateOnly(2027, 3, 1), Guid.NewGuid(), "milestone-replacement");
         Assert.NotEqual(proposal.Id, replacement.Id);
         var milestones = await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId);
@@ -772,6 +848,102 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Contains("not been independently reviewed", ex.Message);
     }
 
+
+    [PostgresFact]
+    public async Task Payment_milestone_rejects_repeated_item_short_acceptance_on_an_exact_po_line()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, addPartialReceipt: true, receiptQuantity: 7m);
+        var receiptLine = await scenario.Context.GoodsReceiptLines.SingleAsync();
+        var receipt = await scenario.Context.GoodsReceipts.SingleAsync(x => x.Id == receiptLine.GoodsReceiptId);
+        var firstPoLine = await scenario.Context.PurchaseOrderLines.SingleAsync(x =>
+            x.Id == scenario.PurchaseOrderLineId);
+        var secondPoLine = new PurchaseOrderLine
+        {
+            PurchaseOrderId = scenario.PurchaseOrderId, InventoryItemId = scenario.InventoryItemId,
+            QuantityOrdered = 10m, QuantityReceived = 3m, UnitCost = firstPoLine.UnitCost,
+            LineTotal = 100m
+        };
+        var secondReceiptLine = new GoodsReceiptLine
+        {
+            GoodsReceiptId = receipt.Id, PurchaseOrderLineId = secondPoLine.Id,
+            InventoryItemId = scenario.InventoryItemId, QuantityReceived = 3m,
+            UnitCost = firstPoLine.UnitCost
+        };
+        scenario.Context.PurchaseOrderLines.Add(secondPoLine);
+        scenario.Context.GoodsReceiptLines.Add(secondReceiptLine);
+        var inventoryAccountId = await scenario.Context.InventoryItems
+            .Where(x => x.Id == scenario.InventoryItemId).Select(x => x.AssetAccountId).SingleAsync();
+        var grniAccountId = await scenario.Context.GlAccounts
+            .Where(x => x.CompanyId == scenario.CompanyId && x.Code == "2105")
+            .Select(x => x.Id).SingleAsync();
+        var secondMovement = AddPostedGrnEvidence(scenario.Context, scenario.CompanyId,
+            scenario.InventoryItemId, receipt.WarehouseId, receipt.ReceiptDate, receipt.GrnNo,
+            3m, firstPoLine.UnitCost, inventoryAccountId, grniAccountId);
+        secondReceiptLine.InventoryMovementId = secondMovement.Id;
+        await scenario.Context.SaveChangesAsync();
+        var receiptLines = await scenario.Context.GoodsReceiptLines
+            .Where(x => x.GoodsReceiptId == receipt.Id).OrderBy(x => x.Id).ToListAsync();
+        var acceptances = new ModifiedCashGoodsReceiptAcceptanceService(
+            scenario.Context, new AuditService(scenario.Context));
+        await acceptances.AcceptAsync(scenario.CompanyId, receiptLines.Single(x =>
+            x.PurchaseOrderLineId == firstPoLine.Id).Id, 7m, 0m,
+            "ACCEPT-PO-LINE-ONE", Guid.NewGuid());
+        await acceptances.AcceptAsync(scenario.CompanyId, receiptLines.Single(x =>
+            x.PurchaseOrderLineId == secondPoLine.Id).Id, 3m, 0m,
+            "ACCEPT-PO-LINE-TWO", Guid.NewGuid());
+
+        var supplier = new Supplier
+        {
+            CompanyId = scenario.CompanyId, Code = "MILESTONE-LINE-SUP",
+            Name = "Line-level acceptance supplier", Currency = "USD", IsActive = true
+        };
+        scenario.Context.Suppliers.Add(supplier);
+        var expenseAccountId = await scenario.Context.GlAccounts.Select(x => x.Id).FirstAsync();
+        var invoice = new ApInvoice
+        {
+            CompanyId = scenario.CompanyId, InvoiceNo = "PINV-LINE-ACCEPTANCE",
+            SupplierId = supplier.Id, InvoiceDate = new DateTime(2026, 12, 12),
+            DueDate = new DateTime(2027, 1, 11), Currency = "USD", ExchangeRate = 1m,
+            Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+            PurchaseOrderId = scenario.PurchaseOrderId, MatchStatus = "Matched",
+            CreatedBy = Guid.NewGuid()
+        };
+        scenario.Context.ApInvoices.Add(invoice);
+        scenario.Context.ApInvoiceLines.AddRange(
+            new ApInvoiceLine
+            {
+                ApInvoiceId = invoice.Id, Description = "Overclaimed first repeated-item PO line",
+                InventoryItemId = scenario.InventoryItemId, PurchaseOrderLineId = firstPoLine.Id,
+                Quantity = 8m, UnitCost = 10m, LineSubtotal = 80m, LineTotal = 80m,
+                GlAccountId = expenseAccountId
+            },
+            new ApInvoiceLine
+            {
+                ApInvoiceId = invoice.Id, Description = "Underclaimed second repeated-item PO line",
+                InventoryItemId = scenario.InventoryItemId, PurchaseOrderLineId = secondPoLine.Id,
+                Quantity = 2m, UnitCost = 10m, LineSubtotal = 20m, LineTotal = 20m,
+                GlAccountId = expenseAccountId
+            });
+        await scenario.Context.SaveChangesAsync();
+
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
+            scenario.LinkProposalEventId, "MILESTONE-EXACT-LINE", "Repeated-item exact line acceptance",
+            100m, "USD", new DateOnly(2027, 1, 15), Guid.NewGuid(), "milestone-exact-line-propose");
+        await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+            "Review exact PO-line acceptance", "AUTH-MILESTONE-EXACT-LINE",
+            Guid.NewGuid(), "milestone-exact-line-review");
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
+                "EXACT-LINE-ACCEPTANCE-EVIDENCE", Guid.NewGuid(), "milestone-exact-line-certify"));
+        Assert.Contains("exceeds independently accepted quantity", error.Message);
+        Assert.Contains(firstPoLine.Id.ToString(), error.Message);
+    }
 
     [PostgresFact]
     public async Task Accepted_payment_milestone_certifies_only_a_posted_three_way_matched_invoice_with_independent_receipt_acceptance()
@@ -835,6 +1007,19 @@ public sealed class ProcurementChangeOrderIntegrationTests
             "Delivery evidence and AP claim reconciled", "AUTH-MILESTONE-CERT-REVIEW",
             milestoneReviewer, "milestone-cert-review");
 
+        // An acceptance record alone is not enough: certification must retain the
+        // exact GRN movement and its posted inventory journal as the source evidence.
+        var sourceMovementId = receiptLine.InventoryMovementId;
+        receiptLine.InventoryMovementId = null;
+        await scenario.Context.SaveChangesAsync();
+        var brokenGrn = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
+                "PAYMENT-CERTIFICATE-BROKEN-GRN", certifier, "milestone-certify-broken-grn"));
+        Assert.Contains("No independently accepted goods receipt", brokenGrn.Message);
+        receiptLine.InventoryMovementId = sourceMovementId;
+        await scenario.Context.SaveChangesAsync();
+
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
                 new Dictionary<Guid, decimal> { [invoice.Id] = 1m }));
@@ -869,7 +1054,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             apService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id, new DateTime(2027, 1, 20),
                 "EUR", 1m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(),
                 new Dictionary<Guid, decimal> { [invoice.Id] = 1m }));
-        Assert.Contains("currency does not match", currencyMismatch.Message);
+        Assert.Contains("no posted source journal", currencyMismatch.Message, StringComparison.OrdinalIgnoreCase);
         await apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
             new Dictionary<Guid, decimal> { [invoice.Id] = 1m });
         var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
@@ -1060,7 +1245,8 @@ public sealed class ProcurementChangeOrderIntegrationTests
     private static async Task<Scenario> CreateScenarioAsync(
         TestDb db, decimal appropriationAmount, bool createChangeOrderProposal,
         bool addPartialReceipt = false, decimal revisedContractValue = 120m,
-        decimal realisedAmount = 0m, bool reviewContractPoLink = true, bool createAmendment = true, decimal receiptQuantity = 5m)
+        decimal realisedAmount = 0m, bool reviewContractPoLink = true, bool createAmendment = true, decimal receiptQuantity = 5m,
+        string baseCurrency = "USD", string functionalCurrency = "USD")
     {
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
@@ -1097,7 +1283,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             setup.Companies.Add(new Company
             {
                 Id = companyId, TenantId = tenantId, Name = "PO Change Order MDA",
-                BaseCurrency = "USD", FunctionalCurrency = "USD"
+                BaseCurrency = baseCurrency, FunctionalCurrency = functionalCurrency
             });
             await setup.SaveChangesAsync();
         }
@@ -1112,7 +1298,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
         {
             CompanyId = companyId, Code = "5000", Name = "Cost of Sales", Type = GlAccountType.Expense
         };
-        context.GlAccounts.AddRange(assetAccount, cogsAccount);
+        var grniAccount = new GlAccount
+        {
+            CompanyId = companyId, Code = "2105", Name = "Goods received not invoiced", Type = GlAccountType.Liability
+        };
+        context.GlAccounts.AddRange(assetAccount, cogsAccount, grniAccount);
         var item = new InventoryItem
         {
             Id = inventoryItemId, CompanyId = companyId, Sku = "CO-ITEM-01",
@@ -1122,7 +1312,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var vendor = new Vendor
         {
             Id = vendorId, CompanyId = companyId, Code = "CO-VENDOR",
-            Name = "Change Order Vendor", Currency = "USD", IsApproved = true,
+            Name = "Change Order Vendor", Currency = functionalCurrency, IsApproved = true,
             TaxClearanceValidTo = new DateTime(2027, 12, 31),
             RegistrationValidTo = new DateTime(2027, 12, 31)
         };
@@ -1136,7 +1326,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         {
             Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-CHANGE-001",
             IssueDate = new DateTime(2026, 12, 1), Status = PurchaseOrderStatus.Approved,
-            Total = 100m, Currency = "USD", FundCentreId = fundCentreId,
+            Total = 100m, Currency = functionalCurrency, FundCentreId = fundCentreId,
             ApprovedBy = Guid.NewGuid()
         };
         po.Lines.Add(new PurchaseOrderLine
@@ -1192,11 +1382,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
             () => new DateTime(2027, 1, 15, 12, 0, 0, DateTimeKind.Utc), publicSector);
         var originalContractDigest = new string('a', 64);
         var draft = await lifecycle.RecordContractDraftAsync(companyId, tenderId, bidId,
-            "CONTRACT-CO-001", 1, originalContractDigest, 100m, "USD",
+            "CONTRACT-CO-001", 1, originalContractDigest, 100m, functionalCurrency,
             new DateOnly(2026, 12, 2), new DateOnly(2027, 12, 31), 10m,
             contractPreparer, "contract-draft-co-001");
         await lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, draft.Id,
-            "Bank Guarantee", "BG-CO-001", "Test Bank", 10m, "USD",
+            "Bank Guarantee", "BG-CO-001", "Test Bank", 10m, functionalCurrency,
             new DateOnly(2027, 12, 31), "SECURITY-EVIDENCE-CO-001",
             securityVerifier, "security-verify-co-001");
         var issuerVerifier = Guid.NewGuid();
@@ -1237,18 +1427,25 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
         if (addPartialReceipt)
         {
+            var warehouse = new Warehouse { CompanyId = companyId, Code = "CO-WH", Name = "Receipt warehouse" };
+            context.Warehouses.Add(warehouse);
             var receipt = new GoodsReceipt
             {
-                CompanyId = companyId, GrnNo = "GRN-CO-001", PurchaseOrderId = poId,
+                CompanyId = companyId, WarehouseId = warehouse.Id, GrnNo = "GRN-CO-001", PurchaseOrderId = poId,
                 ReceiptDate = new DateTime(2026, 12, 10)
             };
-            receipt.Lines.Add(new GoodsReceiptLine
+            var receiptLine = new GoodsReceiptLine
             {
                 PurchaseOrderLineId = poLineId, InventoryItemId = inventoryItemId,
                 QuantityReceived = receiptQuantity, UnitCost = 10m,
                 CreatedBy = Guid.NewGuid()
-            });
+            };
+            receipt.Lines.Add(receiptLine);
             context.GoodsReceipts.Add(receipt);
+            var movement = AddPostedGrnEvidence(context, companyId, inventoryItemId,
+                receipt.WarehouseId, receipt.ReceiptDate, receipt.GrnNo, receiptQuantity, 10m,
+                assetAccount.Id, grniAccount.Id);
+            receiptLine.InventoryMovementId = movement.Id;
             var line = await context.PurchaseOrderLines.SingleAsync(x => x.Id == poLineId);
             line.QuantityReceived = receiptQuantity;
             po.Status = PurchaseOrderStatus.Partial;

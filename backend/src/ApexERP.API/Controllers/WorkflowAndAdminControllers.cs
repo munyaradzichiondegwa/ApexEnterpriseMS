@@ -299,29 +299,43 @@ namespace ApexERP.API.Controllers
 
         [HttpPut("company")]
         [HasPermission(Permissions.AdminCompanyManage)]
-        public async Task<IActionResult> UpdateCompany([FromBody] Company update)
+        public async Task<IActionResult> UpdateCompany([FromBody] Company update, CancellationToken ct)
         {
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == CompanyId);
-            if (company == null) return NotFound();
             if (string.IsNullOrWhiteSpace(update.Name))
                 return BadRequest(new { error = "A company name is required." });
+            var baseCurrency = JournalValidator.NormaliseCurrency(update.BaseCurrency);
+            var functionalCurrency = JournalValidator.NormaliseCurrency(update.FunctionalCurrency);
+            if (baseCurrency is null || functionalCurrency is null)
+                return BadRequest(new { error = "Base and functional currencies must be three-letter currency codes." });
 
-            // Changing the reporting currency after postings exist would silently re-state every base amount.
-            var currencyChanged = !string.Equals(company.BaseCurrency, update.BaseCurrency, StringComparison.OrdinalIgnoreCase)
-                                  || !string.Equals(company.FunctionalCurrency, update.FunctionalCurrency, StringComparison.OrdinalIgnoreCase);
-            if (currencyChanged && await _db.JournalEntries.AnyAsync(j => j.CompanyId == CompanyId))
-                return BadRequest(new { error = "The base and functional currency cannot be changed once journal entries exist." });
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == CompanyId, token);
+                if (company == null) return NotFound();
 
-            company.Name = update.Name;
-            company.RegistrationNo = update.RegistrationNo;
-            company.VatNo = update.VatNo;
-            company.Address = update.Address;
-            company.Sector = update.Sector;
-            company.LogoUrl = update.LogoUrl;
-            company.BaseCurrency = update.BaseCurrency;
-            company.FunctionalCurrency = update.FunctionalCurrency;
-            await _db.SaveChangesAsync();
-            return Ok(company);
+                // Currency is the IAS 21 measurement basis for posted base amounts. The same
+                // lock is held by posting before it reads company configuration.
+                var currencyChanged = !string.Equals(company.BaseCurrency, baseCurrency, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(company.FunctionalCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase);
+                if (currencyChanged && await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(_db, CompanyId, token))
+                    return BadRequest(new { error = "The base and functional currency cannot be changed once financial source records or journal entries exist." });
+
+                var before = new { company.Name, company.BaseCurrency, company.FunctionalCurrency };
+                company.Name = update.Name.Trim();
+                company.RegistrationNo = update.RegistrationNo;
+                company.VatNo = update.VatNo;
+                company.Address = update.Address;
+                company.Sector = update.Sector;
+                company.LogoUrl = update.LogoUrl;
+                company.BaseCurrency = baseCurrency;
+                company.FunctionalCurrency = functionalCurrency;
+                _audit.Record(CompanyId, UserId, "Company.ConfigurationUpdated", "Organisation",
+                    nameof(Company), company.Id, before,
+                    new { company.Name, company.BaseCurrency, company.FunctionalCurrency });
+                await _db.SaveChangesAsync(token);
+                return Ok(company);
+            }, ct);
         }
     }
 

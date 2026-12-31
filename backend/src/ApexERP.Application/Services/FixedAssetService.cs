@@ -44,6 +44,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("fixed-asset-component-allocation:" +
                     companyId.ToString("N") + ":" + parentAssetId.ToString("N"), token);
                 // Share the asset lifecycle locks with depreciation, revaluation, impairment
@@ -143,6 +144,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("An independent posting user is required.");
             return _db.InTransactionAsync<IReadOnlyList<FixedAssetComponentAllocation>>(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var allocations = await _db.FixedAssetComponentAllocations.Where(x =>
                     x.CompanyId == companyId && x.BatchId == batchId).OrderBy(x => x.ComponentAssetId).ToListAsync(token);
                 if (allocations.Count == 0 || allocations.Any(x => x.Status != "Draft"))
@@ -324,18 +326,21 @@ namespace ApexERP.Application.Services
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
             decimal residualValue, Guid? costCentreId, CancellationToken ct = default,
-            Guid? parentAssetId = null, Guid? acquisitionJournalLineId = null, string? assetTagValue = null)
+            Guid? parentAssetId = null, Guid? acquisitionJournalLineId = null, string? assetTagValue = null,
+            DateTime? availableForUseDate = null)
         {
             if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("An asset number and name are required.");
             if (acquisitionDate == default || acquisitionCost <= 0m || usefulLifeMonths <= 0 ||
-                residualValue < 0m || residualValue > acquisitionCost)
+                residualValue < 0m || residualValue > acquisitionCost ||
+                (availableForUseDate.HasValue && (availableForUseDate.Value == default || availableForUseDate.Value.Date < acquisitionDate.Date)))
                 throw new InvalidOperationException("Asset acquisition date, cost, useful life and residual value are invalid.");
             if (!Enum.IsDefined(typeof(DepreciationMethod), method))
                 throw new InvalidOperationException("A supported depreciation method is required.");
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 // Serialize registration with disposal and component transfers. A parent
                 // must not be disposed while a new active component is being registered.
                 await _db.AcquireTransactionLockAsync($"fixed-assets:number:{companyId:N}:{assetNo.Trim()}", token);
@@ -382,12 +387,21 @@ namespace ApexERP.Application.Services
                     var source = await (from line in _db.JournalLines
                         join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                         where line.Id == sourceId && journal.CompanyId == companyId
-                        select new { line.GlAccountId, line.BaseDebit, line.BaseCredit, journal.Status,
-                            journal.ReversalOfId, journal.EntryDate, JournalId = journal.Id }).SingleOrDefaultAsync(token);
+                        select new { line.GlAccountId, line.Debit, line.Credit, line.Currency, line.ExchangeRate,
+                            line.BaseDebit, line.BaseCredit, line.CostCentreId, line.FundCentreId, line.GrantId, line.ProjectId, line.Narrative, journal.Status, journal.ReversalOfId,
+                            journal.EntryDate, journal.Source, journal.Reference, JournalId = journal.Id })
+                        .SingleOrDefaultAsync(token);
                     if (source == null || source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
-                        source.GlAccountId != category.AssetAccountId || source.BaseCredit != 0m ||
-                        source.BaseDebit != acquisitionCost || source.EntryDate.Date > acquisitionDate.Date)
-                        throw new InvalidOperationException("Acquisition source must be a posted asset-cost debit in this company matching the functional-currency cost and date.");
+                        source.Source is not (JournalSource.AP or JournalSource.Assets) ||
+                        (source.Source == JournalSource.Assets &&
+                            source.Reference != assetNo.Trim() && source.Reference != assetNo.Trim() + "-OPENING") ||
+                        source.GlAccountId != category.AssetAccountId || source.Debit <= 0m ||
+                        source.Credit != 0m || source.BaseCredit != 0m ||
+                        source.BaseDebit != acquisitionCost || string.IsNullOrWhiteSpace(source.Currency) ||
+                        source.ExchangeRate <= 0m || source.EntryDate.Date > acquisitionDate.Date)
+                        throw new InvalidOperationException("Acquisition source must be a posted AP invoice or asset-specific opening journal debit in this company, matching the asset-cost account, functional-currency cost and acquisition date.");
+                    if (source.Source == JournalSource.AP && !await HasApAcquisitionEvidenceAsync(companyId, source.JournalId, source.GlAccountId, source.CostCentreId, source.FundCentreId, source.GrantId, source.ProjectId, source.Narrative, source.Debit, source.Currency, source.ExchangeRate, source.EntryDate, source.Reference, token))
+                        throw new InvalidOperationException("The acquisition debit does not match an exact posted AP invoice line population.");
                     await _db.AcquireTransactionLockAsync($"journal:{source.JournalId:N}", token);
                     if (!await _db.JournalEntries.AnyAsync(j => j.Id == source.JournalId && j.CompanyId == companyId && j.Status == JournalStatus.Posted, token) ||
                         await _db.JournalEntries.AnyAsync(j => j.CompanyId == companyId &&
@@ -405,6 +419,7 @@ namespace ApexERP.Application.Services
                     Name = name.Trim(),
                     CategoryId = categoryId,
                     AcquisitionDate = acquisitionDate,
+                    AvailableForUseDate = availableForUseDate ?? acquisitionDate,
                     AcquisitionCost = acquisitionCost,
                     DepreciationMethod = method,
                     UsefulLifeMonths = usefulLifeMonths,
@@ -424,28 +439,35 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Computes one period's depreciation charge for a single asset without persisting it.
-        /// Straight-line: (Cost - Residual) / UsefulLifeMonths.
-        /// Reducing-balance: NBV * (2 / UsefulLifeMonths) -- double-declining-balance rate, floored at residual.</summary>
-        public decimal CalculateMonthlyDepreciation(FixedAsset asset)
+        /// Straight-line allocates current depreciable carrying amount over remaining useful life;
+        /// reducing-balance applies the double-declining rate to current NBV, floored at residual.</summary>
+        public decimal CalculateMonthlyDepreciation(FixedAsset asset, int depreciationPeriodsElapsed = 0)
         {
-            if (asset.UsefulLifeMonths <= 0)
-                throw new InvalidOperationException($"Asset {asset.AssetNo} has an invalid useful life.");
+            if (asset.UsefulLifeMonths <= 0 || depreciationPeriodsElapsed < 0 ||
+                depreciationPeriodsElapsed >= asset.UsefulLifeMonths && asset.CurrentNbv > asset.ResidualValue)
+                throw new InvalidOperationException($"Asset {asset.AssetNo} has an invalid useful life or elapsed depreciation period count.");
             if (!Enum.IsDefined(typeof(DepreciationMethod), asset.DepreciationMethod))
                 throw new InvalidOperationException($"Asset {asset.AssetNo} has an unsupported depreciation method.");
             if (asset.AcquisitionDate == default || asset.ResidualValue < 0m ||
-                asset.CurrentNbv < 0m || asset.CurrentNbv < asset.ResidualValue)
+                asset.AcquisitionCost < 0m || asset.CurrentNbv < 0m || asset.CurrentNbv < asset.ResidualValue)
                 throw new InvalidOperationException($"Asset {asset.AssetNo} has invalid carrying-value or acquisition data.");
             if (asset.Status != AssetStatus.Active || asset.CurrentNbv <= asset.ResidualValue) return 0m;
 
+            // Under the IAS 16 cost model, straight-line depreciation allocates the
+            // depreciable carrying amount over the remaining useful life. Using original
+            // acquisition cost here ignores subsequent revaluations, impairments and
+            // component transfers, and can materially under/overstate later charges.
+            var remainingLife = asset.UsefulLifeMonths - depreciationPeriodsElapsed;
             decimal charge = asset.DepreciationMethod switch
             {
-                DepreciationMethod.StraightLine => (asset.AcquisitionCost - asset.ResidualValue) / asset.UsefulLifeMonths,
+                DepreciationMethod.StraightLine =>
+                    (asset.CurrentNbv - asset.ResidualValue) / remainingLife,
                 DepreciationMethod.ReducingBalance => asset.CurrentNbv * (2m / asset.UsefulLifeMonths),
                 _ => 0m
             };
 
             var maxAllowable = asset.CurrentNbv - asset.ResidualValue;
-            return Math.Round(Math.Min(charge, maxAllowable), 6);
+            return JournalValidator.Round(Math.Min(charge, maxAllowable));
         }
 
         /// <summary>Runs depreciation for every active asset for the given period and posts one
@@ -457,6 +479,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"fixed-assets:depreciation:{companyId:N}:{periodDate:yyyyMM}", token);
                 if (await _db.DepreciationEntries.AnyAsync(d => d.CompanyId == companyId &&
                     d.PeriodDate.Year == periodDate.Year && d.PeriodDate.Month == periodDate.Month, token))
@@ -470,7 +493,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Company functional currency is not configured.");
                 var assets = await _db.FixedAssets.Include(a => a.Category)
                     .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active &&
-                        a.AcquisitionDate.Date <= periodDate.Date)
+                        (a.AvailableForUseDate ?? a.AcquisitionDate).Date <= periodDate.Date)
                     .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
                 var costCentreIds = assets.Where(a => a.CostCentreId.HasValue)
                     .Select(a => a.CostCentreId!.Value).Distinct().ToList();
@@ -478,6 +501,20 @@ namespace ApexERP.Application.Services
                     c.CompanyId == companyId && costCentreIds.Contains(c.Id), token) != costCentreIds.Count)
                     throw new InvalidOperationException("Every depreciated asset cost centre must remain valid in this company.");
                 var entries = new List<DepreciationEntry>();
+                var assetIds = assets.Select(a => a.Id).ToList();
+                var elapsedDepreciationPeriods = assetIds.Count == 0
+                    ? new Dictionary<Guid, int>()
+                    : await _db.DepreciationEntries
+                        .Where(d => d.CompanyId == companyId && assetIds.Contains(d.FixedAssetId) &&
+                            d.JournalEntryId.HasValue &&
+                            _db.JournalEntries.Any(j => j.Id == d.JournalEntryId.Value &&
+                                j.CompanyId == companyId && j.Source == JournalSource.Assets &&
+                                j.Status == JournalStatus.Posted) &&
+                            !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                reversal.ReversalOfId == d.JournalEntryId.Value))
+                        .GroupBy(d => d.FixedAssetId)
+                        .Select(g => new { AssetId = g.Key, Count = g.Count() })
+                        .ToDictionaryAsync(x => x.AssetId, x => x.Count, token);
 
                 foreach (var group in assets.GroupBy(a => a.CategoryId))
                 {
@@ -492,10 +529,10 @@ namespace ApexERP.Application.Services
                     {
                         await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{asset.Id:N}", token);
                         var latestAssetEventDate = await GetLatestAssetEventDateAsync(
-                            companyId, asset.Id, asset.AcquisitionDate, token);
+                            companyId, asset.Id, asset.AvailableForUseDate ?? asset.AcquisitionDate, token);
                         if (periodDate.Date < latestAssetEventDate.Date)
                             throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
-                        var amount = CalculateMonthlyDepreciation(asset);
+                        var amount = CalculateMonthlyDepreciation(asset, elapsedDepreciationPeriods.GetValueOrDefault(asset.Id));
                         if (amount <= 0m) continue;
                         asset.AccumulatedDepreciation += amount;
                         asset.CurrentNbv -= amount;
@@ -550,6 +587,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
                 var asset = await _db.FixedAssets.Include(a => a.Category)
                     .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, token)
@@ -576,11 +614,39 @@ namespace ApexERP.Application.Services
                     .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
+                var categoryAccounts = await _db.GlAccounts.Where(a =>
+                    a.CompanyId == companyId &&
+                    (a.Id == category.AssetAccountId || a.Id == category.AccumulatedDepreciationAccountId))
+                    .ToDictionaryAsync(a => a.Id, token);
+                if (categoryAccounts.Count != 2 ||
+                    categoryAccounts[category.AssetAccountId].Type != GlAccountType.Asset ||
+                    categoryAccounts[category.AssetAccountId].IsActive == false ||
+                    categoryAccounts[category.AssetAccountId].IsPostable == false ||
+                    categoryAccounts[category.AccumulatedDepreciationAccountId].Type != GlAccountType.Asset ||
+                    categoryAccounts[category.AccumulatedDepreciationAccountId].IsActive == false ||
+                    categoryAccounts[category.AccumulatedDepreciationAccountId].IsPostable == false)
+                    throw new InvalidOperationException("Fixed-asset disposal requires active, postable same-company asset-cost and accumulated-depreciation control accounts.");
                 var gainLoss = proceeds - asset.CurrentNbv;
-                if (proceeds > 0m && !await _db.GlAccounts.AnyAsync(a =>
-                    a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
-                    a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, token))
-                    throw new InvalidOperationException("Disposal proceeds require an active, postable same-company asset account.");
+                BankAccount? proceedsBankAccount = null;
+                if (proceeds > 0m)
+                {
+                    var proceedsAccount = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                        a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
+                        a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, token)
+                        ?? throw new InvalidOperationException("Disposal proceeds require an active, postable same-company asset account.");
+                    if (proceedsAccount.IsBankAccount)
+                    {
+                        var bankRegisters = await _db.BankAccounts.Where(x =>
+                            x.CompanyId == companyId && x.GlAccountId == proceedsAccount.Id)
+                            .OrderBy(x => x.Id).Take(2).ToListAsync(token);
+                        if (bankRegisters.Count != 1)
+                            throw new InvalidOperationException("Cash proceeds from an asset disposal require exactly one registered bank account mapped to the selected bank GL account.");
+                        proceedsBankAccount = bankRegisters[0];
+                        if (!string.Equals(proceedsAccount.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(proceedsBankAccount.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("Asset disposal bank proceeds must use the company functional currency in both the GL and bank register.");
+                    }
+                }
                 if (gainLoss != 0m)
                 {
                     var expectedType = gainLoss > 0m ? GlAccountType.Income : GlAccountType.Expense;
@@ -591,10 +657,13 @@ namespace ApexERP.Application.Services
 
                 var glLines = new List<GlLineRequest>
                 {
-                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation"),
-                    new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, asset.CostCentreId, "Disposal proceeds"),
-                    new(category.AssetAccountId, 0, asset.CurrentNbv + asset.AccumulatedDepreciation, functionalCurrency, 1m, asset.CostCentreId, "Remove gross carrying amount")
+                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation")
                 };
+                if (proceeds > 0m)
+                    glLines.Add(new GlLineRequest(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m,
+                        asset.CostCentreId, "Disposal proceeds"));
+                glLines.Add(new GlLineRequest(category.AssetAccountId, 0, asset.CurrentNbv + asset.AccumulatedDepreciation,
+                    functionalCurrency, 1m, asset.CostCentreId, "Remove gross carrying amount"));
 
                 if (gainLoss > 0m)
                     glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, functionalCurrency, 1m, asset.CostCentreId, "Gain on disposal"));
@@ -603,6 +672,21 @@ namespace ApexERP.Application.Services
 
                 var disposalJournal = await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
                     $"Disposal of {asset.AssetNo}", asset.AssetNo, glLines, token);
+                if (proceedsBankAccount != null)
+                {
+                    _db.BankTransactions.Add(new BankTransaction
+                    {
+                        CompanyId = companyId,
+                        BankAccountId = proceedsBankAccount.Id,
+                        TransactionDate = disposalDate.Date,
+                        Description = $"Fixed asset disposal proceeds {asset.AssetNo}",
+                        Debit = 0m,
+                        Credit = proceeds,
+                        Reference = asset.AssetNo,
+                        IsReconciled = false,
+                        JournalEntryId = disposalJournal.Id
+                    });
+                }
 
                 asset.Status = AssetStatus.Disposed;
                 asset.DisposalJournalEntryId = disposalJournal.Id;
@@ -628,6 +712,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
                 var asset = await _db.FixedAssets.Include(a => a.Category)
                     .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, token)
@@ -669,6 +754,16 @@ namespace ApexERP.Application.Services
                         .ToListAsync(token);
                     if (historicalJournals.Count != historicalJournalIds.Count)
                         throw new InvalidOperationException("A historical asset revaluation references a missing or inaccessible journal.");
+                    // Revaluation reserve and prior P&L loss are reconstructed from immutable
+                    // posted evidence only. A Draft/Pending, wrong-source, wrong-asset or
+                    // reversed journal must never influence the next measurement.
+                    if (historicalJournals.Any(x => x.Status != JournalStatus.Posted ||
+                        x.Source != JournalSource.Assets || x.Reference != asset.AssetNo ||
+                        x.ReversalOfId.HasValue))
+                        throw new InvalidOperationException("Historical asset revaluation evidence must reference posted, asset-specific, unreversed Assets journals.");
+                    if (await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                        x.ReversalOfId.HasValue && historicalJournalIds.Contains(x.ReversalOfId.Value), token))
+                        throw new InvalidOperationException("A historical asset revaluation journal has a direct reversal; reconcile or correct the revaluation history before posting another revaluation.");
                     var accountTypes = await _db.GlAccounts.Where(x => x.CompanyId == companyId &&
                         (x.Type == GlAccountType.Expense || x.Type == GlAccountType.Equity))
                         .Select(x => new { x.Id, x.Type }).ToListAsync(token);
@@ -789,6 +884,14 @@ namespace ApexERP.Application.Services
         public async Task<FixedAssetLifecycleReconciliation> GetLifecycleReconciliationAsync(
             Guid companyId, CancellationToken ct = default)
         {
+            if (companyId == Guid.Empty || _db.CurrentCompanyId != companyId)
+                throw new UnauthorizedAccessException("Fixed-asset reconciliation requires an authenticated legal-company context matching the requested company.");
+            var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                .Where(x => x.Id == companyId && x.TenantId == _db.CurrentTenantId)
+                .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct);
+            if (string.IsNullOrWhiteSpace(functionalCurrency))
+                throw new InvalidOperationException("Company functional currency is not configured for fixed-asset reconciliation.");
+
             var assets = await _db.FixedAssets.Where(x => x.CompanyId == companyId)
                 .OrderBy(x => x.AssetNo).ToListAsync(ct);
             var assetIds = assets.Select(x => x.Id).ToArray();
@@ -797,7 +900,8 @@ namespace ApexERP.Application.Services
                 .Select(x => new { x.FixedAssetId, x.PeriodDate, x.Amount, x.JournalEntryId }).ToListAsync(ct);
             var revaluations = await _db.AssetRevaluations.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
-                .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId }).ToListAsync(ct);
+                .Select(x => new { x.FixedAssetId, x.RevaluationDate, x.JournalEntryId,
+                    x.NbvBeforeRevaluation, x.FairValue, x.SurplusAmount }).ToListAsync(ct);
             var impairments = await _db.ImpairmentAssessments.Where(x =>
                 x.CompanyId == companyId && assetIds.Contains(x.FixedAssetId))
                 .Select(x => new { x.Id, x.FixedAssetId, x.AssessmentDate, x.JournalEntryId,
@@ -814,11 +918,14 @@ namespace ApexERP.Application.Services
                 .Concat(allocations.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Concat(assets.Where(x => x.DisposalJournalEntryId.HasValue).Select(x => x.DisposalJournalEntryId!.Value))
                 .Distinct().ToArray();
-            var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+            var journals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines).Where(x =>
                 x.CompanyId == companyId && journalIds.Contains(x.Id)).ToListAsync(ct);
-            var reversedLifecycleJournalIds = (await _db.JournalEntries.Where(x =>
-                x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
-                x.ReversalOfId.HasValue && journalIds.Contains(x.ReversalOfId.Value))
+            // Any direct reversal sibling makes a lifecycle source non-active. Do not
+            // ignore Draft/Pending siblings: the ledger, subledger and close evidence
+            // paths all require zero siblings for a Posted original.
+            var reversedLifecycleJournalIds = (await _db.JournalEntries.AsNoTracking().Where(x =>
+                x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                journalIds.Contains(x.ReversalOfId.Value))
                 .Select(x => x.ReversalOfId!.Value).ToListAsync(ct)).ToHashSet();
             var journalById = journals.ToDictionary(x => x.Id);
             var assetById = assets.ToDictionary(x => x.Id);
@@ -827,8 +934,10 @@ namespace ApexERP.Application.Services
             var acquisitionSources = await (from line in _db.JournalLines
                 join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                 where acquisitionLineIds.Contains(line.Id) && journal.CompanyId == companyId
-                select new { line.Id, line.GlAccountId, line.BaseDebit, line.BaseCredit,
-                    journal.Status, journal.ReversalOfId, journal.EntryDate, journal.Source, journal.Reference, JournalId = journal.Id })
+                select new { line.Id, line.GlAccountId, line.Debit, line.Credit, line.Currency,
+                    line.ExchangeRate, line.BaseDebit, line.BaseCredit, line.CostCentreId, line.FundCentreId, line.GrantId, line.ProjectId, line.Narrative, journal.Status,
+                    journal.ReversalOfId, journal.EntryDate, journal.Source, journal.Reference,
+                    JournalId = journal.Id })
                 .ToDictionaryAsync(x => x.Id, ct);
             var acquisitionJournalIds = acquisitionSources.Values.Select(x => x.JournalId).ToArray();
             var reversedAcquisitions = await _db.JournalEntries.Where(x => x.CompanyId == companyId &&
@@ -872,6 +981,9 @@ namespace ApexERP.Application.Services
                         (source.Reference == asset.AssetNo + "-OPENING" ||
                             (source.Reference == asset.AssetNo &&
                                 source.EntryDate.Date > asset.AcquisitionDate.Date));
+                    var isValidAcquisitionSource = hasSource &&
+                        (source!.Source == JournalSource.AP || isOpeningSource ||
+                            (source.Source == JournalSource.Assets && source.Reference == asset.AssetNo));
                     var expectedOpeningRevaluationSurplus = 0m;
                     if (isOpeningSource)
                     {
@@ -901,15 +1013,18 @@ namespace ApexERP.Application.Services
                             transferredComponentSurplus - receivedComponentSurplus -
                             postOpeningRevaluationMovement - postOpeningImpairmentSurplusMovement;
                     }
-                    if (!hasSource || category == null || source!.GlAccountId != category.AssetAccountId ||
+                    var apEvidenceComplete = !hasSource || source!.Source != JournalSource.AP ||
+                        await HasApAcquisitionEvidenceAsync(companyId, source.JournalId, source.GlAccountId, source.CostCentreId, source.FundCentreId, source.GrantId, source.ProjectId, source.Narrative, source.Debit, source.Currency, source.ExchangeRate, source.EntryDate, source.Reference, ct);
+                    if (!hasSource || category == null || !isValidAcquisitionSource || !apEvidenceComplete ||
+                        source!.GlAccountId != category.AssetAccountId ||
                         source.Status != JournalStatus.Posted || source.ReversalOfId != null ||
+                        source.Debit <= 0m || source.Credit != 0m ||
+                        string.IsNullOrWhiteSpace(source.Currency) || source.ExchangeRate <= 0m ||
                         source.BaseCredit != 0m ||
                         (source.BaseDebit != expectedHistoricalAcquisitionCost &&
                             (!isOpeningSource || source.BaseDebit !=
                                 expectedHistoricalAcquisitionCost + expectedOpeningRevaluationSurplus)) ||
-                        (source.EntryDate.Date > asset.AcquisitionDate.Date &&
-                            !(source.Source == JournalSource.Assets &&
-                                (source.Reference == asset.AssetNo || source.Reference == asset.AssetNo + "-OPENING"))) ||
+                        (!isOpeningSource && source.EntryDate.Date > asset.AcquisitionDate.Date) ||
                         reversedAcquisitions.Contains(source.JournalId))
                     {
                         journalEvidenceComplete = false;
@@ -933,11 +1048,151 @@ namespace ApexERP.Application.Services
                     }
                 }
                 foreach (var entry in assetDepreciation)
+                {
                     if (!JournalIsPosted(entry.JournalEntryId))
-                    { journalEvidenceComplete = false; exceptions.Add("Depreciation entry is missing a posted, unreversed journal."); }
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Depreciation entry is missing a posted, unreversed journal.");
+                        continue;
+                    }
+
+                    var depreciationJournal = journalById[entry.JournalEntryId!.Value];
+                    var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    var linkedEntries = depreciation.Where(x =>
+                        x.JournalEntryId == entry.JournalEntryId).ToList();
+                    var linkedAssets = linkedEntries.Where(x => assetById.ContainsKey(x.FixedAssetId))
+                        .Select(x => assetById[x.FixedAssetId]).ToList();
+                    var expectedReference = category == null ? string.Empty :
+                        $"DEPR-{entry.PeriodDate:yyyyMM}-{category.Id.ToString()[..8]}";
+                    // Guid.Empty represents the null cost-centre group because
+                    // Dictionary<TKey, TValue> cannot accept a nullable key with no value.
+                    var expectedByCostCentre = linkedEntries
+                        .Where(x => assetById.ContainsKey(x.FixedAssetId))
+                        .GroupBy(x => assetById[x.FixedAssetId].CostCentreId ?? Guid.Empty)
+                        .ToDictionary(x => x.Key, x => x.Sum(y => y.Amount));
+                    var journalPeriodMatches = await _db.AccountingPeriods.AnyAsync(x =>
+                        x.CompanyId == companyId && x.Id == depreciationJournal.PeriodId &&
+                        x.StartDate.Date <= entry.PeriodDate.Date && x.EndDate.Date >= entry.PeriodDate.Date, ct);
+                    var exactLines = category != null && journalPeriodMatches && linkedEntries.Count > 0 &&
+                        linkedAssets.Count == linkedEntries.Count &&
+                        linkedAssets.All(x => x.CategoryId == category.Id) &&
+                        linkedEntries.All(x => x.PeriodDate.Year == entry.PeriodDate.Year &&
+                            x.PeriodDate.Month == entry.PeriodDate.Month) &&
+                        depreciationJournal.Source == JournalSource.Assets &&
+                        depreciationJournal.Reference == expectedReference &&
+                        depreciationJournal.EntryDate.Date == entry.PeriodDate.Date &&
+                        depreciationJournal.Lines.Count == expectedByCostCentre.Count * 2;
+
+                    if (exactLines)
+                    {
+                        foreach (var (costCentreKey, amount) in expectedByCostCentre)
+                        {
+                            var costCentreId = costCentreKey == Guid.Empty ? (Guid?)null : costCentreKey;
+                            var expenseLines = depreciationJournal.Lines.Where(x =>
+                                x.GlAccountId == category!.DepreciationExpenseAccountId &&
+                                x.CostCentreId == costCentreId).ToList();
+                            var accumulatedLines = depreciationJournal.Lines.Where(x =>
+                                x.GlAccountId == category!.AccumulatedDepreciationAccountId &&
+                                x.CostCentreId == costCentreId).ToList();
+                            if (expenseLines.Count != 1 || accumulatedLines.Count != 1 ||
+                                expenseLines[0].Debit != amount || expenseLines[0].Credit != 0m ||
+                                expenseLines[0].BaseDebit != amount || expenseLines[0].BaseCredit != 0m ||
+                                expenseLines[0].Currency != functionalCurrency || expenseLines[0].ExchangeRate != 1m ||
+                                accumulatedLines[0].Debit != 0m || accumulatedLines[0].Credit != amount ||
+                                accumulatedLines[0].BaseDebit != 0m || accumulatedLines[0].BaseCredit != amount ||
+                                accumulatedLines[0].Currency != functionalCurrency || accumulatedLines[0].ExchangeRate != 1m)
+                            {
+                                exactLines = false;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!exactLines)
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Depreciation journal does not reconcile to the exact expense and accumulated-depreciation lines by cost centre.");
+                    }
+                }
                 foreach (var entry in assetRevaluations)
-                    if (!JournalIsPosted(entry.JournalEntryId))
-                    { journalEvidenceComplete = false; exceptions.Add("Posted revaluation is missing a posted, unreversed journal."); }
+                {
+                    var revaluationJournal = journalById.GetValueOrDefault(entry.JournalEntryId ?? Guid.Empty);
+                    var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == asset.CategoryId, ct);
+                    var movement = entry.FairValue - entry.NbvBeforeRevaluation;
+                    var revaluationLines = revaluationJournal?.Lines.ToList() ?? new List<JournalLine>();
+                    var assetLines = category == null ? new List<JournalLine>() : revaluationLines
+                        .Where(x => x.GlAccountId == category.AssetAccountId).ToList();
+                    var reserveLines = category?.RevaluationSurplusEquityAccountId is Guid reserveId
+                        ? revaluationLines.Where(x => x.GlAccountId == reserveId).ToList()
+                        : new List<JournalLine>();
+                    var expenseLines = revaluationLines.Where(x => x.GlAccountId != category?.AssetAccountId &&
+                        x.GlAccountId != category?.RevaluationSurplusEquityAccountId).ToList();
+                    var configuredLossAccount = await _db.CompanySettings.Where(x =>
+                        x.CompanyId == companyId && x.Key == "fixed-assets.revaluationLossAccountId")
+                        .Select(x => x.Value).FirstOrDefaultAsync(ct);
+                    var configuredLossAccountId = Guid.TryParse(configuredLossAccount, out var parsedLossAccountId)
+                        ? parsedLossAccountId : Guid.Empty;
+                    var periodMatches = revaluationJournal != null &&
+                        await _db.AccountingPeriods.AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == revaluationJournal.PeriodId &&
+                            x.StartDate.Date <= entry.RevaluationDate.Date &&
+                            x.EndDate.Date >= entry.RevaluationDate.Date, ct);
+                    var permittedAccounts = category == null
+                        ? new HashSet<Guid>()
+                        : new HashSet<Guid> { category.AssetAccountId }
+                            .Concat(category.RevaluationSurplusEquityAccountId.HasValue
+                                ? new[] { category.RevaluationSurplusEquityAccountId.Value } : Array.Empty<Guid>())
+                            .Concat(configuredLossAccountId != Guid.Empty
+                                ? new[] { configuredLossAccountId } : Array.Empty<Guid>()).ToHashSet();
+                    var exactAssetMovement = movement > 0m
+                        ? assetLines.Count == 1 && assetLines[0].Debit == movement &&
+                            assetLines[0].Credit == 0m && assetLines[0].BaseDebit == movement &&
+                            assetLines[0].BaseCredit == 0m
+                        : movement < 0m
+                            ? assetLines.Count == 1 && assetLines[0].Debit == 0m &&
+                                assetLines[0].Credit == -movement && assetLines[0].BaseDebit == 0m &&
+                                assetLines[0].BaseCredit == -movement
+                            : assetLines.Count == 0;
+                    var reserveAccountValid = reserveLines.Count == 0 ||
+                        (category?.RevaluationSurplusEquityAccountId is Guid configuredReserveId &&
+                            await _db.GlAccounts.AnyAsync(x => x.Id == configuredReserveId &&
+                                x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                                x.Type == GlAccountType.Equity, ct));
+                    var expenseAccountValid = expenseLines.Count == 0 ||
+                        (expenseLines.Count == 1 && expenseLines[0].GlAccountId == configuredLossAccountId &&
+                            await _db.GlAccounts.AnyAsync(x => x.Id == configuredLossAccountId &&
+                                x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                                x.Type == GlAccountType.Expense, ct));
+                    var nonAssetMovement = revaluationLines
+                        .Where(x => x.GlAccountId != category?.AssetAccountId)
+                        .Sum(x => x.BaseCredit - x.BaseDebit);
+                    var exactRevaluationJournal = entry.JournalEntryId.HasValue
+                        ? JournalIsPosted(entry.JournalEntryId) && revaluationJournal != null &&
+                            revaluationJournal.Source == JournalSource.Assets &&
+                            revaluationJournal.Reference == asset.AssetNo &&
+                            revaluationJournal.EntryDate.Date == entry.RevaluationDate.Date &&
+                            periodMatches && exactAssetMovement && entry.SurplusAmount == movement &&
+                            entry.NbvBeforeRevaluation >= 0m && entry.FairValue >= 0m &&
+                            reserveLines.Count <= 1 && reserveAccountValid &&
+                            expenseAccountValid && nonAssetMovement == movement &&
+                            revaluationLines.Count <= 3 &&
+                            revaluationLines.All(x => permittedAccounts.Contains(x.GlAccountId) &&
+                                x.Currency.Equals(functionalCurrency, StringComparison.OrdinalIgnoreCase) &&
+                                Math.Abs(x.ExchangeRate - 1m) <= 0.0000001m &&
+                                x.BaseDebit == x.Debit && x.BaseCredit == x.Credit &&
+                                x.Debit >= 0m && x.Credit >= 0m &&
+                                !(x.Debit > 0m && x.Credit > 0m) &&
+                                x.CostCentreId == asset.CostCentreId) &&
+                            revaluationLines.Sum(x => x.BaseDebit) == revaluationLines.Sum(x => x.BaseCredit)
+                        : movement == 0m && entry.SurplusAmount == 0m;
+                    if (!exactRevaluationJournal)
+                    {
+                        journalEvidenceComplete = false;
+                        exceptions.Add("Revaluation does not reconcile to its exact asset-cost movement, configured reserve/profit-or-loss accounts, functional currency, posting date and accounting period.");
+                    }
+                }
                 foreach (var entry in assetImpairments.Where(x => x.Status == "Posted"))
                 {
                     if (entry.ImpairmentLoss <= 0m)
@@ -1023,20 +1278,35 @@ namespace ApexERP.Application.Services
                     .Concat(assets.Where(x => x.ParentAssetId == asset.Id && x.DisposalDate.HasValue)
                         .Select(x => x.DisposalDate!.Value))
                     .ToList();
+                var availableForUseDate = (asset.AvailableForUseDate ?? asset.AcquisitionDate).Date;
+                var depreciationBeforeAvailableForUse = assetDepreciation.Any(x =>
+                    x.PeriodDate.Date < availableForUseDate);
                 var chronologyValid = eventDates.All(x => x.Date >= asset.AcquisitionDate.Date) &&
-                    (!asset.DisposalDate.HasValue || eventDates.All(x => x.Date <= asset.DisposalDate.Value.Date));
+                    (!asset.DisposalDate.HasValue || eventDates.All(x => x.Date <= asset.DisposalDate.Value.Date)) &&
+                    !depreciationBeforeAvailableForUse;
                 if (!chronologyValid)
                     exceptions.Add("A posted asset event falls outside the acquisition-to-disposal date window.");
+                if (depreciationBeforeAvailableForUse)
+                {
+                    journalEvidenceComplete = false;
+                    exceptions.Add("Depreciation was posted before the asset was available for use under IAS 16.");
+                }
 
                 var disposalEvidenceComplete = false;
                 if (asset.Status == AssetStatus.Disposed)
                 {
                     var disposalJournal = journalById.GetValueOrDefault(asset.DisposalJournalEntryId ?? Guid.Empty);
+                    var disposalPeriodMatches = disposalJournal != null &&
+                        await _db.AccountingPeriods.AnyAsync(x =>
+                            x.CompanyId == companyId && x.Id == disposalJournal.PeriodId &&
+                            x.StartDate.Date <= asset.DisposalDate!.Value.Date &&
+                            x.EndDate.Date >= asset.DisposalDate.Value.Date, ct);
                     disposalEvidenceComplete = asset.DisposalDate.HasValue &&
                         asset.DisposalDate.Value.Date >= asset.AcquisitionDate.Date &&
                         asset.DisposalProceeds.HasValue && JournalIsPosted(asset.DisposalJournalEntryId) &&
                         disposalJournal != null && disposalJournal.EntryDate.Date == asset.DisposalDate.Value.Date &&
-                        disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo;
+                        disposalJournal.Source == JournalSource.Assets && disposalJournal.Reference == asset.AssetNo &&
+                        !disposalJournal.ReversalOfId.HasValue && disposalPeriodMatches;
                     if (disposalEvidenceComplete && disposalJournal != null)
                     {
                         var category = await _db.AssetCategories.SingleOrDefaultAsync(x =>
@@ -1054,7 +1324,7 @@ namespace ApexERP.Application.Services
                         var proceedsLines = lines.Where(x => x.GlAccountId != category?.AssetAccountId &&
                             x.GlAccountId != category?.AccumulatedDepreciationAccountId &&
                             accountTypes.TryGetValue(x.GlAccountId, out var type) && type == GlAccountType.Asset &&
-                            x.BaseDebit >= 0m && x.BaseCredit == 0m).ToList();
+                            x.BaseDebit > 0m && x.BaseCredit == 0m).ToList();
                         var gainLossLines = lines.Where(x => x.GlAccountId != category?.AssetAccountId &&
                             x.GlAccountId != category?.AccumulatedDepreciationAccountId &&
                             accountTypes.TryGetValue(x.GlAccountId, out var type) &&
@@ -1114,7 +1384,7 @@ namespace ApexERP.Application.Services
                                     gainLossLines[0].BaseCredit == 0m && accountTypes[gainLossLines[0].GlAccountId] == GlAccountType.Expense
                                 : gainLossLines.Count == 0;
                         var proceedsMatch = asset.DisposalProceeds == 0m
-                            ? proceedsLines.Count <= 1 && proceedsLines.All(x => x.BaseDebit == 0m)
+                            ? proceedsLines.Count == 0
                             : proceedsLines.Count == 1 && proceedsLines[0].BaseDebit == asset.DisposalProceeds &&
                                 proceedsLines[0].BaseCredit == 0m;
                         var onlyExpectedAccounts = category != null && lines.All(x =>
@@ -1122,8 +1392,16 @@ namespace ApexERP.Application.Services
                             x.GlAccountId == category.AccumulatedDepreciationAccountId ||
                             proceedsLines.Any(p => p.GlAccountId == x.GlAccountId) ||
                             gainLossLines.Any(g => g.GlAccountId == x.GlAccountId));
+                        var disposalLinesUseFunctionalCurrency = lines.All(x =>
+                            string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) &&
+                            Math.Abs(x.ExchangeRate - 1m) <= 0.0000001m &&
+                            x.BaseDebit == x.Debit && x.BaseCredit == x.Credit &&
+                            x.Debit >= 0m && x.Credit >= 0m &&
+                            !(x.Debit > 0m && x.Credit > 0m) &&
+                            x.CostCentreId == asset.CostCentreId);
                         disposalEvidenceComplete = journalEvidenceComplete &&
                             acquisitionSourceEvidenceComplete && category != null &&
+                            disposalLinesUseFunctionalCurrency &&
                             assetCredits.Count == 1 && accumulatedDebits.Count == 1 &&
                             proceedsMatch && expectedGainLossLine && onlyExpectedAccounts &&
                             lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
@@ -1258,6 +1536,26 @@ namespace ApexERP.Application.Services
                     latestComponentAllocationDate, latestComponentDisposalDate }
                 .Where(x => x.HasValue).Select(x => x!.Value)
                 .DefaultIfEmpty(acquisitionDate).Max();
+        }
+
+        private async Task<bool> HasApAcquisitionEvidenceAsync(Guid companyId, Guid journalId, Guid accountId,
+            Guid? costCentreId, Guid? fundCentreId, Guid? grantId, Guid? projectId, string? narrative,
+            decimal debit, string currency, decimal rate, DateTime entryDate, string? reference, CancellationToken ct)
+        {
+            // PO-matched invoices clear GRNI rather than debit the asset account directly.
+            if (narrative != "Purchase expense/asset") return false;
+            var invoices = await _db.ApInvoices.AsNoTracking().Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.JournalEntryId == journalId).ToListAsync(ct);
+            if (invoices.Count != 1) return false;
+            var invoice = invoices[0];
+            if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid) ||
+                invoice.PurchaseOrderId.HasValue || invoice.ReversalJournalEntryId.HasValue ||
+                invoice.InvoiceNo != reference || invoice.InvoiceDate.Date != entryDate.Date ||
+                invoice.Currency != currency || invoice.ExchangeRate != rate ||
+                invoice.FundCentreId != fundCentreId || invoice.GrantId != grantId || invoice.ProjectId != projectId)
+                return false;
+            var lines = invoice.Lines.Where(x => x.GlAccountId == accountId && x.CostCentreId == costCentreId).ToList();
+            return lines.Count > 0 && lines.Sum(x => x.LineSubtotal) == debit;
         }
 
     }

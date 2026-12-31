@@ -52,6 +52,18 @@ namespace ApexERP.Infrastructure.Data
         }
 
         /// <summary>
+        /// Serialises company currency/fiscal-year configuration with every operation that reads those
+        /// settings to create or post ledger entries. Call only inside the operation's transaction.
+        /// </summary>
+        public static Task AcquireCompanyAccountingConfigurationLockAsync(
+            this DbContext db, Guid companyId, CancellationToken ct = default)
+        {
+            if (companyId == Guid.Empty)
+                throw new ArgumentException("A company is required for accounting-configuration locking.", nameof(companyId));
+            return db.AcquireTransactionLockAsync($"company-accounting-config:{companyId:N}", ct);
+        }
+
+        /// <summary>
         /// Like <see cref="AcquireTransactionLockAsync"/> but never throws: it takes the lock when a PostgreSQL
         /// transaction is open (every mutating API request has one) and otherwise does nothing. Used for
         /// document-number generators, which are only ever called while handling a request.

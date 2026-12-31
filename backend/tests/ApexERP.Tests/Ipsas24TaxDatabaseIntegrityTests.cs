@@ -307,7 +307,7 @@ public sealed class Ipsas24TaxDatabaseIntegrityTests
             journalContext.GlAccounts.AddRange(cash, revenue);
             await journalContext.SaveChangesAsync();
 
-            await Gl(journalContext).PostAsync(
+            var legacyJournal = await Gl(journalContext).PostAsync(
                 journalCompany,
                 InvoiceDate,
                 JournalSource.Manual,
@@ -315,9 +315,20 @@ public sealed class Ipsas24TaxDatabaseIntegrityTests
                 null,
                 new[]
                 {
-                    new GlLineRequest(cash.Id, 100m, 0m, "USD", 1m, TaxCodeId: taxCodeId),
+                    new GlLineRequest(cash.Id, 100m, 0m, "USD", 1m),
                     new GlLineRequest(revenue.Id, 0m, 100m, "USD", 1m)
                 });
+            // Simulate a pre-control legacy row directly: the current GL posting
+            // boundary correctly rejects cross-company tax codes before they can be
+            // introduced through the application service.
+            await db.ExecuteDatabaseAsync($"""
+                ALTER TABLE public."JournalLines" DISABLE TRIGGER USER;
+                UPDATE public."JournalLines"
+                SET "TaxCodeId" = '{taxCodeId}'
+                WHERE "JournalEntryId" = '{legacyJournal.Id}'
+                  AND "GlAccountId" = '{cash.Id}';
+                ALTER TABLE public."JournalLines" ENABLE TRIGGER USER;
+                """);
         }
 
         Assert.Equal(1L, await ScalarAsync(db, $"""

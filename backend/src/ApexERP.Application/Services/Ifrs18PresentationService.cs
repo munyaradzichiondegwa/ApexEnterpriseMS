@@ -44,7 +44,17 @@ public sealed record Ifrs18BusinessActivityProfileRecord(
     Guid PreparedBy,
     DateTime PreparedAt,
     Guid? ApprovedBy,
-    DateTime? ApprovedAt);
+    DateTime? ApprovedAt,
+    string? InterestPaidCashFlowCategory = null,
+    string? InterestReceivedCashFlowCategory = null,
+    string? DividendsReceivedCashFlowCategory = null);
+
+public sealed record Ias7CashFlowPolicyRecord(
+    Guid Id, string InterestPaidCategory, string InterestReceivedCategory,
+    string DividendsReceivedCategory, string DividendsPaidCategory,
+    DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale,
+    IReadOnlyList<string> EvidenceReferences, string Status, Guid PreparedBy,
+    DateTime PreparedAt, Guid? ApprovedBy, DateTime? ApprovedAt);
 
 public sealed record Ifrs18PresentationLine(string Category, decimal Amount);
 public sealed record Ifrs18AccountPresentationLine(
@@ -112,6 +122,7 @@ public sealed class Ifrs18PresentationService
     private const string SettingsKey = "reporting.ifrs18.presentation-account-mappings.v2";
     private const string LegacySettingsKey = "reporting.ifrs18.presentation-account-mappings.v1";
     private const string BusinessActivitySettingsKey = "reporting.ifrs18.business-activities.v1";
+    private const string Ias7CashFlowPolicySettingsKey = "reporting.ias7.cash-flow-policies.v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ApexErpDbContext _db;
     private readonly AuditService _audit;
@@ -130,13 +141,89 @@ public sealed class Ifrs18PresentationService
         return await ReadBusinessActivityProfiles(companyId, ct);
     }
 
+    /// <summary>Returns the company's draft and approved effective-dated IAS 7 cash-flow policies.</summary>
+    public async Task<IReadOnlyList<Ias7CashFlowPolicyRecord>> GetIas7CashFlowPoliciesAsync(Guid companyId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty) throw new InvalidOperationException("A company is required.");
+        return await ReadIas7CashFlowPolicies(companyId, ct);
+    }
+
+    public async Task<Ias7CashFlowPolicyRecord> CreateIas7CashFlowPolicyDraftAsync(
+        Guid companyId, Guid actorId, string interestPaidCategory, string interestReceivedCategory,
+        string dividendsReceivedCategory, string dividendsPaidCategory, DateTime effectiveFrom,
+        DateTime? effectiveTo, string rationale, IReadOnlyList<string>? evidenceReferences,
+        CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || actorId == Guid.Empty)
+            throw new InvalidOperationException("A company and preparer are required.");
+        if (effectiveFrom == default || (effectiveTo.HasValue && effectiveTo.Value.Date < effectiveFrom.Date))
+            throw new InvalidOperationException("A valid effective-from date and optional effective-to date are required.");
+        if (string.IsNullOrWhiteSpace(rationale) || rationale.Trim().Length < 10 || rationale.Trim().Length > 2000)
+            throw new InvalidOperationException("Provide an IAS 7 cash-flow policy rationale of 10 to 2,000 characters.");
+        var evidence = NormalizeEvidence(evidenceReferences);
+        if (evidence.Count == 0 || evidence.Count > 20 || evidence.Any(x => x.Length > 250))
+            throw new InvalidOperationException("Provide between 1 and 20 IAS 7 policy evidence references, each no longer than 250 characters.");
+        var interestPaid = NormalizeIas7PolicyCategory(interestPaidCategory, "Operating", "Financing");
+        var interestReceived = NormalizeIas7PolicyCategory(interestReceivedCategory, "Operating", "Investing");
+        var dividendsReceived = NormalizeIas7PolicyCategory(dividendsReceivedCategory, "Operating", "Investing");
+        var dividendsPaid = NormalizeIas7PolicyCategory(dividendsPaidCategory, "Operating", "Financing");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ias7-cash-flow-policy:{companyId:N}", token);
+            if (!await _db.Companies.AnyAsync(x => x.Id == companyId, token))
+                throw new InvalidOperationException("Company not found in the selected tenant context.");
+            var records = await ReadIas7CashFlowPolicies(companyId, token);
+            if (records.Any(x => x.Status is "Draft" or "Approved" &&
+                DatesOverlap(effectiveFrom, effectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("An existing IAS 7 cash-flow policy draft or approved policy overlaps the proposed effective period.");
+            var created = new Ias7CashFlowPolicyRecord(Guid.NewGuid(), interestPaid, interestReceived,
+                dividendsReceived, dividendsPaid, effectiveFrom.Date, effectiveTo?.Date, rationale.Trim(),
+                evidence, "Draft", actorId, DateTime.UtcNow, null, null);
+            records.Add(created);
+            await SaveIas7CashFlowPolicies(companyId, actorId, records, "Reporting.IAS7.CashFlowPolicy.DraftCreated",
+                new { created.Id, created.InterestPaidCategory, created.InterestReceivedCategory,
+                    created.DividendsReceivedCategory, created.DividendsPaidCategory, created.EffectiveFrom,
+                    created.EffectiveTo, created.Rationale, created.EvidenceReferences });
+            return created;
+        }, ct);
+    }
+
+    public async Task<Ias7CashFlowPolicyRecord> ApproveIas7CashFlowPolicyDraftAsync(
+        Guid companyId, Guid policyId, Guid approverId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || policyId == Guid.Empty || approverId == Guid.Empty)
+            throw new InvalidOperationException("A company, policy and approver are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ias7-cash-flow-policy:{companyId:N}", token);
+            var records = await ReadIas7CashFlowPolicies(companyId, token);
+            var index = records.FindIndex(x => x.Id == policyId);
+            if (index < 0) throw new InvalidOperationException("IAS 7 cash-flow policy draft not found in the selected company.");
+            var draft = records[index];
+            if (draft.Status != "Draft") throw new InvalidOperationException("Only a draft IAS 7 cash-flow policy can be approved.");
+            if (draft.PreparedBy == approverId) throw new InvalidOperationException("The IAS 7 policy preparer cannot approve their own policy.");
+            if (records.Any(x => x.Id != policyId && x.Status == "Approved" &&
+                DatesOverlap(draft.EffectiveFrom, draft.EffectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("The proposed approval overlaps another approved IAS 7 cash-flow policy.");
+            var approved = draft with { Status = "Approved", ApprovedBy = approverId, ApprovedAt = DateTime.UtcNow };
+            records[index] = approved;
+            await SaveIas7CashFlowPolicies(companyId, approverId, records, "Reporting.IAS7.CashFlowPolicy.Approved",
+                new { approved.Id, approved.InterestPaidCategory, approved.InterestReceivedCategory,
+                    approved.DividendsReceivedCategory, approved.DividendsPaidCategory, approved.EffectiveFrom, approved.EffectiveTo });
+            return approved;
+        }, ct);
+    }
+
     public async Task<Ifrs18BusinessActivityProfileRecord> CreateBusinessActivityDraftAsync(
         Guid companyId, Guid actorId,
         bool investsInAssetsAsMainBusinessActivity,
         bool providesFinancingToCustomersAsMainBusinessActivity,
         string investmentActivityRationale, IReadOnlyList<string>? investmentActivityEvidenceReferences,
         string financingActivityRationale, IReadOnlyList<string>? financingActivityEvidenceReferences,
-        DateTime effectiveFrom, DateTime? effectiveTo, CancellationToken ct = default)
+        DateTime effectiveFrom, DateTime? effectiveTo, CancellationToken ct = default,
+        string? interestPaidCashFlowCategory = null,
+        string? interestReceivedCashFlowCategory = null,
+        string? dividendsReceivedCashFlowCategory = null)
     {
         if (companyId == Guid.Empty || actorId == Guid.Empty)
             throw new InvalidOperationException("A company and preparer are required.");
@@ -146,6 +233,16 @@ public sealed class Ifrs18PresentationService
             investsInAssetsAsMainBusinessActivity, "investment");
         ValidateBusinessActivityEvidence(financingActivityRationale, financingActivityEvidenceReferences,
             providesFinancingToCustomersAsMainBusinessActivity, "customer financing");
+        var cashFlowPolicyChoices = new[]
+        {
+            interestPaidCashFlowCategory, interestReceivedCashFlowCategory, dividendsReceivedCashFlowCategory
+        };
+        if (cashFlowPolicyChoices.Any(value => !string.IsNullOrWhiteSpace(value) &&
+                value is not (Ifrs18PresentationCategories.Operating or Ifrs18PresentationCategories.Investing or Ifrs18PresentationCategories.Financing)))
+            throw new InvalidOperationException("IAS 7 cash-flow policy choices must be Operating, Investing or Financing.");
+        if (!investsInAssetsAsMainBusinessActivity && !providesFinancingToCustomersAsMainBusinessActivity &&
+            cashFlowPolicyChoices.Any(value => !string.IsNullOrWhiteSpace(value)))
+            throw new InvalidOperationException("Cash-flow policy choices are only applicable when the entity has a specified main business activity.");
 
         return await _db.InTransactionAsync(async token =>
         {
@@ -161,11 +258,16 @@ public sealed class Ifrs18PresentationService
                 Guid.NewGuid(), investsInAssetsAsMainBusinessActivity, providesFinancingToCustomersAsMainBusinessActivity,
                 investmentActivityRationale.Trim(), NormalizeEvidence(investmentActivityEvidenceReferences),
                 financingActivityRationale.Trim(), NormalizeEvidence(financingActivityEvidenceReferences),
-                effectiveFrom.Date, effectiveTo?.Date, "Draft", actorId, DateTime.UtcNow, null, null);
+                effectiveFrom.Date, effectiveTo?.Date, "Draft", actorId, DateTime.UtcNow, null, null,
+                NormalizeCashFlowPolicyCategory(interestPaidCashFlowCategory),
+                NormalizeCashFlowPolicyCategory(interestReceivedCashFlowCategory),
+                NormalizeCashFlowPolicyCategory(dividendsReceivedCashFlowCategory));
             records.Add(created);
             await SaveBusinessActivityProfiles(companyId, actorId, records,
                 "Reporting.IFRS18.BusinessActivityProfile.DraftCreated",
-                new { created.Id, created.InvestsInAssetsAsMainBusinessActivity, created.ProvidesFinancingToCustomersAsMainBusinessActivity, created.EffectiveFrom, created.EffectiveTo });
+                new { created.Id, created.InvestsInAssetsAsMainBusinessActivity, created.ProvidesFinancingToCustomersAsMainBusinessActivity,
+                    created.InterestPaidCashFlowCategory, created.InterestReceivedCashFlowCategory,
+                    created.DividendsReceivedCashFlowCategory, created.EffectiveFrom, created.EffectiveTo });
             return created;
         }, ct);
     }
@@ -682,6 +784,40 @@ public sealed class Ifrs18PresentationService
             sourceFingerprint);
     }
 
+    private async Task<List<Ias7CashFlowPolicyRecord>> ReadIas7CashFlowPolicies(Guid companyId, CancellationToken ct)
+    {
+        // Group reporting reads each member's independently approved policy while
+        // retaining the explicit company predicate and the caller's RLS scope.
+        var settings = _db.AllowCrossTenant
+            ? _db.CompanySettings.IgnoreQueryFilters()
+            : _db.CompanySettings.AsQueryable();
+        var setting = await settings.AsNoTracking().FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == Ias7CashFlowPolicySettingsKey, ct);
+        if (setting == null) return new List<Ias7CashFlowPolicyRecord>();
+        return JsonSerializer.Deserialize<List<Ias7CashFlowPolicyRecord>>(setting.Value, JsonOptions)
+            ?? throw new InvalidOperationException("Stored IAS 7 cash-flow policy register is invalid.");
+    }
+
+    private async Task SaveIas7CashFlowPolicies(Guid companyId, Guid actorId,
+        IReadOnlyList<Ias7CashFlowPolicyRecord> records, string eventName, object details)
+    {
+        var setting = await _db.CompanySettings.FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == Ias7CashFlowPolicySettingsKey);
+        var json = JsonSerializer.Serialize(records, JsonOptions);
+        if (setting == null) _db.CompanySettings.Add(new CompanySetting {
+            CompanyId = companyId, Key = Ias7CashFlowPolicySettingsKey, Value = json });
+        else setting.Value = json;
+        _audit.Record(companyId, actorId, eventName, "Reporting", nameof(CompanySetting), Guid.Empty, null, details);
+        await _db.SaveChangesAsync();
+    }
+
+    private static string NormalizeIas7PolicyCategory(string? value, params string[] allowed)
+    {
+        var normalized = value?.Trim();
+        var match = allowed.FirstOrDefault(candidate => string.Equals(candidate, normalized, StringComparison.OrdinalIgnoreCase));
+        return match ?? throw new InvalidOperationException($"IAS 7 cash-flow category must be one of: {string.Join(", ", allowed)}.");
+    }
+
     private async Task<List<Ifrs18BusinessActivityProfileRecord>> ReadBusinessActivityProfiles(
         Guid companyId, CancellationToken ct)
     {
@@ -704,6 +840,9 @@ public sealed class Ifrs18PresentationService
         _audit.Record(companyId, actorId, eventName, "Reporting", nameof(CompanySetting), Guid.Empty, null, details);
         await _db.SaveChangesAsync();
     }
+
+    private static string? NormalizeCashFlowPolicyCategory(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static void ValidateBusinessActivityEvidence(
         string rationale, IReadOnlyList<string>? evidenceReferences, bool affirmative, string activityName)

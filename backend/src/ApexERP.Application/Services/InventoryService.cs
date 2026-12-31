@@ -74,6 +74,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var balance = await _db.InventoryLotBalances.FirstOrDefaultAsync(x =>
                     x.Id == lotBalanceId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The traceability balance was not found in this company.");
@@ -151,6 +152,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
                 var item = await _db.InventoryItems.FirstOrDefaultAsync(
                     i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
@@ -242,11 +244,11 @@ namespace ApexERP.Application.Services
                     var existingValue = item.QuantityOnHand * item.AverageCost;
                     var incomingValue = quantity * unitCost;
                     var newQty = item.QuantityOnHand + quantity;
-                    item.AverageCost = newQty == 0m ? 0m : Math.Round((existingValue + incomingValue) / newQty, 6);
+                    item.AverageCost = newQty == 0m ? 0m : JournalValidator.Round((existingValue + incomingValue) / newQty);
                 }
 
                 item.QuantityOnHand += quantity;
-                var totalValue = Math.Round(quantity * unitCost, 6);
+                var totalValue = JournalValidator.Round(quantity * unitCost);
                 var offsetAccountId = type == MovementType.CustomerReturn
                     ? customerReturnCogsAccountId!.Value
                     : await ResolveReceiptOffsetAccountAsync(companyId, item, type, token);
@@ -295,7 +297,7 @@ namespace ApexERP.Application.Services
                     var previousQuantity = existingBalance.QuantityOnHand;
                     var newQuantity = previousQuantity + quantity;
                     existingBalance.UnitCost = newQuantity > 0m
-                        ? Math.Round((previousQuantity * existingBalance.UnitCost + quantity * unitCost) / newQuantity, 6)
+                        ? JournalValidator.Round((previousQuantity * existingBalance.UnitCost + quantity * unitCost) / newQuantity)
                         : unitCost;
                     existingBalance.QuantityOnHand = newQuantity;
                 }
@@ -329,6 +331,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
                 var item = await _db.InventoryItems.FirstOrDefaultAsync(
                     i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
@@ -502,6 +505,9 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("Expiry-tracked inventory contains a traceability balance without an expiry date; reconcile it before issuing stock.");
                     if (isExplicitExpiryWriteOff && traceBalances.Any(x => !x.IsQuarantined))
                         throw new InvalidOperationException("An expiry write-off must identify a quarantined traceability balance; quarantine the exact lot or serial before posting its write-off.");
+                    if (isExplicitExpiryWriteOff && traceBalances.Any(x =>
+                        !x.ExpiryDate.HasValue || x.ExpiryDate.Value.Date >= date.Date))
+                        throw new InvalidOperationException("An expiry write-off must identify stock that was expired on or before the write-off date; a caller-supplied reference cannot convert unexpired stock into an expiry disposal.");
                     if (autoSelectFefo)
                     {
                         // FEFO governs physical lot selection, not the financial FIFO cost-layer
@@ -539,11 +545,11 @@ namespace ApexERP.Application.Services
                     : sourceMovementId.HasValue ? new List<Guid> { sourceMovementId.Value } : null;
                 var avcoUnitCost = (warehouseId.HasValue || hasWarehouseMovements) &&
                     availableInSelectedLocation > 0m
-                    ? Math.Round(selectedLocationValue / availableInSelectedLocation, 6)
+                    ? JournalValidator.Round(selectedLocationValue / availableInSelectedLocation)
                     : item.AverageCost;
                 var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
                     ? await ConsumeFifoLayersAsync(companyId, itemId, warehouseId, quantity, token, fifoSourceMovementIds)
-                    : Math.Round(quantity * avcoUnitCost, 6);
+                    : JournalValidator.Round(quantity * avcoUnitCost);
                 item.QuantityOnHand -= quantity;
                 var traceRemaining = quantity;
                 foreach (var traceBalance in traceBalances)
@@ -558,7 +564,7 @@ namespace ApexERP.Application.Services
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
                     MovementDate = date, MovementType = type, Quantity = -quantity,
-                    UnitCost = Math.Round(costOfIssue / quantity, 6), Reference = reference,
+                    UnitCost = JournalValidator.Round(costOfIssue / quantity), Reference = reference,
                     CostCentreId = costCentreId, ProjectId = projectId, FundCentreId = fundCentreId, GrantId = grantId,
                     SalesOrderId = salesOrderId, DeliveryNoteId = deliveryNoteId, DeliveryNoteLineId = deliveryNoteLineId
                 };
@@ -596,13 +602,13 @@ namespace ApexERP.Application.Services
                 string.IsNullOrWhiteSpace(reference) || postedBy == Guid.Empty)
                 throw new InvalidOperationException("Supplier-return PPV requires valid company, quantity, costs, date, reference and posting user.");
 
-            var variance = Math.Round(quantity * (receiptUnitCost - inventoryCarryingUnitCost), 6,
-                MidpointRounding.AwayFromZero);
+            var variance = JournalValidator.Round(quantity * (receiptUnitCost - inventoryCarryingUnitCost));
             if (Math.Abs(variance) <= 0.000001m)
                 return Task.FromResult<Guid?>(null);
 
             return _db.InTransactionAsync<Guid?>(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("inventory:supplier-return-ppv:" +
                     companyId.ToString("N") + ":" + reference, token);
                 var grniAccountId = await ResolveConfiguredAccountAsync(companyId,
@@ -669,7 +675,7 @@ namespace ApexERP.Application.Services
             if (remainingToConsume > 0)
                 throw new InvalidOperationException("FIFO cost layers insufficient to cost the full issue quantity (data integrity issue).");
 
-            return Math.Round(totalCost, 6);
+            return JournalValidator.Round(totalCost);
         }
 
         private Task<decimal> WeightedAverageAfterReceiptAsync(InventoryItem item, decimal qty, decimal unitCost, CancellationToken ct)
@@ -677,7 +683,7 @@ namespace ApexERP.Application.Services
             var existingValue = item.QuantityOnHand * item.AverageCost;
             var incomingValue = qty * unitCost;
             var newQty = item.QuantityOnHand + qty;
-            return Task.FromResult(newQty == 0 ? 0 : Math.Round((existingValue + incomingValue) / newQty, 6));
+            return Task.FromResult(newQty == 0 ? 0 : JournalValidator.Round((existingValue + incomingValue) / newQty));
         }
 
         private static JournalSource MapSource(MovementType type) => type switch
@@ -736,6 +742,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:count-number:{companyId:N}:{countDate:yyyyMMdd}", token);
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(x =>
                     x.Id == warehouseId.Value && x.CompanyId == companyId && x.IsActive, token))
@@ -843,6 +850,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync("inventory:count:" +
                     companyId.ToString("N") + ":" + countId.ToString("N"), token);
                 var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
@@ -927,6 +935,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A non-negative physical quantity and recorder are required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:count:{companyId:N}:{countId:N}", token);
                 var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
                     x.Id == countId && x.CompanyId == companyId, token)
@@ -1023,6 +1032,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A posting user is required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:count:{companyId:N}:{countId:N}", token);
                 var count = await _db.InventoryCounts.FirstOrDefaultAsync(x =>
                     x.Id == countId && x.CompanyId == companyId, token)
@@ -1144,6 +1154,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory company.");
@@ -1245,12 +1256,17 @@ namespace ApexERP.Application.Services
                         }
                         else
                         {
-                            var previousDestinationQuantity = await _db.InventoryLotBalances
-                                .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
-                                    x.InventoryItemId == itemId && x.WarehouseId == destinationWarehouseId &&
-                                    x.LotNumber == sourceBalance.LotNumber &&
-                                    x.SerialNumber == sourceBalance.SerialNumber &&
-                                    x.ExpiryDate == sourceBalance.ExpiryDate, token);
+                            // FIFO trace balances must retain one source-movement identity per
+                            // cost-layer provenance. Merging receipts into one lot row would leave
+                            // later transfers unable to select every FIFO layer created by prior transfers.
+                            var previousDestinationQuantity = item.ValuationMethod == ValuationMethod.FIFO
+                                ? null
+                                : await _db.InventoryLotBalances
+                                    .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
+                                        x.InventoryItemId == itemId && x.WarehouseId == destinationWarehouseId &&
+                                        x.LotNumber == sourceBalance.LotNumber &&
+                                        x.SerialNumber == sourceBalance.SerialNumber &&
+                                        x.ExpiryDate == sourceBalance.ExpiryDate, token);
                             sourceBalance.QuantityOnHand -= movedQuantity;
                             if (previousDestinationQuantity == null)
                             {
@@ -1267,8 +1283,8 @@ namespace ApexERP.Application.Services
                             {
                                 var combinedQuantity = previousDestinationQuantity.QuantityOnHand + movedQuantity;
                                 previousDestinationQuantity.UnitCost = combinedQuantity > 0m
-                                    ? Math.Round((previousDestinationQuantity.QuantityOnHand * previousDestinationQuantity.UnitCost +
-                                        movedQuantity * sourceBalance.UnitCost) / combinedQuantity, 6)
+                                    ? JournalValidator.Round((previousDestinationQuantity.QuantityOnHand * previousDestinationQuantity.UnitCost +
+                                        movedQuantity * sourceBalance.UnitCost) / combinedQuantity)
                                     : sourceBalance.UnitCost;
                                 previousDestinationQuantity.QuantityOnHand = combinedQuantity;
                             }
@@ -1307,10 +1323,10 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
-                    transferredValue = Math.Round(quantity * item.AverageCost, 6);
+                    transferredValue = JournalValidator.Round(quantity * item.AverageCost);
                 }
 
-                var unitCost = Math.Round(transferredValue / quantity, 6);
+                var unitCost = JournalValidator.Round(transferredValue / quantity);
                 outbound.UnitCost = unitCost;
                 inbound.UnitCost = unitCost;
                 _db.InventoryMovements.AddRange(outbound, inbound);
@@ -1335,6 +1351,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory allocation company.");
@@ -1470,7 +1487,7 @@ namespace ApexERP.Application.Services
                             CreatedBy = allocatedBy
                         });
                     }
-                    unitCost = Math.Round(movedValue / quantity, 6);
+                    unitCost = JournalValidator.Round(movedValue / quantity);
                 }
                 else
                 {
@@ -1551,8 +1568,8 @@ namespace ApexERP.Application.Services
                             else
                             {
                                 var combined = destinationBalance.QuantityOnHand + moved;
-                                destinationBalance.UnitCost = Math.Round((destinationBalance.QuantityOnHand *
-                                    destinationBalance.UnitCost + moved * sourceBalance.UnitCost) / combined, 6);
+                                destinationBalance.UnitCost = JournalValidator.Round((destinationBalance.QuantityOnHand *
+                                    destinationBalance.UnitCost + moved * sourceBalance.UnitCost) / combined);
                                 destinationBalance.QuantityOnHand = combined;
                             }
                         }

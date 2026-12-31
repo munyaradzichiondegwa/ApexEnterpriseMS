@@ -48,12 +48,12 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
                 EntryDate = date, Source = source, Status = reversalOf.HasValue ? JournalStatus.Posted : JournalStatus.Posted,
                 ReversalOfId = reversalOf, Reference = number
             };
-        JournalLine Line(Guid journalId, Guid accountId, decimal debit, decimal credit) =>
+        JournalLine Line(Guid journalId, Guid accountId, decimal debit, decimal credit, string? narrative = null) =>
             new()
             {
                 JournalEntryId = journalId, GlAccountId = accountId,
                 Debit = debit, Credit = credit, BaseDebit = debit, BaseCredit = credit,
-                Currency = "USD", ExchangeRate = 1m
+                Currency = "USD", ExchangeRate = 1m, Narrative = narrative
             };
 
         await using (var seed = db.NewContext(null))
@@ -98,15 +98,15 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
             seed.JournalEntries.Local.Single(x => x.Id == arReceiptJournalId).Status = JournalStatus.Reversed;
             seed.JournalEntries.Local.Single(x => x.Id == arReceiptReversalId).Reference = "AR-REC-1";
             seed.JournalLines.AddRange(
-                Line(apInvoiceJournalId, expenseId, 100m, 0m), Line(apInvoiceJournalId, apControlId, 0m, 100m),
-                Line(apReversedInvoiceJournalId, expenseId, 50m, 0m), Line(apReversedInvoiceJournalId, apControlId, 0m, 50m),
+                Line(apInvoiceJournalId, expenseId, 100m, 0m), Line(apInvoiceJournalId, apControlId, 0m, 100m, "AP: AP-INV-1"),
+                Line(apReversedInvoiceJournalId, expenseId, 50m, 0m), Line(apReversedInvoiceJournalId, apControlId, 0m, 50m, "AP: AP-INV-2"),
                 Line(apInvoiceReversalId, apControlId, 50m, 0m), Line(apInvoiceReversalId, expenseId, 0m, 50m),
-                Line(apPaymentJournalId, apControlId, 40m, 0m), Line(apPaymentJournalId, bankId, 0m, 40m),
+                Line(apPaymentJournalId, apControlId, 40m, 0m, $"AP settlement invoice {apInvoiceId:N}"), Line(apPaymentJournalId, bankId, 0m, 40m, "Cash/bank paid out"),
                 Line(apPaymentReversalId, bankId, 40m, 0m), Line(apPaymentReversalId, apControlId, 0m, 40m),
-                Line(arInvoiceJournalId, arControlId, 100m, 0m), Line(arInvoiceJournalId, revenueId, 0m, 100m),
-                Line(arReversedInvoiceJournalId, arControlId, 30m, 0m), Line(arReversedInvoiceJournalId, revenueId, 0m, 30m),
+                Line(arInvoiceJournalId, arControlId, 100m, 0m, "AR: AR-INV-1"), Line(arInvoiceJournalId, revenueId, 0m, 100m),
+                Line(arReversedInvoiceJournalId, arControlId, 30m, 0m, "AR: AR-INV-2"), Line(arReversedInvoiceJournalId, revenueId, 0m, 30m),
                 Line(arInvoiceReversalId, revenueId, 30m, 0m), Line(arInvoiceReversalId, arControlId, 0m, 30m),
-                Line(arReceiptJournalId, bankId, 40m, 0m), Line(arReceiptJournalId, arControlId, 0m, 40m),
+                Line(arReceiptJournalId, bankId, 40m, 0m, "Cash/bank received"), Line(arReceiptJournalId, arControlId, 0m, 40m, $"AR settlement invoice {arInvoiceId:N}"),
                 Line(arReceiptReversalId, arControlId, 40m, 0m), Line(arReceiptReversalId, bankId, 0m, 40m));
 
             seed.ApInvoices.AddRange(new[]
@@ -145,7 +145,7 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
                 Id = arInvoiceId, CompanyId = companyId, CustomerId = customerId,
                 InvoiceNo = "AR-INV-1", InvoiceDate = new DateTime(2026, 12, 1),
                 DueDate = new DateTime(2026, 12, 31), Currency = "USD", ExchangeRate = 1m,
-                Subtotal = 100m, Total = 100m, Outstanding = 60m, Status = InvoiceStatus.Posted,
+                Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
                 JournalEntryId = arInvoiceJournalId
             },
                 new ArInvoice
@@ -178,6 +178,12 @@ public sealed class ApArReconciliationReversalAsOfIntegrationTests
         var governance = new GovernanceService(ctx, audit, settings);
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var service = new ReconciliationService(ctx, gl, governance, settings, audit);
+
+        var arSubledger = new ArService(ctx, gl);
+        var arAgeingBefore = await arSubledger.GetAgeingAsync(companyId, beforeReversal);
+        Assert.Equal(90m, arAgeingBefore.Sum(x => x.Total));
+        var arAgeingAfter = await arSubledger.GetAgeingAsync(companyId, afterReversal);
+        Assert.Equal(100m, arAgeingAfter.Sum(x => x.Total));
 
         var apBefore = await service.RunAsync(companyId, "AP", beforeReversal, Guid.NewGuid());
         var arBefore = await service.RunAsync(companyId, "AR", beforeReversal, Guid.NewGuid());

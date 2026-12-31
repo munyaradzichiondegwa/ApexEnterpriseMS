@@ -10,8 +10,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record CreateGlAccountRequest(string Code, string Name, GlAccountType Type, string? SubType, Guid? ParentId, string Currency, bool IsBankAccount, bool IsControlAccount, bool IsMonetary = false);
+    public record CreateGlAccountRequest(string Code, string Name, GlAccountType Type, string? SubType, Guid? ParentId, string? Currency, bool IsBankAccount, bool IsControlAccount, bool IsMonetary = false, CashFlowCategory CashFlowCategory = CashFlowCategory.NotApplicable);
     public record SetAccountMonetaryRequest(bool IsMonetary);
+    public record SetAccountCashFlowCategoryRequest(CashFlowCategory CashFlowCategory);
     public record SetAccountActiveRequest(bool IsActive);
     public record SetPostingRulesRequest(bool IsPostable, string? AllowedSources);
     public record CreateJournalLineRequest(Guid GlAccountId, decimal Debit, decimal Credit, string Currency, decimal ExchangeRate, Guid? CostCentreId, string? Narrative,
@@ -55,72 +56,186 @@ namespace ApexERP.API.Controllers
 
         [HttpPost("accounts")]
         [HasPermission(Permissions.GlAccountsManage)]
-        public async Task<IActionResult> CreateAccount(CreateGlAccountRequest req)
+        public async Task<IActionResult> CreateAccount(CreateGlAccountRequest req, CancellationToken ct)
         {
             if (string.IsNullOrWhiteSpace(req.Code) || string.IsNullOrWhiteSpace(req.Name))
                 return BadRequest(new { error = "An account code and name are required." });
             if (!Enum.IsDefined(typeof(GlAccountType), req.Type))
                 return BadRequest(new { error = "Select a valid chart-of-accounts type." });
-            var currency = JournalValidator.NormaliseCurrency(req.Currency);
-            if (currency == null) return BadRequest(new { error = "Account currency must be a valid three-letter currency code." });
+            if (req.IsBankAccount && req.Type != GlAccountType.Asset)
+                return BadRequest(new { error = "A bank-designated GL account must be an Asset account." });
+            if (!Enum.IsDefined(typeof(CashFlowCategory), req.CashFlowCategory))
+                return BadRequest(new { error = "Select a valid cash-flow classification." });
+            if (req.IsBankAccount && req.CashFlowCategory is not (CashFlowCategory.NotApplicable or CashFlowCategory.CashAndCashEquivalents))
+                return BadRequest(new { error = "Bank accounts must be classified as cash and cash equivalents." });
+            if (req.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents && req.Type != GlAccountType.Asset)
+                return BadRequest(new { error = "Cash and cash-equivalent accounts must be assets." });
+            if (req.CashFlowCategory == CashFlowCategory.InterestPaid && req.Type != GlAccountType.Expense)
+                return BadRequest(new { error = "Interest paid must be mapped to an expense account." });
+            if (req.CashFlowCategory == CashFlowCategory.InterestReceived && req.Type != GlAccountType.Income)
+                return BadRequest(new { error = "Interest received must be mapped to an income account." });
+            if (req.CashFlowCategory == CashFlowCategory.DividendsReceived && req.Type != GlAccountType.Income)
+                return BadRequest(new { error = "Dividends received must be mapped to an income account." });
+            if (req.CashFlowCategory == CashFlowCategory.DividendsPaid && req.Type is not (GlAccountType.Equity or GlAccountType.Expense))
+                return BadRequest(new { error = "Dividends paid must be mapped to an equity or expense account." });
+            if (req.CashFlowCategory == CashFlowCategory.CapitalisedInterestPaid && req.Type != GlAccountType.Liability)
+                return BadRequest(new { error = "Capitalised interest paid must be mapped to a dedicated liability account." });
 
             var code = req.Code.Trim();
-            if (await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.Code == code))
-                return Conflict(new { error = $"Account code {code} already exists." });
-            if (req.ParentId.HasValue)
+            return await _db.InTransactionAsync<IActionResult>(async token =>
             {
-                var parent = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == req.ParentId.Value && a.CompanyId == CompanyId);
-                if (parent == null) return BadRequest(new { error = "The parent account must belong to the selected company." });
-                if (parent.Type != req.Type) return BadRequest(new { error = "A child account must use the same account type as its parent." });
-                if (!parent.IsActive || parent.IsPostable) return BadRequest(new { error = "A child account must be grouped beneath an active, non-postable header account." });
-            }
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync($"gl-account-code:{CompanyId:N}:{code.ToUpperInvariant()}", token);
+                var companyCurrency = await _db.Companies.Where(x => x.Id == CompanyId)
+                    .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var currency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(req.Currency) ? companyCurrency : req.Currency);
+                if (currency == null)
+                    return BadRequest(new { error = "Account currency must be a valid three-letter company-functional or explicitly selected currency code." });
 
-            var account = new GlAccount
-            {
-                CompanyId = CompanyId,
-                Code = code,
-                Name = req.Name.Trim(),
-                Type = req.Type,
-                SubType = req.SubType,
-                ParentId = req.ParentId,
-                Currency = currency,
-                IsBankAccount = req.IsBankAccount,
-                IsControlAccount = req.IsControlAccount,
-                IsMonetary = req.IsMonetary
-            };
-            _db.GlAccounts.Add(account);
-            await _db.SaveChangesAsync();
-            return CreatedAtAction(nameof(GetAccounts), new { id = account.Id }, account);
+                if (await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.Code == code, token))
+                    return Conflict(new { error = $"Account code {code} already exists." });
+                if (req.ParentId.HasValue)
+                {
+                    var parent = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                        a.Id == req.ParentId.Value && a.CompanyId == CompanyId, token);
+                    if (parent == null) return BadRequest(new { error = "The parent account must belong to the selected company." });
+                    if (parent.Type != req.Type) return BadRequest(new { error = "A child account must use the same account type as its parent." });
+                    if (!parent.IsActive || parent.IsPostable) return BadRequest(new { error = "A child account must be grouped beneath an active, non-postable header account." });
+                }
+
+                var account = new GlAccount
+                {
+                    CompanyId = CompanyId, Code = code, Name = req.Name.Trim(), Type = req.Type,
+                    SubType = req.SubType, ParentId = req.ParentId, Currency = currency,
+                    IsBankAccount = req.IsBankAccount, IsControlAccount = req.IsControlAccount,
+                    IsMonetary = req.IsMonetary,
+                    CashFlowCategory = req.IsBankAccount ? CashFlowCategory.CashAndCashEquivalents : req.CashFlowCategory
+                };
+                _db.GlAccounts.Add(account);
+                await _db.SaveChangesAsync(token);
+                return CreatedAtAction(nameof(GetAccounts), new { id = account.Id }, account);
+            }, ct);
         }
 
         /// <summary>Deactivate (or reactivate) an account. A deactivated account accepts no NEW postings, but its
         /// historical activity still appears in the trial balance and statements.</summary>
+        [HttpPut("accounts/{id}/cash-flow-category")]
+        [HasPermission(Permissions.GlAccountsManage)]
+        public async Task<IActionResult> SetAccountCashFlowCategory(Guid id, SetAccountCashFlowCategoryRequest req, CancellationToken ct)
+        {
+            if (!Enum.IsDefined(typeof(CashFlowCategory), req.CashFlowCategory))
+                return BadRequest(new { error = "Select a valid cash-flow classification." });
+
+            try
+            {
+                return await _db.InTransactionAsync<IActionResult>(async token =>
+                {
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                    await _db.AcquireTransactionLockAsync($"gl-account-settings:{CompanyId:N}:{id:N}", token);
+                    var account = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                        a.Id == id && a.CompanyId == CompanyId, token);
+                    if (account == null) return NotFound();
+
+                    var category = account.IsBankAccount
+                        ? CashFlowCategory.CashAndCashEquivalents : req.CashFlowCategory;
+                    if (category == CashFlowCategory.CashAndCashEquivalents && account.Type != GlAccountType.Asset)
+                        return BadRequest(new { error = "Cash and cash-equivalent accounts must be assets." });
+                    if (category == CashFlowCategory.InterestPaid && account.Type != GlAccountType.Expense)
+                        return BadRequest(new { error = "Interest paid must be mapped to an expense account." });
+                    if (category == CashFlowCategory.InterestReceived && account.Type != GlAccountType.Income)
+                        return BadRequest(new { error = "Interest received must be mapped to an income account." });
+                    if (category == CashFlowCategory.DividendsReceived && account.Type != GlAccountType.Income)
+                        return BadRequest(new { error = "Dividends received must be mapped to an income account." });
+                    if (category == CashFlowCategory.DividendsPaid && account.Type is not (GlAccountType.Equity or GlAccountType.Expense))
+                        return BadRequest(new { error = "Dividends paid must be mapped to an equity or expense account." });
+                    if (category == CashFlowCategory.CapitalisedInterestPaid && account.Type != GlAccountType.Liability)
+                        return BadRequest(new { error = "Capitalised interest paid must be mapped to a dedicated liability account." });
+
+                    var hasPostedHistory = await (from line in _db.JournalLines
+                        join entry in _db.JournalEntries on line.JournalEntryId equals entry.Id
+                        where line.GlAccountId == id && entry.CompanyId == CompanyId &&
+                            (entry.Status == JournalStatus.Posted || entry.Status == JournalStatus.Reversed)
+                        select line.Id).AnyAsync(token);
+                    if (hasPostedHistory)
+                        return Conflict(new { error = "Cash-flow classification is immutable after posted activity; this endpoint cannot overwrite historical classification." });
+
+                    var before = account.CashFlowCategory;
+                    account.CashFlowCategory = category;
+                    _audit.Record(CompanyId, UserId, "GlAccount.CashFlowCategoryChanged", "GlAccount",
+                        nameof(GlAccount), account.Id,
+                        new { CashFlowCategory = before }, new { CashFlowCategory = category });
+                    await _db.SaveChangesAsync(token);
+                    return Ok(account);
+                }, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { error = ex.Message });
+            }
+        }
+
         [HttpPut("accounts/{id}/monetary")]
         [HasPermission(Permissions.GlAccountsManage)]
-        public async Task<IActionResult> SetAccountMonetary(Guid id, SetAccountMonetaryRequest req)
+        public async Task<IActionResult> SetAccountMonetary(Guid id, SetAccountMonetaryRequest req, CancellationToken ct)
         {
-            var account = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == id && a.CompanyId == CompanyId);
-            if (account == null) return NotFound();
-            if (req.IsMonetary && account.Type is not (GlAccountType.Asset or GlAccountType.Liability))
-                return BadRequest(new { error = "Only balance-sheet asset or liability accounts can be classified as monetary items." });
-            account.IsMonetary = req.IsMonetary;
-            await _db.SaveChangesAsync();
-            return Ok(account);
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync($"gl-account-settings:{CompanyId:N}:{id:N}", token);
+                var account = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                    a.Id == id && a.CompanyId == CompanyId, token);
+                if (account == null) return NotFound();
+                if (req.IsMonetary && account.Type is not (GlAccountType.Asset or GlAccountType.Liability))
+                    return BadRequest(new { error = "Only balance-sheet asset or liability accounts can be classified as monetary items." });
+                if (account.IsMonetary == req.IsMonetary) return Ok(account);
+
+                var hasPostedHistory = await (from line in _db.JournalLines
+                    join entry in _db.JournalEntries on line.JournalEntryId equals entry.Id
+                    where line.GlAccountId == id && entry.CompanyId == CompanyId &&
+                        (entry.Status == JournalStatus.Posted || entry.Status == JournalStatus.Reversed)
+                    select line.Id).AnyAsync(token);
+                if (hasPostedHistory)
+                    return Conflict(new { error = "Monetary-item classification is immutable after posted activity; this endpoint cannot overwrite historical IAS 21 FX treatment." });
+
+                var before = account.IsMonetary;
+                account.IsMonetary = req.IsMonetary;
+                _audit.Record(CompanyId, UserId, "GlAccount.MonetaryClassificationChanged", "GlAccount",
+                    nameof(GlAccount), account.Id,
+                    new { IsMonetary = before }, new { IsMonetary = account.IsMonetary });
+                await _db.SaveChangesAsync(token);
+                return Ok(account);
+            }, ct);
         }
 
         [HttpPut("accounts/{id}/active")]
         [HasPermission(Permissions.GlAccountsManage)]
-        public async Task<IActionResult> SetAccountActive(Guid id, SetAccountActiveRequest req)
+        public async Task<IActionResult> SetAccountActive(Guid id, SetAccountActiveRequest req, CancellationToken ct)
         {
-            var account = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == id && a.CompanyId == CompanyId);
-            if (account == null) return NotFound();
-            if (!req.IsActive && await _db.CompanySettings.AnyAsync(s => s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting && s.Value == id.ToString()))
-                return BadRequest(new { error = "The configured retained-earnings account cannot be deactivated until a different active Equity account is configured." });
-            if (!req.IsActive && await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.ParentId == id && a.IsActive))
-                return BadRequest(new { error = "An account with active child accounts cannot be deactivated. Reassign or deactivate its children first." });
-            account.IsActive = req.IsActive;
-            await _db.SaveChangesAsync();
-            return Ok(account);
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync($"gl-account-settings:{CompanyId:N}:{id:N}", token);
+                var account = await _db.GlAccounts.FirstOrDefaultAsync(a =>
+                    a.Id == id && a.CompanyId == CompanyId, token);
+                if (account == null) return NotFound();
+                if (!req.IsActive && await _db.CompanySettings.AnyAsync(s =>
+                    s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting &&
+                    s.Value == id.ToString(), token))
+                    return BadRequest(new { error = "The configured retained-earnings account cannot be deactivated until a different active Equity account is configured." });
+                if (!req.IsActive && await _db.GlAccounts.AnyAsync(a =>
+                    a.CompanyId == CompanyId && a.ParentId == id && a.IsActive, token))
+                    return BadRequest(new { error = "An account with active child accounts cannot be deactivated. Reassign or deactivate its children first." });
+                if (account.IsActive == req.IsActive) return Ok(account);
+
+                var before = account.IsActive;
+                account.IsActive = req.IsActive;
+                _audit.Record(CompanyId, UserId, "GlAccount.ActiveStatusChanged", "GlAccount",
+                    nameof(GlAccount), account.Id,
+                    new { IsActive = before }, new { IsActive = account.IsActive });
+                await _db.SaveChangesAsync(token);
+                return Ok(account);
+            }, ct);
         }
 
         // ---------------------------------------------------------------------------------------------
@@ -416,12 +531,21 @@ namespace ApexERP.API.Controllers
                     var current = await _db.ExchangeRates.FirstOrDefaultAsync(x =>
                         x.Id == id && x.CompanyId == CompanyId, token)
                         ?? throw new InvalidOperationException("Exchange rate not found.");
+                    if (current.Rate <= 0m || current.RateDate == default ||
+                        current.FromCurrency.Trim().Length != 3 || current.ToCurrency.Trim().Length != 3 ||
+                        string.Equals(current.FromCurrency, current.ToCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The exchange rate's amount, date or currency pair is invalid; re-enter the rate before approval.");
+                    if (string.IsNullOrWhiteSpace(current.RateSource) ||
+                        string.Equals(current.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The exchange rate requires a named source before approval.");
+                    if (string.IsNullOrWhiteSpace(current.SourceReference))
+                        throw new InvalidOperationException("The exchange rate requires its source-document reference before approval.");
+                    if (!current.CreatedBy.HasValue)
+                        throw new InvalidOperationException("The exchange-rate preparer is not recorded; re-enter the rate before approval.");
                     if (current.CreatedBy == UserId)
                         throw new InvalidOperationException("The exchange-rate preparer cannot approve their own rate.");
                     if (current.ApprovedBy.HasValue || current.ApprovedAt.HasValue)
                         throw new InvalidOperationException("This exchange rate has already been approved.");
-                    if (string.IsNullOrWhiteSpace(current.SourceReference))
-                        throw new InvalidOperationException("The exchange rate requires its source-document reference before approval.");
                     current.ApprovedBy = UserId;
                     current.ApprovedAt = DateTime.UtcNow;
                     current.UpdatedBy = UserId;

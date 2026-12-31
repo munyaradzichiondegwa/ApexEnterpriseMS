@@ -27,7 +27,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income, Currency = "USD" },
                 new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Operating Expense", Type = GlAccountType.Expense, Currency = "USD" });
-            var months = new[] { new DateTime(2026, 10, 15), new DateTime(2026, 12, 15) };
+            var months = new[] { new DateTime(2026, 9, 15), new DateTime(2026, 11, 15) };
             foreach (var date in months)
             {
                 var journal = new JournalEntry
@@ -54,9 +54,9 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
                 new JournalEntry { CompanyId = companyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-YEAR-END",
                     EntryDate = new DateTime(2026, 12, 10), Source = JournalSource.YearEnd, Status = JournalStatus.Posted },
                 new JournalEntry { CompanyId = companyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-OUTSIDE",
-                    EntryDate = new DateTime(2026, 9, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                    EntryDate = new DateTime(2026, 8, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
                 new JournalEntry { CompanyId = otherCompanyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-OTHER-COMPANY",
-                    EntryDate = new DateTime(2026, 12, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted }
+                    EntryDate = new DateTime(2026, 11, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted }
             };
             seed.JournalEntries.AddRange(excludedPopulation);
             seed.JournalLines.AddRange(
@@ -93,7 +93,7 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
         Assert.Equal(growth.TotalProjectedOperatingExpense, growth.AccountProjections
             .Where(x => x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.ProjectedAmount));
         Assert.Equal(3, result.MonthlyActuals.Count);
-        Assert.Equal(new DateTime(2026, 11, 1), result.MonthlyActuals[1].PeriodStart);
+        Assert.Equal(new DateTime(2026, 10, 1), result.MonthlyActuals[1].PeriodStart);
         Assert.Equal(0m, result.MonthlyActuals[1].Revenue);
         Assert.Equal(0m, result.MonthlyActuals[1].OperatingExpense);
         Assert.Equal(0m, result.MonthlyActuals[1].OperatingResult);

@@ -11,7 +11,7 @@ namespace ApexERP.Domain.Entities
         public GlAccountType Type { get; set; }
         public string? SubType { get; set; }
         public Guid? ParentId { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public bool IsActive { get; set; } = true;
         public bool IsBankAccount { get; set; }
         public bool IsControlAccount { get; set; }
@@ -100,7 +100,7 @@ namespace ApexERP.Domain.Entities
         public Guid GlAccountId { get; set; }
         public decimal Debit { get; set; }
         public decimal Credit { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public decimal ExchangeRate { get; set; } = 1m;
         public decimal BaseDebit { get; set; }
         public decimal BaseCredit { get; set; }
@@ -123,7 +123,7 @@ namespace ApexERP.Domain.Entities
     public class ExchangeRate : TenantEntity
     {
         public string FromCurrency { get; set; } = string.Empty;
-        public string ToCurrency { get; set; } = "USD";
+        public string ToCurrency { get; set; } = string.Empty;
         public DateTime RateDate { get; set; }
         public decimal Rate { get; set; }
         public bool IsManualOverride { get; set; }
@@ -152,7 +152,7 @@ namespace ApexERP.Domain.Entities
         public decimal? UpperBound { get; set; } // null = no upper bound (top band)
         public decimal Rate { get; set; }         // marginal rate e.g. 0.40
         public decimal Deduct { get; set; }       // cumulative subtraction (standard tax-table technique)
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public DateTime EffectiveFrom { get; set; }
         public DateTime? EffectiveTo { get; set; }
     }
@@ -176,7 +176,7 @@ namespace ApexERP.Domain.Entities
         public Guid? RecipientCompanyId { get; set; }
         public DateTime? PaymentDate { get; set; }
         public decimal Amount { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public bool IsPaid { get; set; }
         public Guid? DeclarationJournalEntryId { get; set; } // Dr Retained Earnings / Cr Dividends Payable
         public Guid? PaymentJournalEntryId { get; set; }     // Dr Dividends Payable / Cr Bank

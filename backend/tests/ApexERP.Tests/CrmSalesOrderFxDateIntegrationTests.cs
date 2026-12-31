@@ -58,14 +58,16 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
                 new ExchangeRate
                 {
                     CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "USD",
-                    RateDate = new DateTime(2026, 11, 1), Rate = 1.10m,
-                    RateSource = "Order-date test", SourceReference = "FX-ORDER-DATE"
+                    RateDate = new DateTime(2026, 11, 5), Rate = 1.10m,
+                    RateSource = "Order-date test", SourceReference = "FX-ORDER-DATE",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 12, 1), Rate = 1.25m,
-                    RateSource = "Later rate must not apply", SourceReference = "FX-LATER"
+                    RateSource = "Later rate must not apply", SourceReference = "FX-LATER",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc)
                 });
             await seed.SaveChangesAsync();
         }

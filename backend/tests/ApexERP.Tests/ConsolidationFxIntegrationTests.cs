@@ -88,13 +88,13 @@ public sealed class ConsolidationFxIntegrationTests
                 {
                     CompanyId = subsidiaryId, FromCurrency = "ZWG", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 1, 1), Rate = 0.50m,
-                    RateSource = "RBZ daily bulletin", SourceReference = "RBZ/FX/2026-01-01"
+                    RateSource = "RBZ daily bulletin", SourceReference = "RBZ/FX/2026-01-01", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = subsidiaryId, FromCurrency = "USD", ToCurrency = "ZWG",
                     RateDate = new DateTime(2026, 1, 10), Rate = 1.80m,
-                    RateSource = "Bank treasury quote", SourceReference = "TREASURY/2026-01-10",
+                    RateSource = "Bank treasury quote", SourceReference = "TREASURY/2026-01-10", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc),
                     IsManualOverride = true
                 });
             await seed.SaveChangesAsync();
@@ -381,7 +381,7 @@ public sealed class ConsolidationFxIntegrationTests
             seed.ExchangeRates.Add(new ExchangeRate
                 { CompanyId = subsidiaryId, FromCurrency = "GBP", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 2, 1), Rate = 1.25m,
-                    RateSource = "Future-only test quote", SourceReference = "FX-FUTURE-ONLY" });
+                    RateSource = "Future-only test quote", SourceReference = "FX-FUTURE-ONLY", ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 2, 1, 12, 0, 0, DateTimeKind.Utc) });
             await seed.SaveChangesAsync();
         }
 

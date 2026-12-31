@@ -38,8 +38,38 @@ namespace ApexERP.Domain.Controls
         /// <summary>Inventory is carried at the lower of cost and net realisable value (IAS 2). Returns per-unit NRV and total write-down.</summary>
         public static (decimal NrvPerUnit, decimal WriteDown) NrvWriteDown(decimal quantity, decimal unitCost, decimal estimatedSellingPrice, decimal costsToSell)
         {
-            var nrv = estimatedSellingPrice - costsToSell;
-            return (nrv, nrv >= unitCost ? 0m : Math.Round((unitCost - nrv) * quantity, 2, MidpointRounding.ToEven));
+            if (quantity < 0m || unitCost < 0m || estimatedSellingPrice < 0m || costsToSell < 0m)
+                throw new ArgumentOutOfRangeException(nameof(quantity),
+                    "Inventory quantity, cost, selling price and costs to sell cannot be negative.");
+            // Inventory cannot be carried below zero. A negative net realisable value
+            // therefore floors the recoverable amount at zero, not below the cost basis.
+            var nrv = Math.Max(0m, estimatedSellingPrice - costsToSell);
+            var writeDown = Math.Max(0m, (unitCost - nrv) * quantity);
+            return (nrv, decimal.Round(writeDown, 6, MidpointRounding.AwayFromZero));
+        }
+
+        /// <summary>
+        /// Selects the complete effective-dated IFRS 9 loss-rate matrix for a reporting date.
+        /// Historical versions remain available for reproducible comparative and restated runs.
+        /// </summary>
+        public static IReadOnlyList<(int FromDays, int ToDays, decimal LossRatePct)> SelectEffectiveLossRateMatrix(
+            IEnumerable<(DateTime EffectiveFrom, int FromDays, int ToDays, decimal LossRatePct)> versions,
+            DateTime asOf)
+        {
+            var effective = versions.Where(x => x.EffectiveFrom.Date <= asOf.Date).ToList();
+            if (effective.Count == 0)
+                throw new InvalidOperationException("No loss-rate matrix is effective on the reporting date.");
+            var latestEffectiveDate = effective.Max(x => x.EffectiveFrom);
+            var selected = effective.Where(x => x.EffectiveFrom == latestEffectiveDate)
+                .OrderBy(x => x.FromDays).ToList();
+            if (selected.Count == 0 || selected[0].FromDays != 0 ||
+                selected.Any(x => x.FromDays < 0 || x.ToDays < x.FromDays ||
+                    x.LossRatePct < 0m || x.LossRatePct > 100m))
+                throw new InvalidOperationException("The effective IFRS 9 loss-rate matrix is invalid.");
+            for (var i = 1; i < selected.Count; i++)
+                if (selected[i].FromDays != selected[i - 1].ToDays + 1)
+                    throw new InvalidOperationException("The effective IFRS 9 loss-rate matrix contains gaps or overlaps.");
+            return selected.Select(x => (x.FromDays, x.ToDays, x.LossRatePct)).ToList();
         }
 
         /// <summary>Credit exposure check (spec 17): open balance plus the new sale against the limit or an unexpired override.</summary>
@@ -47,13 +77,60 @@ namespace ApexERP.Domain.Controls
             limit <= 0m /* 0 = no limit configured */ || openBalance + newAmount <= Math.Max(limit, activeOverride ?? 0m);
 
         /// <summary>Normalises a supplier invoice number so INV-001, inv 001 and "INV001" collide (spec 16 duplicate detection).</summary>
-        public static string NormaliseInvoiceNo(string? no) =>
-            new string((no ?? "").Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray()).TrimStart('0');
-
-        public static bool LikelyDuplicate(string? noA, decimal amountA, DateTime dateA, string? noB, decimal amountB, DateTime dateB)
+        public static string NormaliseInvoiceNo(string? no)
         {
-            var sameNo = NormaliseInvoiceNo(noA).Length > 0 && NormaliseInvoiceNo(noA) == NormaliseInvoiceNo(noB);
-            var sameAmountAndDate = amountA == amountB && dateA.Date == dateB.Date;
+            var compact = new string((no ?? string.Empty)
+                .Where(char.IsLetterOrDigit)
+                .Select(char.ToUpperInvariant)
+                .ToArray());
+            if (compact.Length == 0 || compact.All(character => character == '0'))
+                return string.Empty;
+
+            // Remove leading zeroes from each numeric segment, not just from the
+            // beginning of the whole identifier: INV-0007 and INV7 are the same
+            // supplier document, while A000B remains distinct from AB.
+            var normalized = new System.Text.StringBuilder(compact.Length);
+            for (var index = 0; index < compact.Length;)
+            {
+                if (!char.IsDigit(compact[index]))
+                {
+                    normalized.Append(compact[index]);
+                    index++;
+                    continue;
+                }
+
+                var end = index;
+                while (end < compact.Length && char.IsDigit(compact[end]))
+                    end++;
+
+                var significantStart = index;
+                while (significantStart < end && compact[significantStart] == '0')
+                    significantStart++;
+
+                if (significantStart < end)
+                    normalized.Append(compact, significantStart, end - significantStart);
+                else if (index > 0)
+                    normalized.Append('0');
+
+                index = end;
+            }
+
+            return normalized.ToString();
+        }
+
+        public static bool LikelyDuplicate(
+            string? noA, decimal amountA, string? currencyA, DateTime dateA,
+            string? noB, decimal amountB, string? currencyB, DateTime dateB)
+        {
+            var normalizedA = NormaliseInvoiceNo(noA);
+            var sameNo = normalizedA.Length > 0 &&
+                string.Equals(normalizedA, NormaliseInvoiceNo(noB), StringComparison.Ordinal);
+            var sameCurrency = !string.IsNullOrWhiteSpace(currencyA) &&
+                !string.IsNullOrWhiteSpace(currencyB) &&
+                string.Equals(currencyA.Trim(), currencyB.Trim(), StringComparison.OrdinalIgnoreCase);
+            // Raw transaction amounts are comparable only when their currencies agree.
+            // Do not flag USD 100 and ZWG 100 as duplicates merely because their numerals match.
+            var sameAmountAndDate = sameCurrency && amountA == amountB && dateA.Date == dateB.Date;
             return sameNo || sameAmountAndDate;
         }
 

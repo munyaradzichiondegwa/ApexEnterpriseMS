@@ -11,7 +11,7 @@ using Microsoft.IdentityModel.Tokens;
 namespace ApexERP.Application.Security
 {
     public record LoginResult(string AccessToken, string RefreshToken, DateTime ExpiresAt, Guid UserId, Guid CompanyId, string Role,
-        IReadOnlyList<string> Permissions);
+        IReadOnlyList<string> Permissions, string FunctionalCurrency);
 
     public record MfaSetup(string Secret, string ProvisioningUri);
 
@@ -142,19 +142,25 @@ namespace ApexERP.Application.Security
                 : user.Role;
             if (effectiveRole == null) throw new UnauthorizedAccessException("The selected company role is unavailable.");
 
-            var tenantId = await _db.Companies.IgnoreQueryFilters()
+            var companyContext = await _db.Companies.IgnoreQueryFilters()
                 .Where(c => c.Id == effectiveCompanyId && c.IsActive)
-                .Select(c => c.TenantId)
+                .Select(c => new { c.TenantId, c.FunctionalCurrency })
                 .SingleOrDefaultAsync(ct);
-            if (!tenantId.HasValue || !await _db.CustomerOrganisations.IgnoreQueryFilters()
-                    .AnyAsync(t => t.Id == tenantId.Value && t.IsActive, ct))
+            if (companyContext is null || !companyContext.TenantId.HasValue ||
+                !await _db.CustomerOrganisations.IgnoreQueryFilters()
+                    .AnyAsync(t => t.Id == companyContext.TenantId.Value && t.IsActive, ct))
                 throw new InvalidOperationException("The customer's tenant is missing or inactive. Contact the platform administrator.");
+
+            var tenantId = companyContext.TenantId.Value;
+            var functionalCurrency = (companyContext.FunctionalCurrency ?? string.Empty).Trim().ToUpperInvariant();
+            if (functionalCurrency.Length != 3 || functionalCurrency.Any(character => character is < 'A' or > 'Z'))
+                throw new InvalidOperationException("The active legal entity has no valid ISO 4217 functional currency. Correct its accounting configuration before issuing a session.");
 
             var expiresAt = DateTime.UtcNow.AddMinutes(15);
             var claims = new List<Claim>
             {
                 new(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-                new("tenant_id", tenantId.Value.ToString()),
+                new("tenant_id", tenantId.ToString()),
                 new("company_id", effectiveCompanyId.ToString()),
                 new("email", user.Email),
                 new(ClaimTypes.Role, effectiveRole.Name),
@@ -174,7 +180,7 @@ namespace ApexERP.Application.Security
             await _db.SaveChangesAsync(ct);
 
             var permissions = PermissionEvaluator.Parse(effectiveRole.PermissionsJson).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
-            return new LoginResult(accessToken, opaque, expiresAt, user.Id, effectiveCompanyId, effectiveRole.Name, permissions);
+            return new LoginResult(accessToken, opaque, expiresAt, user.Id, effectiveCompanyId, effectiveRole.Name, permissions, functionalCurrency);
         }
 
 

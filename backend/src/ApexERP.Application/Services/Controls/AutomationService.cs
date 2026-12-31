@@ -42,7 +42,27 @@ namespace ApexERP.Application.Services
     {
         public AccrualService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
-        public async Task<AccrualSchedule> CreateAsync(Guid companyId, string description, decimal amount, string currency, DateTime accrualDate,
+        public Task<AccrualSchedule> CreateAsync(Guid companyId, string description, decimal amount, string? currency,
+            DateTime accrualDate, Guid expenseAccountId, Guid liabilityAccountId, Guid? supplierId,
+            bool autoReverse, Guid? costCentreId, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var functionalCurrency = JournalValidator.NormaliseCurrency(await Db.Companies
+                    .Where(c => c.Id == companyId).Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token))
+                    ?? throw new InvalidOperationException("A valid company functional currency is required for accrual capture.");
+                var selectedCurrency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
+                    ?? throw new InvalidOperationException("A valid accrual currency is required.");
+                if (accrualDate.Date <= DateTime.UtcNow.Date)
+                    await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, selectedCurrency, accrualDate, token);
+                return await CreateAccrualCoreAsync(companyId, description, amount, selectedCurrency, accrualDate,
+                    expenseAccountId, liabilityAccountId, supplierId, autoReverse, costCentreId, userId, token);
+            }, ct);
+        }
+
+        private async Task<AccrualSchedule> CreateAccrualCoreAsync(Guid companyId, string description, decimal amount, string currency, DateTime accrualDate,
             Guid expenseAccountId, Guid liabilityAccountId, Guid? supplierId, bool autoReverse, Guid? costCentreId, Guid userId, CancellationToken ct = default)
         {
             if (amount <= 0) throw new InvalidOperationException("The accrual amount must be positive.");
@@ -73,13 +93,15 @@ namespace ApexERP.Application.Services
         public Task<AccrualSchedule> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved accruals can be posted.");
+                var rate = await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, a.Currency, a.AccrualDate, token);
                 var je = await Gl.PostAsync(companyId, a.AccrualDate, JournalSource.Accrual, $"Accrual: {a.Description}", $"ACR-{a.Id.ToString("N")[..8]}",
                     new[]
                     {
-                        new GlLineRequest(a.ExpenseAccountId, a.Amount, 0, a.Currency, 1m, a.CostCentreId, a.Description),
-                        new GlLineRequest(a.AccruedLiabilityAccountId, 0, a.Amount, a.Currency, 1m, null, "Accrued liability")
+                        new GlLineRequest(a.ExpenseAccountId, a.Amount, 0, a.Currency, rate, a.CostCentreId, a.Description),
+                        new GlLineRequest(a.AccruedLiabilityAccountId, 0, a.Amount, a.Currency, rate, null, "Accrued liability")
                     }, token, userId);
                 a.JournalEntryId = je.Id; a.Status = "Posted";
                 Audit.Record(companyId, userId, "Accrual.Posted", "Accruals", nameof(AccrualSchedule), a.Id, null, new { je.EntryNo });
@@ -104,6 +126,7 @@ namespace ApexERP.Application.Services
         private Task ReverseOneAsync(Guid companyId, Guid id, DateTime date, string reason, Guid? userId, CancellationToken ct) =>
             Db.InTransactionAsync<bool>(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Posted" || a.JournalEntryId == null) return false;
                 var rev = await Gl.ReverseAsync(companyId, a.JournalEntryId.Value, date, reason, token, userId);
@@ -115,6 +138,7 @@ namespace ApexERP.Application.Services
         public Task<AccrualSchedule> MatchToInvoiceAsync(Guid companyId, Guid accrualId, Guid apInvoiceId, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, accrualId, token);
                 var inv = await Db.ApInvoices.FirstOrDefaultAsync(i => i.Id == apInvoiceId && i.CompanyId == companyId, token) ?? throw new InvalidOperationException("Invoice not found.");
                 if (a.SupplierId != null && a.SupplierId != inv.SupplierId) throw new InvalidOperationException("The invoice is from a different supplier.");
@@ -143,7 +167,27 @@ namespace ApexERP.Application.Services
     {
         public PrepaymentService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, AuditService audit) : base(db, gl, gov, audit) { }
 
-        public async Task<PrepaymentSchedule> CreateAsync(Guid companyId, string description, decimal total, string currency, DateTime start, int months,
+        public Task<PrepaymentSchedule> CreateAsync(Guid companyId, string description, decimal total,
+            string? currency, DateTime start, int months, Guid prepaidAssetAccountId, Guid expenseAccountId,
+            Guid? supplierId, Guid? costCentreId, Guid userId, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var functionalCurrency = JournalValidator.NormaliseCurrency(await Db.Companies
+                    .Where(c => c.Id == companyId).Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token))
+                    ?? throw new InvalidOperationException("A valid company functional currency is required for prepayment capture.");
+                var selectedCurrency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
+                    ?? throw new InvalidOperationException("A valid prepayment currency is required.");
+                if (start.Date <= DateTime.UtcNow.Date)
+                    await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, selectedCurrency, start, token);
+                return await CreatePrepaymentCoreAsync(companyId, description, total, selectedCurrency, start, months,
+                    prepaidAssetAccountId, expenseAccountId, supplierId, costCentreId, userId, token);
+            }, ct);
+        }
+
+        private async Task<PrepaymentSchedule> CreatePrepaymentCoreAsync(Guid companyId, string description, decimal total, string currency, DateTime start, int months,
             Guid prepaidAssetAccountId, Guid expenseAccountId, Guid? supplierId, Guid? costCentreId, Guid userId, CancellationToken ct = default)
         {
             if (months < 1 || months > 120) throw new InvalidOperationException("The period must be between 1 and 120 months.");
@@ -193,15 +237,17 @@ namespace ApexERP.Application.Services
         private Task PostLineAsync(Guid companyId, Guid scheduleId, Guid lineId, Guid? userId, CancellationToken ct) =>
             Db.InTransactionAsync<bool>(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var p = await Db.PrepaymentSchedules.Include(x => x.Lines).FirstAsync(x => x.Id == scheduleId && x.CompanyId == companyId, token);
                 var line = p.Lines.First(l => l.Id == lineId);
                 if (line.JournalEntryId != null) return false;
+                var rate = await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, p.Currency, p.StartDate, token);
                 var je = await Gl.PostAsync(companyId, MonthEnd(line.PeriodStart), JournalSource.Prepayment, $"Prepayment amortisation: {p.Description} ({line.Sequence}/{p.Months})",
                     $"PPD-{p.Id.ToString("N")[..8]}-{line.Sequence}",
                     new[]
                     {
-                        new GlLineRequest(p.ExpenseAccountId, line.Amount, 0, p.Currency, 1m, p.CostCentreId, p.Description),
-                        new GlLineRequest(p.PrepaidAssetAccountId, 0, line.Amount, p.Currency, 1m, null, "Prepayment released")
+                        new GlLineRequest(p.ExpenseAccountId, line.Amount, 0, p.Currency, rate, p.CostCentreId, p.Description),
+                        new GlLineRequest(p.PrepaidAssetAccountId, 0, line.Amount, p.Currency, rate, null, "Prepayment released")
                     }, token, userId);
                 line.JournalEntryId = je.Id; line.PostedAt = DateTime.UtcNow;
                 if (p.Lines.All(l => l.JournalEntryId != null)) p.Status = "Completed";
@@ -233,7 +279,30 @@ namespace ApexERP.Application.Services
 
         private static int MonthsInclusive(DateTime a, DateTime b) => (b.Year - a.Year) * 12 + b.Month - a.Month + 1;
 
-        public async Task<RevenueContract> CreateContractAsync(Guid companyId, string contractNo, Guid customerId, DateTime start, DateTime? end, decimal transactionPrice,
+        public Task<RevenueContract> CreateContractAsync(Guid companyId, string contractNo, Guid customerId,
+            DateTime start, DateTime? end, decimal transactionPrice, string? currency, Guid receivableAccountId,
+            Guid contractLiabilityAccountId, Guid? contractAssetAccountId,
+            IReadOnlyList<ObligationRequest> obligations, Guid userId, Guid? modifiedFrom = null,
+            string? modificationNote = null, CancellationToken ct = default)
+        {
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var functionalCurrency = JournalValidator.NormaliseCurrency(await Db.Companies
+                    .Where(c => c.Id == companyId).Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token))
+                    ?? throw new InvalidOperationException("A valid company functional currency is required for revenue-contract capture.");
+                var selectedCurrency = JournalValidator.NormaliseCurrency(
+                    string.IsNullOrWhiteSpace(currency) ? functionalCurrency : currency)
+                    ?? throw new InvalidOperationException("A valid revenue-contract currency is required.");
+                if (start.Date <= DateTime.UtcNow.Date)
+                    await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, selectedCurrency, start, token);
+                return await CreateRevenueContractCoreAsync(companyId, contractNo, customerId, start, end,
+                    transactionPrice, selectedCurrency, receivableAccountId, contractLiabilityAccountId,
+                    contractAssetAccountId, obligations, userId, modifiedFrom, modificationNote, token);
+            }, ct);
+        }
+
+        private async Task<RevenueContract> CreateRevenueContractCoreAsync(Guid companyId, string contractNo, Guid customerId, DateTime start, DateTime? end, decimal transactionPrice,
             string currency, Guid receivableAccountId, Guid contractLiabilityAccountId, Guid? contractAssetAccountId, IReadOnlyList<ObligationRequest> obligations,
             Guid userId, Guid? modifiedFrom = null, string? modificationNote = null, CancellationToken ct = default)
         {
@@ -287,14 +356,16 @@ namespace ApexERP.Application.Services
         public Task<RevenueContract> BillAsync(Guid companyId, Guid id, decimal amount, DateTime date, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var c = await Load(companyId, id, token);
                 if (c.Status != "Active") throw new InvalidOperationException("Only active contracts can be billed.");
                 if (amount <= 0 || c.BilledToDate + amount > c.TransactionPrice) throw new InvalidOperationException("The billing amount must be positive and cannot exceed the unbilled contract price.");
+                var rate = await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, companyId, c.Currency, date, token);
                 var je = await Gl.PostAsync(companyId, date, JournalSource.Revenue, $"Contract billing {c.ContractNo}", $"{c.ContractNo}-BILL-{c.BilledToDate + amount:0.##}",
                     new[]
                     {
-                        new GlLineRequest(c.ReceivableAccountId, amount, 0, c.Currency, 1m, null, "Contract billing"),
-                        new GlLineRequest(c.ContractLiabilityAccountId, 0, amount, c.Currency, 1m, null, "Contract liability")
+                        new GlLineRequest(c.ReceivableAccountId, amount, 0, c.Currency, rate, null, "Contract billing"),
+                        new GlLineRequest(c.ContractLiabilityAccountId, 0, amount, c.Currency, rate, null, "Contract liability")
                     }, token, userId);
                 c.BilledToDate += amount; c.BillingJournalEntryId = je.Id;
                 Audit.Record(companyId, userId, "RevenueContract.Billed", "Revenue", nameof(RevenueContract), c.Id, null, new { amount });
@@ -322,6 +393,7 @@ namespace ApexERP.Application.Services
         private Task RecogniseLineAsync(Guid companyId, Guid contractId, Guid lineId, Guid? userId, CancellationToken ct) =>
             Db.InTransactionAsync<bool>(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var c = await Load(companyId, contractId, token);
                 var ob = c.Obligations.First(o => o.Schedule.Any(l => l.Id == lineId));
                 var line = ob.Schedule.First(l => l.Id == lineId);
@@ -336,6 +408,7 @@ namespace ApexERP.Application.Services
         public Task<RevenueContract> SatisfyPointInTimeAsync(Guid companyId, Guid contractId, Guid obligationId, DateTime date, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var c = await Load(companyId, contractId, token);
                 if (c.Status != "Active") throw new InvalidOperationException("Only active contracts can be recognised.");
                 var ob = c.Obligations.FirstOrDefault(o => o.Id == obligationId && o.Pattern == "PointInTime") ?? throw new InvalidOperationException("Point-in-time obligation not found.");
@@ -357,10 +430,11 @@ namespace ApexERP.Application.Services
             if (fromAsset > 0 && c.ContractAssetAccountId == null)
                 throw new InvalidOperationException($"Revenue of {amount:N2} exceeds billings and no contract-asset account is configured. Bill the customer or set a contract-asset account.");
 
+            var rate = await ScheduleFunctionalCurrencyRate.ResolveAsync(Db, c.CompanyId, c.Currency, date, ct);
             var lines = new List<GlLineRequest>();
-            if (fromLiability > 0) lines.Add(new GlLineRequest(c.ContractLiabilityAccountId, fromLiability, 0, c.Currency, 1m, null, "Contract liability released"));
-            if (fromAsset > 0) lines.Add(new GlLineRequest(c.ContractAssetAccountId!.Value, fromAsset, 0, c.Currency, 1m, null, "Contract asset (revenue ahead of billing)"));
-            lines.Add(new GlLineRequest(ob.RevenueAccountId, 0, amount, c.Currency, 1m, null, $"Revenue: {ob.Description}"));
+            if (fromLiability > 0) lines.Add(new GlLineRequest(c.ContractLiabilityAccountId, fromLiability, 0, c.Currency, rate, null, "Contract liability released"));
+            if (fromAsset > 0) lines.Add(new GlLineRequest(c.ContractAssetAccountId!.Value, fromAsset, 0, c.Currency, rate, null, "Contract asset (revenue ahead of billing)"));
+            lines.Add(new GlLineRequest(ob.RevenueAccountId, 0, amount, c.Currency, rate, null, $"Revenue: {ob.Description}"));
             return await Gl.PostAsync(c.CompanyId, date, JournalSource.Revenue, $"Revenue {c.ContractNo}: {ob.Description}", reference, lines, ct, userId);
         }
 
@@ -371,6 +445,7 @@ namespace ApexERP.Application.Services
         public Task<RevenueContract> ModifyAsync(Guid companyId, Guid id, string newContractNo, decimal additionalPrice, DateTime newEnd, string note, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var old = await Load(companyId, id, token);
                 if (old.Status != "Active") throw new InvalidOperationException("Only active contracts can be modified.");
                 if (string.IsNullOrWhiteSpace(note)) throw new InvalidOperationException("A modification note is required.");
@@ -408,4 +483,44 @@ namespace ApexERP.Application.Services
         private async Task<RevenueContract> Load(Guid companyId, Guid id, CancellationToken ct) =>
             await Db.RevenueContracts.Include(c => c.Obligations).ThenInclude(o => o.Schedule).FirstOrDefaultAsync(c => c.Id == id && c.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Contract not found.");
     }
+}
+
+namespace ApexERP.Application.Services
+{
+    /// <summary>
+    /// Resolves transaction currency into the company's functional currency using a dated,
+    /// direct or inverse closing/transaction rate. Missing or stale rates fail closed.
+    /// </summary>
+    internal static class ScheduleFunctionalCurrencyRate
+    {
+        public static async Task<decimal> ResolveAsync(
+            ApexErpDbContext db, Guid companyId, string transactionCurrency,
+            DateTime effectiveDate, CancellationToken ct)
+        {
+            var functionalCurrency = JournalValidator.NormaliseCurrency(await db.Companies
+                .Where(c => c.Id == companyId).Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(ct))
+                ?? throw new InvalidOperationException("A valid company functional currency is required for schedule posting.");
+            var sourceCurrency = JournalValidator.NormaliseCurrency(transactionCurrency)
+                ?? throw new InvalidOperationException("A valid schedule transaction currency is required.");
+            if (sourceCurrency == functionalCurrency) return 1m;
+
+            var date = effectiveDate.Date;
+            var rates = await db.ExchangeRates.IgnoreQueryFilters()
+                .Where(r => r.CompanyId == companyId &&
+                    r.RateDate >= date.AddDays(-7) && r.RateDate < date.AddDays(1))
+                .ToListAsync(ct);
+            var selected = ExchangeRateResolver.SelectEffectiveRate(
+                rates.Where(r => r.FromCurrency == sourceCurrency && r.ToCurrency == functionalCurrency).ToList(),
+                rates.Where(r => r.FromCurrency == functionalCurrency && r.ToCurrency == sourceCurrency).ToList(),
+                date);
+            if (selected == null)
+                throw new InvalidOperationException(
+                    $"No effective {sourceCurrency}/{functionalCurrency} transaction-date exchange rate is available for {date:yyyy-MM-dd}.");
+            var rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+            if (rate <= 0m)
+                throw new InvalidOperationException("The selected schedule exchange rate must be positive.");
+            return rate;
+        }
+    }
+
 }

@@ -11,7 +11,13 @@ namespace ApexERP.Domain.Entities
         public Guid FromCompanyId { get; set; }
         public Guid ToCompanyId { get; set; }
         public bool AutoMirror { get; set; } = true;
+        /// <summary>Receiver-side AR control account used for the sender's inter-company receivable.</summary>
         public Guid DefaultSenderArAccountId { get; set; }
+        /// <summary>
+        /// Receiver-side expense or asset clearing account debited by the mirror AP invoice.
+        /// The legacy property name is retained for database/API compatibility; the supplier's
+        /// explicit ApAccountId is the separate liability control credited by the mirror.
+        /// </summary>
         public Guid DefaultReceiverApAccountId { get; set; }
         public bool IsActive { get; set; } = true;
     }
@@ -25,7 +31,7 @@ namespace ApexERP.Domain.Entities
         public DateTime TransactionDate { get; set; }
         public string? Description { get; set; }
         public decimal Amount { get; set; }
-        public string Currency { get; set; } = "USD";
+        public string Currency { get; set; } = string.Empty;
         public IntercompanyStatus Status { get; set; } = IntercompanyStatus.Unmatched;
 
         /// <summary>The AR invoice (or other source) posted in the "From" (sending) entity.</summary>

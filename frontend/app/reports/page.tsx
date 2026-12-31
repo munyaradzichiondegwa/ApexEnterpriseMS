@@ -46,7 +46,7 @@ export default function ReportsPage() {
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
   const [scenarioAnalysis, setScenarioAnalysis] = useState<any>(null);
-  const [scenarioInputs, setScenarioInputs] = useState({ horizonMonths: 12, revenueGrowth: 2, expenseGrowth: 1 });
+  const [scenarioInputs, setScenarioInputs] = useState({ horizonMonths: 12, actualsMonths: 3, revenueGrowth: 2, expenseGrowth: 1 });
   const [scenarioScopeType, setScenarioScopeType] = useState("company");
   const [scenarioScopeId, setScenarioScopeId] = useState("");
   const [scenarioCostCentreId, setScenarioCostCentreId] = useState("");
@@ -186,7 +186,11 @@ export default function ReportsPage() {
     } else if (tab === "equity" && equity) {
       equity.accounts.forEach((line: any) => rows.push({ section: "Changes in Equity", name: line.accountName, amount: line.closingBalance, details: `Opening ${line.openingBalance}; profit ${line.profitForPeriod}; OCI ${line.ociMovement}; dividends ${line.dividendsDeclared}; share capital ${line.shareCapitalMovement}; other ${line.otherMovement}` }));
     } else if (tab === "cashflow" && cashFlow) {
-      rows.push({ section: "Operating Activities", name: "Net Profit", amount: cashFlow.netProfit });
+      rows.push({
+        section: "Operating Activities",
+        name: cashFlow.operatingProfitStartingPointLabel || "Profit or loss",
+        amount: cashFlow.operatingProfitStartingPoint ?? cashFlow.netProfit,
+      });
       cashFlow.operatingAdjustments.forEach((line: any) => rows.push({ section: "Operating Activities", name: line.label, amount: line.amount }));
       cashFlow.investingActivities.forEach((line: any) => rows.push({ section: "Investing Activities", name: line.label, amount: line.amount }));
       cashFlow.financingActivities.forEach((line: any) => rows.push({ section: "Financing Activities", name: line.label, amount: line.amount }));
@@ -204,6 +208,12 @@ export default function ReportsPage() {
       notes.tradeReceivablesAgeing.forEach((line: any) => rows.push({ section: "Trade Receivables Ageing", name: line.customerName, details: `Current ${line.current}; 30d ${line.days30}; 60d ${line.days60}; 90d+ ${line.days90Plus}` }));
       notes.tradePayablesAgeing.forEach((line: any) => rows.push({ section: "Trade Payables Ageing", name: line.supplierName, details: `Current ${line.current}; 30d ${line.days30}; 60d ${line.days60}; 90d+ ${line.days90Plus}` }));
       notes.relatedPartyTransactions.forEach((line: any) => rows.push({ section: "Related Party Transactions", name: line.counterpartyCompanyName, amount: line.amount, details: `Direction ${line.direction}; status ${line.status}` }));
+      notes.financingLiabilityMovements?.forEach((line: any) => rows.push({
+        section: "IAS 7 Financing Liability Movements", name: `${line.accountCode} — ${line.accountName}`,
+        amount: line.closingBalance,
+        details: `Opening ${line.openingBalance}; financing cash flows ${line.financingCashFlows}; FX changes ${line.foreignExchangeChanges}; other changes ${line.otherChanges}; reconciliation difference ${line.reconciliationDifference}; source references ${(line.otherChangeSourceReferences || []).join("; ")}`
+      }));
+      if (notes.financingLiabilityMovementStatus) rows.push({ section: "IAS 7 Financing Liability Movement Status", details: notes.financingLiabilityMovementStatus });
       notes.segmentReporting.forEach((line: any) => rows.push({ section: "Segment Reporting", name: line.segmentName, amount: line.result, details: `Revenue ${line.revenue}; expense ${line.expense}` }));
       notes.otherDisclosures.forEach((line: any) => rows.push({ section: "Other Disclosures", name: line.noteTitle, details: line.noteBody }));
     } else if (tab === "coverage" && dataCoverage.length > 0) {
@@ -624,8 +634,11 @@ export default function ReportsPage() {
       const response = await api.post(`/reports/management-dashboard?${query.toString()}`, {
         asOfDate: range.to,
         horizonMonths: scenarioInputs.horizonMonths,
+        actualsMonths: scenarioInputs.actualsMonths,
         fundCentreId: scenarioScopeType === "fund-centre" ? scenarioScopeId || null : null,
         costCentreId: scenarioCostCentreId || null,
+        branchId: scenarioScopeType === "branch" ? scenarioScopeId || null : null,
+        segmentId: scenarioScopeType === "segment" ? scenarioScopeId || null : null,
         scenarios: [
           { name: "Baseline", monthlyRevenueGrowthPercent: 0, monthlyExpenseGrowthPercent: 0 },
           { name: "User scenario", monthlyRevenueGrowthPercent: scenarioInputs.revenueGrowth, monthlyExpenseGrowthPercent: scenarioInputs.expenseGrowth }
@@ -636,6 +649,7 @@ export default function ReportsPage() {
         scenarioGrantBudgetComparison: response.data.scenarioGrantBudgetComparison,
         scenarioPublicSectorBudgetAlignment: response.data.scenarioPublicSectorBudgetAlignment,
         approvedGrantBudget: response.data.approvedGrantBudget,
+        approvedGrantForecastBudget: response.data.approvedGrantForecastBudget,
         approvedPublicSectorBudget: response.data.approvedPublicSectorBudget,
         projectGlBridge: response.data.projectGlBridge
       });
@@ -907,6 +921,13 @@ export default function ReportsPage() {
                 onChange={e => setScenarioInputs({ ...scenarioInputs, horizonMonths: Math.max(1, Math.min(24, Number(e.target.value) || 1)) })} />
             </div>
             <div>
+              <label className="label">Actuals baseline (months)</label>
+              <select className="input w-28" value={scenarioInputs.actualsMonths}
+                onChange={e => setScenarioInputs({ ...scenarioInputs, actualsMonths: Number(e.target.value) })}>
+                {[3, 6, 12, 24, 36].map(months => <option key={months} value={months}>{months}</option>)}
+              </select>
+            </div>
+            <div>
               <label className="label">Monthly revenue growth (%)</label>
               <input className="input w-36" type="number" min="-100" max="100" step="0.1" value={scenarioInputs.revenueGrowth}
                 onChange={e => setScenarioInputs({ ...scenarioInputs, revenueGrowth: Math.max(-100, Math.min(100, Number(e.target.value) || 0)) })} />
@@ -927,11 +948,13 @@ export default function ReportsPage() {
                 <option value="fund-centre">Public-sector fund centre</option>
                 <option value="grant">Grant</option>
                 <option value="project">Project</option>
+                <option value="branch">Branch</option>
+                <option value="segment">Operating segment</option>
               </select>
             </div>
             {scenarioScopeType !== "company" && (
               <div>
-                <label className="label">{scenarioScopeType === "fund-centre" ? "Fund centre" : scenarioScopeType === "grant" ? "Grant" : "Project"}</label>
+                <label className="label">{scenarioScopeType === "fund-centre" ? "Fund centre" : scenarioScopeType === "grant" ? "Grant" : scenarioScopeType === "project" ? "Project" : scenarioScopeType === "branch" ? "Branch" : "Operating segment"}</label>
                 <select className="input min-w-56" value={scenarioScopeId} onChange={e => setScenarioScopeId(e.target.value)}>
                   <option value="">Select scope</option>
                   {(dimensionOptions[scenarioScopeType] ?? []).map((option: any) => (
@@ -959,7 +982,7 @@ export default function ReportsPage() {
             </div>
             <button className="btn-primary" onClick={() => void runScenarioAnalysis()} disabled={loading || !range.to || (scenarioScopeType !== "company" && !scenarioScopeId) || (scenarioScopeType === "fund-centre" && !scenarioPublicSectorFinancialYear.trim())}>Run scenario analysis</button>
           </div>
-          <p className="text-xs text-slate-500">The baseline uses the trailing three calendar months of posted GL income and expense within the selected scope. Approved grant and aligned public-sector budgets are compared by GL account without being substituted for scenario assumptions. Project lifetime budgets remain separate from periodised forecasts. This is a management what-if analysis, not an approved forecast or complete cash forecast.</p>
+          <p className="text-xs text-slate-500">The baseline uses the selected trailing {scenarioInputs.actualsMonths} calendar months of posted GL income and expense within the selected scope. Approved grant and aligned public-sector budgets are compared by GL account without being substituted for scenario assumptions. Project lifetime budgets remain separate from periodised forecasts. This is a management what-if analysis, not an approved forecast or complete cash forecast.</p>
           {scenarioAnalysis && (
             <>
               <div className="grid md:grid-cols-2 gap-3">
@@ -1012,7 +1035,7 @@ export default function ReportsPage() {
                 <div className="card overflow-x-auto">
                   <h3 className="font-semibold mb-2">Approved public-sector budget vs scenario forecast</h3>
                   <p className="text-xs text-slate-500 mb-2">{scenarioAnalysis.scenarioPublicSectorBudgetAlignment.basis}</p>
-                  <p className="text-xs mb-2">Comparable: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isComparable ? "Yes" : "No — fiscal period or fund-centre scope is not aligned"}</p>
+                  <p className="text-xs mb-2">Period aligned: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isPeriodAligned ? "Yes" : "No"} · Comparable: {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.isComparable ? "Yes" : "No — fiscal period or fund-centre scope is not aligned"}</p>
                   {scenarioAnalysis.scenarioPublicSectorBudgetAlignment.scenarios ? scenarioAnalysis.scenarioPublicSectorBudgetAlignment.scenarios.map((scenario: any) => (
                     <div key={scenario.name} className="mb-4">
                       <strong>{scenario.name}</strong>
@@ -1044,6 +1067,34 @@ export default function ReportsPage() {
               )}
               {scenarioAnalysis.approvedPublicSectorBudget && (
                 <div className="card text-xs text-slate-500">Approved public-sector allocation: {scenarioAnalysis.approvedPublicSectorBudget.comparable ? "comparable" : "not comparable"} · {scenarioAnalysis.approvedPublicSectorBudget.basisNote}</div>
+              )}
+              {scenarioScopeType === "project" && scenarioAnalysis.actualAccountBreakdown?.length > 0 && (
+                <div className="card overflow-x-auto">
+                  <h3 className="font-semibold mb-2">Project posted costs by GL account</h3>
+                  <p className="text-xs text-slate-500 mb-2">Expense actuals are restricted to the selected project and the selected {scenarioAnalysis.actualsMonths}-month scenario baseline period. The lifetime project budget bridge above is kept separate from these period actuals.</p>
+                  <table className="table-base"><thead><tr><th>Account</th><th className="text-right">Posted cost</th><th className="text-right">Journals</th><th className="text-right">Lines</th></tr></thead>
+                    <tbody>{scenarioAnalysis.actualAccountBreakdown.filter((line: any) => line.accountType === "Expense").map((line: any) => (
+                      <tr key={line.accountId}><td>{line.accountCode} — {line.accountName}</td><td className="text-right">{fmt(line.amount)}</td>
+                        <td className="text-right">{line.journalCount}</td><td className="text-right">{line.lineCount}</td></tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              )}
+              {scenarioAnalysis.monthlyAccountBreakdown?.length > 0 && (
+                <div className="card overflow-x-auto">
+                  <h3 className="font-semibold mb-2">Monthly actuals by account and source</h3>
+                  <p className="text-xs text-slate-500 mb-2">Posted ledger actuals for the selected company, date window and scope, retaining monthly account and source-journal evidence.</p>
+                  <table className="table-base"><thead><tr><th>Month</th><th>Account</th><th>Type</th><th className="text-right">Actual</th><th className="text-right">Journals</th><th>Sources</th></tr></thead>
+                    <tbody>{scenarioAnalysis.monthlyAccountBreakdown.map((line: any) => (
+                      <tr key={line.accountId + String(line.periodStart)}>
+                        <td>{String(line.periodStart).slice(0, 7)}</td><td>{line.accountCode} — {line.accountName}</td>
+                        <td>{line.accountType}</td><td className="text-right">{fmt(line.amount)}</td>
+                        <td className="text-right">{line.journalCount}</td>
+                        <td className="text-xs">{(line.sources ?? []).map((source: any) => source.source + " (" + source.journalCount + ")").join(", ")}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
               )}
               {scenarioAnalysis.actualAccountBreakdown?.length > 0 && (
                 <div className="card overflow-x-auto">
@@ -1376,7 +1427,7 @@ export default function ReportsPage() {
         <div className="card space-y-4">
           <div>
             <h3 className="font-semibold mb-2">Operating Activities</h3>
-            <div className="flex justify-between text-sm py-1"><span>Net Profit</span><span>{fmt(cashFlow.netProfit)}</span></div>
+            <div className="flex justify-between text-sm py-1"><span>{cashFlow.operatingProfitStartingPointLabel || "Profit or loss"}</span><span>{fmt(cashFlow.operatingProfitStartingPoint ?? cashFlow.netProfit)}</span></div>
             {cashFlow.operatingAdjustments.map((l: any, i: number) => (<div key={i} className="flex justify-between text-sm py-1"><span>{l.label}</span><span>{fmt(l.amount)}</span></div>))}
             <div className="border-t pt-2 mt-1 font-semibold flex justify-between"><span>Net Cash from Operating Activities</span><span>{fmt(cashFlow.netCashFromOperating)}</span></div>
           </div>
@@ -1433,6 +1484,37 @@ export default function ReportsPage() {
                   <td className="text-right">{fmt(p.depreciationCharge)}</td><td className="text-right">{fmt(p.closingAccDep)}</td><td className="text-right font-medium">{fmt(p.closingNbv)}</td></tr>
               ))}</tbody>
             </table>
+          </div>
+
+          <div className="card overflow-x-auto">
+            <h3 className="font-semibold mb-2">2b. Financing Liabilities — IAS 7.44A–44E</h3>
+            <p className="text-sm text-slate-600 mb-3">{notes.financingLiabilityMovementStatus}</p>
+            <table className="table-base">
+              <thead><tr><th>Liability</th><th>Opening</th><th>Financing Cash Flows</th><th>FX Changes</th><th>Other Changes</th><th>Closing</th><th>Difference</th></tr></thead>
+              <tbody>{(notes.financingLiabilityMovements || []).map((line: any, i: number) => (
+                <tr key={line.accountCode || i}>
+                  <td>{line.accountCode} — {line.accountName}</td>
+                  <td className="text-right">{fmt(line.openingBalance)}</td>
+                  <td className="text-right">{fmt(line.financingCashFlows)}</td>
+                  <td className="text-right">{fmt(line.foreignExchangeChanges)}</td>
+                  <td className="text-right">{fmt(line.otherChanges)}</td>
+                  <td className="text-right font-medium">{fmt(line.closingBalance)}</td>
+                  <td className="text-right">{fmt(line.reconciliationDifference)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {(notes.financingLiabilityMovements || []).some((line: any) => line.requiresOtherChangeExplanation) && (
+              <div className="mt-3 space-y-2 text-sm">
+                {(notes.financingLiabilityMovements || []).filter((line: any) => line.requiresOtherChangeExplanation).map((line: any) => (
+                  <div key={line.accountCode}>
+                    <div className="font-medium">{line.accountCode} — explain other movements of {fmt(line.otherChanges)}</div>
+                    <ul className="list-disc pl-5 text-slate-600">
+                      {(line.otherChangeSourceReferences || []).map((reference: string, index: number) => <li key={index}>{reference}</li>)}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="card overflow-x-auto">

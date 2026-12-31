@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "pr146-customer-return-lifecycle-2026-12-24",
-  "branch": "engineering/crm-sales-lifecycle-20261224",
-  "sourceFileCount": 110,
-  "migrationIdCount": 111,
+  "generatedFrom": "pr184-case-insensitive-supplier-finance-provider-reference-2026-12-31",
+  "branch": "engineering/application-wide-gap-remediation-184",
+  "sourceFileCount": 116,
+  "migrationIdCount": 117,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2623,6 +2623,109 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261225090000"
+    },
+    {
+      "migrationId": "20261230091500_RemovePayrollRunCurrencyUsdDefault",
+      "className": "RemovePayrollRunCurrencyUsdDefault",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261230091500_RemovePayrollRunCurrencyUsdDefault.cs",
+      "sourceSha": "2e88189db5e1936634cc9882aaccdb83b6d60b25",
+      "operations": {
+        "AlterColumn": 1
+      },
+      "referencedIdentifiers": [
+        "Currency",
+        "PayrollRuns"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261230091500"
+    },
+    {
+      "migrationId": "20261230160000_ValidateCapturedApWhtRate",
+      "className": "ValidateCapturedApWhtRate",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261230160000_ValidateCapturedApWhtRate.cs",
+      "sourceSha": "c9a75b8b9e14ee66dcbab1fd71a2ebf1fdfe3fed",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261230160000"
+    },
+    {
+      "migrationId": "20261230170000_EnforceApCreditActiveUniquenessOnActiveRows",
+      "className": "EnforceApCreditActiveUniquenessOnActiveRows",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261230170000_EnforceApCreditActiveUniquenessOnActiveRows.cs",
+      "sourceSha": "33c2b83cde3e332b2e14b2858902fcde3f389e61",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261230170000"
+    },
+    {
+      "migrationId": "20261230190000_AddSupplierFinanceDisclosureRegister",
+      "className": "AddSupplierFinanceDisclosureRegister",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261230190000_AddSupplierFinanceDisclosureRegister.cs",
+      "sourceSha": "4636798766582e56f571ee8bb113e153169d905c",
+      "operations": {
+        "CreateIndex": 7,
+        "CreateTable": 3,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ApInvoices",
+        "ArrangementId",
+        "CK_SupplierFinanceProviderPayments_Amount",
+        "CompanyId",
+        "EntityPaymentDueDate",
+        "FinanceProviderName",
+        "ProviderReference",
+        "SupplierFinanceArrangements",
+        "SupplierFinanceLiabilities",
+        "SupplierFinanceProviderPayments",
+        "SupplierFinanceLiabilityId",
+        "fn_guard_supplier_finance_company",
+        "trg_supplier_finance_liability_company",
+        "trg_supplier_finance_provider_payment_company"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261230190000"
+    },
+    {
+      "migrationId": "20261231200000_AddFixedAssetAvailableForUseDate",
+      "className": "AddFixedAssetAvailableForUseDate",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261231200000_AddFixedAssetAvailableForUseDate.cs",
+      "sourceSha": "c9896d5f129780be8d98451942cd096493591c0d",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "FixedAssets",
+        "AvailableForUseDate"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261231200000"
+    },
+    {
+      "migrationId": "20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference",
+      "className": "EnforceCaseInsensitiveSupplierFinanceProviderReference",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference.cs",
+      "sourceSha": "a30152b91f3fac593816820058f490b70f865446",
+      "operations": {
+        "DropIndex": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "CompanyId",
+        "ProviderReference",
+        "SupplierFinanceLiabilityId",
+        "SupplierFinanceProviderPayments",
+        "UX_SupplierFinanceProviderPayments_Company_Liability_Ref_CI",
+        "IX_SupplierFinanceProviderPayments_CompanyId_SupplierFinanceLiabilityId_ProviderReference"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261231210000"
     }
   ],
   "verificationBaseline": {

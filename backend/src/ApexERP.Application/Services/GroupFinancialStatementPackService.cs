@@ -52,6 +52,14 @@ public sealed record GroupNoteConsolidatedAmount(
     string Schedule, string Description, string PresentationCurrency,
     decimal PresentationAmount, int ContributingEntityCount);
 public sealed record GroupSourceScheduleEvidence(Guid CompanyId, Guid RegisterId, Guid PolicyId, string Kind, string Currency, string SourceReference, string LedgerReference, object Result);
+internal sealed record IncomeTaxCashFlowMovement(
+    Guid CompanyId, Guid JournalEntryId, DateTime EntryDate, Guid TaxControlLineId,
+    Guid CashLineId, Guid TaxControlAccountId, Guid CashAccountId, decimal CashMovement,
+    CashFlowCategory ActivityCategory, string Caption);
+
+internal sealed record IncomeTaxCashFlowEvidence(
+    IReadOnlyList<IncomeTaxCashFlowMovement> Movements, IReadOnlySet<Guid> TaxControlAccountIds);
+
 public sealed record GroupNotesDisclosureResult(
     string PresentationCurrency, IReadOnlyList<GroupEntityNotesDisclosure> EntitySchedules,
     IReadOnlyList<GroupIntercompanyDisclosure> IntraGroupTransactions,
@@ -302,6 +310,8 @@ public sealed class GroupFinancialStatementPackService
                     else if (result is TaxScheduleResult tax)
                     {
                         amounts.Add(("Current tax payable closing", tax.CurrentTaxPayableClosing));
+                        if (tax.CurrentTaxReceivableClosing != 0m)
+                            amounts.Add(("Current tax receivable closing", tax.CurrentTaxReceivableClosing));
                         foreach (var t in tax.DeferredTax)
                         {
                             if (!t.Currency.Equals(basis.Currency, StringComparison.OrdinalIgnoreCase))
@@ -310,9 +320,12 @@ public sealed class GroupFinancialStatementPackService
                             amounts.Add(($"Deferred tax liability {t.Jurisdiction}/{t.TaxAuthority}", t.DeferredTaxLiability));
                         }
                     }
-                    await RequireScheduleLedgerBalancesAsync(entity.CompanyId, end, basis, amounts, ct);
-                    await RequireScheduleMovementLedgerBalancesAsync(entity.CompanyId, start, end,
+                    await RequireScheduleLedgerBalancesAsync(_db, entity.CompanyId, end, basis, amounts, ct);
+                    await RequireScheduleMovementLedgerBalancesAsync(_db, entity.CompanyId, start, end,
                         d.Kind, d.Payload, basis, ct);
+                    if (d.Kind == "income-tax")
+                        await RequireIncomeTaxCashCounterpartEvidenceAsync(
+                            _db, entity.CompanyId, start, end, d.Payload, basis, ct);
                     evidence.Add(new(entity.CompanyId, register.Id, policy.RuleId, d.Kind, basis.Currency,
                         d.SourceReference, d.LedgerReference, result));
                     var from = entity.FunctionalCurrency.Trim().ToUpperInvariant();
@@ -405,55 +418,337 @@ public sealed class GroupFinancialStatementPackService
             throw new InvalidOperationException("Every non-zero opening balance and period movement requires an explicit company GL account mapping and ledger sign.");
     }
 
-    private async Task RequireScheduleMovementLedgerBalancesAsync(Guid companyId, DateTime periodStart,
-        DateTime periodEnd, string kind, JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
+    internal static async Task RequireScheduleMovementLedgerBalancesAsync(ApexErpDbContext db,
+        Guid companyId, DateTime periodStart, DateTime periodEnd, string kind, JsonElement payload,
+        SourceScheduleBasis basis, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(db);
         RequireScheduleMovementLedgerMappings(kind, payload, basis);
         var amounts = ResolveScheduleMovementAmounts(kind, payload)
             .Where(x => x.Amount != 0m).ToDictionary(x => x.Caption, x => x.Amount, StringComparer.Ordinal);
         var mappings = basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>();
-        using var crossTenant = _db.CrossTenantScope();
+        using var crossTenant = db.CrossTenantScope();
         foreach (var mapping in mappings)
         {
             var accountIds = mapping.AccountIds.Distinct().ToArray();
-            var ownedCount = await _db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
+            var ownedCount = await db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
                 .CountAsync(x => x.CompanyId == companyId && accountIds.Contains(x.Id), ct);
             if (ownedCount != accountIds.Length)
                 throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' contains a missing or foreign-company GL account.");
             var opening = mapping.Caption.StartsWith("Opening ", StringComparison.Ordinal);
             var start = ReportingDates.StartInclusive(periodStart);
             var endExclusive = ReportingDates.EndExclusive(periodEnd);
-            List<(decimal BaseDebit, decimal BaseCredit)> lines;
+            List<(Guid JournalEntryId, decimal BaseDebit, decimal BaseCredit)> lines;
             if (opening)
             {
-                var openingRows = await _db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+                var openingRows = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
                     .Where(line => accountIds.Contains(line.GlAccountId) &&
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
                         line.JournalEntry.EntryDate < start)
-                    .Select(line => new { line.BaseDebit, line.BaseCredit })
+                    .Select(line => new { line.JournalEntryId, line.BaseDebit, line.BaseCredit })
                     .ToListAsync(ct);
-                lines = openingRows.Select(x => (x.BaseDebit, x.BaseCredit)).ToList();
+                lines = openingRows.Select(x => (x.JournalEntryId, x.BaseDebit, x.BaseCredit)).ToList();
             }
             else
             {
                 var lineIds = mapping.JournalLineIds.ToArray();
-                var selected = await _db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+                var selected = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
                     .Where(line => lineIds.Contains(line.Id) && accountIds.Contains(line.GlAccountId) &&
                         line.JournalEntry!.CompanyId == companyId &&
                         (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
                         line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
-                    .Select(line => new { line.Id, line.BaseDebit, line.BaseCredit })
                     .ToListAsync(ct);
                 if (selected.Count != lineIds.Length || selected.Select(x => x.Id).Distinct().Count() != lineIds.Length)
                     throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' references a missing, foreign-company, unposted or out-of-period journal line.");
-                lines = selected.Select(x => (x.BaseDebit, x.BaseCredit)).ToList();
+                var selectedJournalIds = selected.Select(line => line.JournalEntryId).Distinct().ToArray();
+                var roots = await db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(journal => selectedJournalIds.Contains(journal.Id))
+                    .Select(journal => journal.ReversalOfId ?? journal.Id)
+                    .Distinct().ToArrayAsync(ct);
+                var lifecycle = await db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Include(journal => journal.Lines)
+                    .Where(journal => journal.CompanyId == companyId &&
+                        (roots.Contains(journal.Id) ||
+                         (journal.ReversalOfId.HasValue && roots.Contains(journal.ReversalOfId.Value))))
+                    .ToListAsync(ct);
+                var expanded = selected.ToDictionary(line => line.Id);
+                foreach (var selectedLine in selected)
+                {
+                    var selectedJournal = lifecycle.SingleOrDefault(journal => journal.Id == selectedLine.JournalEntryId)
+                        ?? throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' has no resolved journal lifecycle.");
+                    var rootId = selectedJournal.ReversalOfId ?? selectedJournal.Id;
+                    var original = lifecycle.SingleOrDefault(journal => journal.Id == rootId)
+                        ?? throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' has no original journal for its reversal.");
+                    var reversal = lifecycle.SingleOrDefault(journal => journal.ReversalOfId == rootId);
+                    if (reversal == null) continue;
+                    var counterpartJournal = selectedJournal.Id == original.Id ? reversal : original;
+                    var counterparts = counterpartJournal.Lines.Where(line =>
+                        line.GlAccountId == selectedLine.GlAccountId &&
+                        line.Debit == selectedLine.Credit &&
+                        line.Credit == selectedLine.Debit &&
+                        line.BaseDebit == selectedLine.BaseCredit &&
+                        line.BaseCredit == selectedLine.BaseDebit &&
+                        string.Equals(line.Currency, selectedLine.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        line.ExchangeRate == selectedLine.ExchangeRate &&
+                        line.CostCentreId == selectedLine.CostCentreId &&
+                        line.FundCentreId == selectedLine.FundCentreId &&
+                        line.GrantId == selectedLine.GrantId &&
+                        line.TaxCodeId == selectedLine.TaxCodeId &&
+                        line.ProjectId == selectedLine.ProjectId).ToArray();
+                    if (counterparts.Length != 1)
+                        throw new InvalidOperationException($"Movement mapping '{mapping.Caption}' cannot resolve one exact reversal counterpart for journal line {selectedLine.Id}.");
+                    var counterpart = counterparts[0];
+                    if (counterpartJournal.EntryDate >= start && counterpartJournal.EntryDate < endExclusive)
+                        expanded.TryAdd(counterpart.Id, counterpart);
+                }
+                lines = expanded.Values.Select(line =>
+                    (line.JournalEntryId, line.BaseDebit, line.BaseCredit)).ToList();
             }
+            await ReconciliationService.EnsureSelectedJournalReversalEvidenceAsync(
+                db.JournalEntries, companyId,
+                lines.Select(line => line.JournalEntryId).Distinct().ToArray(), ct,
+                $"Framework source schedule movement '{mapping.Caption}'");
             var ledgerBalance = lines.Sum(line => mapping.CreditBalance
                 ? line.BaseCredit - line.BaseDebit : line.BaseDebit - line.BaseCredit) * mapping.LedgerSign;
             if (Math.Abs(ledgerBalance - amounts[mapping.Caption]) > 0.01m)
                 throw new InvalidOperationException($"Source movement '{mapping.Caption}' does not reconcile to posted GL activity; source {amounts[mapping.Caption]:N2}, ledger {ledgerBalance:N2}.");
         }
+    }
+
+    /// <summary>
+    /// Income-tax cash movements must be backed by an exact same-journal cash-equivalent line.
+    /// Tax-control movements alone are not evidence of cash paid or refunded. Non-cash
+    /// withholding credits and applications against payable are deliberately excluded.
+    /// </summary>
+    internal static async Task<IReadOnlyList<IncomeTaxCashFlowMovement>> ResolveIncomeTaxCashFlowMovementsAsync(
+        ApexErpDbContext db, Guid companyId, DateTime periodStart, DateTime periodEnd,
+        JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var input = payload.Deserialize<TaxScheduleInput>(options)
+            ?? throw new InvalidOperationException("Income-tax source register payload is invalid.");
+        var receivable = input.CurrentTaxReceivable
+            ?? throw new InvalidOperationException("Income-tax source register requires a current-tax receivable roll-forward.");
+        var cashCaptions = new Dictionary<string, decimal>(StringComparer.Ordinal)
+        {
+            ["Current tax paid"] = input.CurrentTax.TaxPaid,
+            ["Additional current tax prepayments"] = receivable.AdditionalPrepayments,
+            ["Current tax refunds received"] = receivable.RefundsReceived
+        };
+        var mappings = basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>();
+        var start = ReportingDates.StartInclusive(periodStart);
+        var endExclusive = ReportingDates.EndExclusive(periodEnd);
+        var consumedCashLines = new HashSet<(Guid JournalId, Guid LineId)>();
+        var resolved = new List<IncomeTaxCashFlowMovement>();
+
+        foreach (var (caption, amount) in cashCaptions.Where(x => x.Value != 0m))
+        {
+            var mapping = mappings.SingleOrDefault(x => x.Caption == caption)
+                ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' requires an explicit movement ledger mapping.");
+            var activityCategory = mapping.CashFlowActivityCategory ?? CashFlowCategory.Operating;
+            if (activityCategory is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing))
+                throw new InvalidOperationException($"Income-tax cash movement '{caption}' must be classified as operating, investing or financing.");
+            var lineIds = mapping.JournalLineIds.Distinct().ToArray();
+            if (lineIds.Length == 0 || lineIds.Length != mapping.JournalLineIds.Count)
+                throw new InvalidOperationException($"Income-tax cash movement '{caption}' requires unique exact journal-line references.");
+
+            var selected = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+                .Where(line => lineIds.Contains(line.Id) && mapping.AccountIds.Contains(line.GlAccountId) &&
+                    line.JournalEntry!.CompanyId == companyId &&
+                    (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                    line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
+                .ToListAsync(ct);
+            if (selected.Count != lineIds.Length || selected.Select(x => x.Id).Distinct().Count() != lineIds.Length)
+                throw new InvalidOperationException($"Income-tax cash movement '{caption}' references a missing, foreign-company, unposted or out-of-period tax-control journal line.");
+
+            var selectedJournalIds = selected.Select(x => x.JournalEntryId).Distinct().ToArray();
+            var roots = await db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(journal => selectedJournalIds.Contains(journal.Id))
+                .Select(journal => journal.ReversalOfId ?? journal.Id)
+                .Distinct().ToArrayAsync(ct);
+            var lifecycle = await db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(journal => journal.Lines)
+                .Where(journal => journal.CompanyId == companyId &&
+                    (roots.Contains(journal.Id) ||
+                     (journal.ReversalOfId.HasValue && roots.Contains(journal.ReversalOfId.Value))))
+                .ToListAsync(ct);
+            var accountIds = lifecycle.SelectMany(x => x.Lines).Select(x => x.GlAccountId).Distinct().ToArray();
+            var accounts = await db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
+                .Where(account => account.CompanyId == companyId && accountIds.Contains(account.Id))
+                .ToDictionaryAsync(account => account.Id, ct);
+
+            foreach (var selectedLine in selected)
+            {
+                if (!accounts.TryGetValue(selectedLine.GlAccountId, out var taxAccount) ||
+                    taxAccount.Type is not (GlAccountType.Asset or GlAccountType.Liability) ||
+                    taxAccount.IsBankAccount ||
+                    taxAccount.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' must map to a same-company current-tax Asset or Liability control account, not an account designated as cash.");
+
+                var selectedJournal = lifecycle.SingleOrDefault(x => x.Id == selectedLine.JournalEntryId)
+                    ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' has no resolved journal lifecycle.");
+                var rootId = selectedJournal.ReversalOfId ?? selectedJournal.Id;
+                var original = lifecycle.SingleOrDefault(x => x.Id == rootId)
+                    ?? throw new InvalidOperationException($"Income-tax cash movement '{caption}' has no original journal.");
+                var reversals = lifecycle.Where(x => x.ReversalOfId == rootId).ToArray();
+
+                void RequireCashCounterpart(JournalEntry journal, JournalLine taxLine)
+                {
+                    var candidates = journal.Lines.Where(line =>
+                        line.GlAccountId != taxLine.GlAccountId &&
+                        accounts.TryGetValue(line.GlAccountId, out var cashAccount) &&
+                        Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount(cashAccount) &&
+                        line.Debit == taxLine.Credit && line.Credit == taxLine.Debit &&
+                        line.BaseDebit == taxLine.BaseCredit && line.BaseCredit == taxLine.BaseDebit &&
+                        string.Equals(line.Currency, taxLine.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        line.ExchangeRate == taxLine.ExchangeRate).ToArray();
+                    if (candidates.Length != 1)
+                        throw new InvalidOperationException($"Income-tax cash movement '{caption}' in journal {journal.EntryNo} requires exactly one equal-and-opposite same-currency cash-equivalent GL line; found {candidates.Length}.");
+                    if (!consumedCashLines.Add((journal.Id, candidates[0].Id)))
+                        throw new InvalidOperationException($"Income-tax cash movement '{caption}' reuses a cash-equivalent journal line for more than one tax-control movement.");
+                    if (journal.EntryDate >= start && journal.EntryDate < endExclusive)
+                        resolved.Add(new IncomeTaxCashFlowMovement(companyId, journal.Id, journal.EntryDate.Date,
+                            taxLine.Id, candidates[0].Id, taxLine.GlAccountId, candidates[0].GlAccountId,
+                            candidates[0].BaseDebit - candidates[0].BaseCredit, activityCategory, caption));
+                }
+
+                if (original.Status == JournalStatus.Posted && reversals.Length == 0)
+                {
+                    if (selectedJournal.Id != original.Id || selectedJournal.Status != JournalStatus.Posted)
+                        throw new InvalidOperationException($"Income-tax cash movement '{caption}' has an invalid active journal lifecycle.");
+                    RequireCashCounterpart(original, selectedLine);
+                    continue;
+                }
+
+                if (original.Status != JournalStatus.Reversed || reversals.Length != 1 ||
+                    reversals[0].Status != JournalStatus.Posted ||
+                    !ReconciliationService.JournalReversesExactly(original, reversals[0]))
+                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' has missing, ambiguous or non-exact journal reversal evidence.");
+
+                var reversal = reversals[0];
+                var originalLine = selectedJournal.Id == original.Id
+                    ? selectedLine
+                    : original.Lines.SingleOrDefault(line =>
+                        line.GlAccountId == selectedLine.GlAccountId &&
+                        line.Debit == selectedLine.Credit && line.Credit == selectedLine.Debit &&
+                        line.BaseDebit == selectedLine.BaseCredit && line.BaseCredit == selectedLine.BaseDebit &&
+                        string.Equals(line.Currency, selectedLine.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        line.ExchangeRate == selectedLine.ExchangeRate);
+                var reversalLine = selectedJournal.Id == reversal.Id
+                    ? selectedLine
+                    : reversal.Lines.SingleOrDefault(line =>
+                        line.GlAccountId == selectedLine.GlAccountId &&
+                        line.Debit == selectedLine.Credit && line.Credit == selectedLine.Debit &&
+                        line.BaseDebit == selectedLine.BaseCredit && line.BaseCredit == selectedLine.BaseDebit &&
+                        string.Equals(line.Currency, selectedLine.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        line.ExchangeRate == selectedLine.ExchangeRate);
+                if (originalLine == null || reversalLine == null)
+                    throw new InvalidOperationException($"Income-tax cash movement '{caption}' cannot resolve its exact tax-control reversal counterpart.");
+                RequireCashCounterpart(original, originalLine);
+                RequireCashCounterpart(reversal, reversalLine);
+            }
+        }
+        return resolved.OrderBy(x => x.EntryDate).ThenBy(x => x.JournalEntryId)
+            .ThenBy(x => x.TaxControlLineId).ToArray();
+    }
+
+    internal static async Task RequireIncomeTaxCashCounterpartEvidenceAsync(
+        ApexErpDbContext db, Guid companyId, DateTime periodStart, DateTime periodEnd,
+        JsonElement payload, SourceScheduleBasis basis, CancellationToken ct)
+    {
+        using var crossTenant = db.CrossTenantScope();
+        await ResolveIncomeTaxCashFlowMovementsAsync(
+            db, companyId, periodStart, periodEnd, payload, basis, ct);
+    }
+
+    internal static bool IsIncomeTaxRegisterFrameworkMatch(string? expectedFrameworkCode, string actualFrameworkCode) =>
+        string.IsNullOrWhiteSpace(expectedFrameworkCode) ||
+        string.Equals(expectedFrameworkCode.Trim(), actualFrameworkCode?.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    internal static async Task<IncomeTaxCashFlowEvidence> ResolvePublishedIncomeTaxCashFlowEvidenceAsync(
+        ApexErpDbContext db, FrameworkAccountingRuleService frameworkRules,
+        Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct,
+        Guid? rootCompanyId = null, string? expectedFrameworkCode = null)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(frameworkRules);
+        if (!rootCompanyId.HasValue && db.CurrentCompanyId != companyId)
+            throw new InvalidOperationException("Entity income-tax evidence must be resolved inside the authenticated company scope.");
+        using var crossTenant = db.CrossTenantScope();
+        IReadOnlyList<FrameworkSourceRegister> registers;
+        if (rootCompanyId.HasValue)
+        {
+            var prefix = $"reporting.source-register.v1:{companyId:N}:";
+            var values = await db.CompanySettings.IgnoreQueryFilters().AsNoTracking()
+                .Where(setting => setting.CompanyId == companyId && setting.Key.StartsWith(prefix))
+                .Select(setting => setting.Value).ToListAsync(ct);
+            registers = values.Select(value =>
+                    JsonSerializer.Deserialize<FrameworkSourceRegister>(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)))
+                .Where(register => register != null && register.CompanyId == companyId)
+                .Cast<FrameworkSourceRegister>().ToArray();
+        }
+        else
+        {
+            registers = await frameworkRules.ListSourceRegistersAsync(companyId, ct);
+        }
+        var periodRegisters = registers.Where(register => register.Status == "Published" &&
+            register.Draft.Kind == "income-tax" &&
+            register.Draft.Start.Date == periodStart.Date &&
+            register.Draft.End.Date == periodEnd.Date).ToArray();
+        var matching = string.IsNullOrWhiteSpace(expectedFrameworkCode)
+            ? periodRegisters
+            : periodRegisters.Where(register => IsIncomeTaxRegisterFrameworkMatch(
+                expectedFrameworkCode, register.Draft.Framework)).ToArray();
+        if (!string.IsNullOrWhiteSpace(expectedFrameworkCode) && periodRegisters.Length > 0 && matching.Length == 0)
+            throw new InvalidOperationException("The published income-tax source register framework does not match the selected reporting framework.");
+        if (matching.Length != 1)
+            throw new InvalidOperationException(matching.Length == 0
+                ? "One independently published income-tax source register for the exact reporting period is required."
+                : "Multiple published income-tax source registers cover the exact reporting period.");
+
+        var register = matching[0];
+        var draft = register.Draft;
+        var policies = rootCompanyId.HasValue
+            ? await frameworkRules.ListGroupEntityPoliciesAsync(
+                rootCompanyId.Value, companyId, draft.Jurisdiction, draft.Framework, draft.Topic, ct)
+            : await frameworkRules.ListAsync(
+                companyId, draft.Jurisdiction, draft.Framework, draft.Topic, ct);
+        var policy = policies.SingleOrDefault(item => item.RuleId == draft.PolicyId &&
+            item.Status == "Published" && item.EffectiveFrom.Date <= periodStart.Date &&
+            (!item.EffectiveTo.HasValue || item.EffectiveTo.Value.Date >= periodEnd.Date));
+        if (policy == null)
+            throw new InvalidOperationException("The published income-tax source register has no matching effective published accounting policy.");
+
+        var executed = FrameworkAccountingRuleService.ExecutePublishedRegister(
+            register, policy, companyId, periodStart, periodEnd);
+        if (executed is not TaxScheduleResult taxResult ||
+            !taxResult.CurrentTaxReconciled || !taxResult.CurrentTaxReceivableReconciled)
+            throw new InvalidOperationException("The published income-tax schedule must reconcile both current-tax payable and current-tax receivable roll-forwards.");
+
+        var input = draft.Payload.Deserialize<TaxScheduleInput>(new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ?? throw new InvalidOperationException("The published income-tax schedule payload is invalid.");
+        var basis = input.Basis;
+        var companyQuery = rootCompanyId.HasValue
+            ? db.Companies.IgnoreQueryFilters()
+            : db.Companies;
+        var functionalCurrency = await companyQuery.Where(company => company.Id == companyId)
+            .Select(company => company.FunctionalCurrency).SingleOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(functionalCurrency) ||
+            !basis.Currency.Equals(functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The published income-tax source register currency must match the company's functional currency.");
+
+        await RequireScheduleMovementLedgerBalancesAsync(
+            db, companyId, periodStart, periodEnd, "income-tax", draft.Payload, basis, ct);
+        var movements = await ResolveIncomeTaxCashFlowMovementsAsync(
+            db, companyId, periodStart, periodEnd, draft.Payload, basis, ct);
+        var taxControlAccountIds = (basis.LedgerMappings ?? Array.Empty<ScheduleLedgerMapping>())
+            .SelectMany(mapping => mapping.AccountIds)
+            .Concat((basis.MovementLedgerMappings ?? Array.Empty<ScheduleMovementLedgerMapping>())
+                .SelectMany(mapping => mapping.AccountIds))
+            .ToHashSet();
+        return new IncomeTaxCashFlowEvidence(movements, taxControlAccountIds);
     }
 
     internal static void RequireScheduleMovementRateEvidence(string kind, JsonElement payload,
@@ -539,6 +834,15 @@ public sealed class GroupFinancialStatementPackService
                 ("Prior period tax adjustment", x.PriorPeriodAdjustment), ("Current tax paid", x.TaxPaid),
                 ("Current tax withholding credits", x.WithholdingCredits)
             };
+            var receivable = input.CurrentTaxReceivable
+                ?? throw new InvalidOperationException("Current-tax receivable roll-forward is required.");
+            var currentTaxReceivableMovements = new[]
+            {
+                ("Opening current tax receivable", receivable.OpeningReceivable),
+                ("Additional current tax prepayments", receivable.AdditionalPrepayments),
+                ("Current tax refunds received", receivable.RefundsReceived),
+                ("Current tax receivable applied against payable", receivable.AppliedAgainstPayable)
+            };
             var deferredTaxMovements = (input.DeferredTaxRollForwards ?? Array.Empty<DeferredTaxRollForward>())
                 .SelectMany(row => new[]
                 {
@@ -551,7 +855,8 @@ public sealed class GroupFinancialStatementPackService
                     ($"Deferred tax liability reversals {row.Jurisdiction}/{row.TaxAuthority}", row.LiabilityReversals),
                     ($"Deferred tax liability foreign exchange movement {row.Jurisdiction}/{row.TaxAuthority}", row.LiabilityForeignExchangeMovement)
                 });
-            return currentTaxMovements.Concat(deferredTaxMovements).ToArray();
+            return currentTaxMovements.Concat(currentTaxReceivableMovements)
+                .Concat(deferredTaxMovements).ToArray();
         }
         static IReadOnlyList<(string Caption, decimal Amount)> ActuarialMovements(ActuarialScheduleInput? input)
         {
@@ -613,20 +918,30 @@ public sealed class GroupFinancialStatementPackService
         };
     }
 
-    private async Task RequireScheduleLedgerBalancesAsync(Guid company, DateTime end, SourceScheduleBasis basis,
-        IReadOnlyList<(string Caption, decimal Amount)> amounts, CancellationToken ct)
+    internal static async Task RequireScheduleLedgerBalancesAsync(ApexErpDbContext db, Guid company,
+        DateTime end, SourceScheduleBasis basis, IReadOnlyList<(string Caption, decimal Amount)> amounts,
+        CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(db);
         ScheduleLedgerReconciliation.ValidateMappings(basis.LedgerMappings, amounts);
         var mappings = basis.LedgerMappings;
         var ids = mappings.SelectMany(m => m.AccountIds).ToArray();
-        using var scope = _db.CrossTenantScope();
-        var accounts = await _db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
+        using var scope = db.CrossTenantScope();
+        var accounts = await db.GlAccounts.IgnoreQueryFilters().AsNoTracking()
             .Where(a => ids.Contains(a.Id) && a.CompanyId == company)
             .Select(a => a.Id).ToListAsync(ct);
         if (accounts.Count != ids.Length)
             throw new InvalidOperationException("A mapped ledger account is missing or belongs to another company.");
         var endExclusive = ReportingDates.EndExclusive(end);
-        var balances = await _db.JournalLines.IgnoreQueryFilters()
+        var sourceJournalIds = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
+            .Where(line => ids.Contains(line.GlAccountId) && line.JournalEntry!.CompanyId == company &&
+                (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed) &&
+                line.JournalEntry.EntryDate < endExclusive)
+            .Select(line => line.JournalEntryId).Distinct().ToArrayAsync(ct);
+        await ReconciliationService.EnsureSelectedJournalReversalEvidenceAsync(
+            db.JournalEntries, company, sourceJournalIds, ct,
+            "Framework source schedule closing balances");
+        var balances = await db.JournalLines.IgnoreQueryFilters().AsNoTracking()
             .Where(l => ids.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == company &&
                 (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
                 l.JournalEntry.EntryDate < endExclusive)
@@ -873,7 +1188,9 @@ public sealed class GroupFinancialStatementPackService
             ("INCOME-TAX", "Current and deferred income tax", false, "Assess under the entity's applicable tax framework"),
             ("EMPLOYEE-BENEFITS", "Employee benefit obligations", false, "Assess defined benefit and other employee obligations"),
             ("SEGMENTS", "Operating or service segments", false, "Assess the applicable framework's segment disclosure requirements"),
-            ("CASH-RESTRICTIONS", "Restricted and unavailable cash", false, "Assess restrictions, pledges and access limitations"),
+            ("CASH-COMPONENTS", "Cash and cash-equivalent components, eligibility and statement reconciliation", true, "Required: assess cash-equivalent eligibility, reconcile cash components to the statement of financial position and cash-flow statement, and retain the supporting account/instrument schedule"),
+            ("CASH-RESTRICTIONS", "Restricted and unavailable cash", true, "IAS 7 requires disclosure of significant cash and cash-equivalent balances unavailable for use by the group; record the amounts and reasons or an evidenced confirmation that none exist"),
+            ("IAS-7-SUPPLIER-FINANCE", "Supplier-finance arrangements, carrying amounts, provider payments and non-cash movements", true, "IFRS entities: assess IAS 7.44F–44H terms, opening/closing carrying amounts, provider-settled supplier amounts, due-date ranges and non-cash changes"),
             ("INVENTORY", "Inventory valuation and write-downs", false, "Assess inventory balances and net realisable value"),
             ("PPE", "Property, plant and equipment movements", false, "Assess material asset classes and measurement bases"),
             ("PAAB-ADOPTION-REGISTER", "Zimbabwe PAAB adoption and local pronouncement precedence", false, "Required for Zimbabwe entities; record the effective local instrument and any applicable Gazette pronouncements"),
@@ -1050,12 +1367,18 @@ public sealed class GroupFinancialStatementPackService
                 return (ControlledCount("employee-benefits"), ControlledStatus("employee-benefits"));
             case "FAIR-VALUE":
                 return (ControlledCount("fair-value"), ControlledStatus("fair-value"));
+            case "CASH-COMPONENTS":
+                return (0, "No approved, effective-dated cash-equivalent eligibility and cash-component reconciliation register is linked to this note. Assess maturity, convertibility, value risk and the statement-of-financial-position reconciliation.");
+            case "CASH-RESTRICTIONS":
+                return (0, "No structured restriction register is linked to this note. Management must disclose significant unavailable balances and reasons, or record an evidenced confirmation that none exist.");
+            case "IAS-7-SUPPLIER-FINANCE":
+                return (notes.SupplierFinanceArrangements.Count, notes.SupplierFinanceDisclosureStatus);
             case "PPE":
             case "IPSAS-45-PPE":
                 return (notes.PropertyPlantEquipment.Count,
                     notes.PropertyPlantEquipment.Count == 0
                         ? "No fixed-asset movement schedule identified."
-                        : "Derived from fixed-asset register and posted GL movements; measurement and note review remain required.");
+                        : notes.PpeMovementStatus + " Measurement and note review remain required.");
             case "INVENTORY":
                 var inventoryCount = notes.Inventory.Count;
                 var incompleteInventory = notes.Inventory.Count(x => !x.MovementHistoryComplete);
@@ -1171,7 +1494,7 @@ public sealed class GroupFinancialStatementPackService
         var groupCompanies = group.ToDictionary(x => x.Id);
         var dividendRows = await _db.DividendDeclarations.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.CompanyId) &&
-                x.DeclarationDate >= periodStart && x.DeclarationDate <= periodEnd)
+                x.DeclarationDate >= ReportingDates.StartInclusive(periodStart) && x.DeclarationDate < ReportingDates.EndExclusive(periodEnd))
             .OrderBy(x => x.DeclarationDate).ThenBy(x => x.Id)
             .ToListAsync(ct);
         var declarationJournalIds = dividendRows.Where(x => x.DeclarationJournalEntryId.HasValue)
@@ -1193,7 +1516,7 @@ public sealed class GroupFinancialStatementPackService
         }
         var matchedIntercompanyTransactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
-                x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd &&
+                x.TransactionDate >= ReportingDates.StartInclusive(periodStart) && x.TransactionDate < ReportingDates.EndExclusive(periodEnd) &&
                 x.Status == IntercompanyStatus.Matched &&
                 x.SourceJournalEntryId.HasValue && x.MirrorJournalEntryId.HasValue)
             .ToListAsync(ct);
@@ -1413,6 +1736,19 @@ public sealed class GroupFinancialStatementPackService
         var translated = new List<GroupNoteTranslatedAmount>();
         var rateEvidence = new List<GroupNoteRateEvidence>();
         var exceptions = new List<string>();
+        foreach (var entity in schedules)
+        {
+            var status = entity.Notes.SupplierFinanceDisclosureStatus;
+            if (!status.StartsWith("Supplier-finance arrangements, AP source balances", StringComparison.Ordinal))
+                exceptions.Add($"Supplier-finance disclosure for {entity.CompanyName} is incomplete: {status}");
+            var ppeStatus = entity.Notes.PpeMovementStatus;
+            if (!ppeStatus.StartsWith("PPE gross-cost, accumulated-depreciation and component-transfer movements reconcile",
+                    StringComparison.Ordinal))
+                exceptions.Add($"PPE movement disclosure for {entity.CompanyName} is incomplete: {ppeStatus}");
+            foreach (var disclosure in entity.Notes.SupplierFinanceArrangements.Where(x => !x.IsComplete))
+                exceptions.AddRange(disclosure.EvidenceExceptions.Select(reason =>
+                    $"Supplier-finance arrangement {disclosure.ArrangementReference} for {entity.CompanyName}: {reason}"));
+        }
 
         bool TryTranslate(Guid companyId, string companyName, string sourceCurrency, DateTime effectiveDate,
             decimal amount, string schedule, string description, string rateBasis)
@@ -1453,172 +1789,75 @@ public sealed class GroupFinancialStatementPackService
             var source = schedules.Single(x => x.CompanyId == company.Id).Notes;
             var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
 
-            // Reconstruct monetary AR/AP balances as at the selected reporting date from
-            // invoice totals and dated allocations. Use each invoice's denomination and the
-            // reporting-date closing rate. If the allocation ledger does not reconcile to today's
-            // control balance, an unmodelled adjustment exists and the historical amount fails closed.
-            var receivables = await _db.ArInvoices.IgnoreQueryFilters()
+            // Reuse the notes service's validated, dated subledger ageing. This avoids a
+            // second AR/AP movement reconstruction with different reversal and credit-note rules.
+            // The subledgers first measure balances in functional currency; group notes then apply
+            // the presentation-currency closing rate to those monetary balances.
+            var arCandidates = await _db.ArInvoices.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == company.Id && x.InvoiceDate < endExclusive &&
-                    x.Status != InvoiceStatus.Draft && x.Status != InvoiceStatus.Cancelled)
-                .ToListAsync(ct);
-            var receivableJournalIds = receivables.Where(x => x.JournalEntryId.HasValue)
-                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
-            var receivablePostedJournals = await _db.JournalEntries.IgnoreQueryFilters()
-                .Where(j => j.CompanyId == company.Id && j.Status == JournalStatus.Posted &&
-                    receivableJournalIds.Contains(j.Id) && j.EntryDate < endExclusive)
-                .Select(j => j.Id).ToListAsync(ct);
-            foreach (var invoice in receivables.Where(x => !x.JournalEntryId.HasValue ||
-                !receivablePostedJournals.Contains(x.JournalEntryId.Value)))
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled))
+                .Select(x => new { x.InvoiceNo, x.JournalEntryId }).ToListAsync(ct);
+            var arJournalIds = arCandidates.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var validArJournalIds = arJournalIds.Length == 0 ? new HashSet<Guid>() :
+                (await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == company.Id && arJournalIds.Contains(x.Id))
+                    .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            foreach (var invoice in arCandidates.Where(x =>
+                !x.JournalEntryId.HasValue || !validArJournalIds.Contains(x.JournalEntryId.Value)))
                 exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} lacks an eligible same-company posted source journal at the reporting date; translation is excluded.");
-            receivables = receivables.Where(x => x.JournalEntryId.HasValue &&
-                receivablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
-            var receivableIds = receivables.Select(x => x.Id).ToList();
-            var arAllocationRows = new List<(Guid InvoiceId, DateTime ReceiptDate, DateTime JournalDate, decimal AmountApplied)>();
-            if (receivableIds.Count > 0)
-            {
-                var rows = await (
-                    from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
-                    join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
-                    join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
-                    where receipt.CompanyId == company.Id && receipt.JournalEntryId.HasValue &&
-                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && receivableIds.Contains(allocation.ArInvoiceId)
-                    select new { allocation.ArInvoiceId, receipt.ReceiptDate, JournalDate = journal.EntryDate, allocation.AmountApplied }
-                ).ToListAsync(ct);
-                arAllocationRows.AddRange(rows.Select(x =>
-                    (x.ArInvoiceId, x.ReceiptDate, x.JournalDate, x.AmountApplied)));
-            }
-            // Do not silently discard allocations with missing or ineligible journal evidence.
-            var arAllocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
-                .Where(a => receivableIds.Contains(a.ArInvoiceId))
-                .GroupBy(a => a.ArInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
-                .ToListAsync(ct);
-            var arInvalidAllocationIds = arAllocationCounts
-                .Where(a => arAllocationRows.Count(row => row.InvoiceId == a.InvoiceId) != a.Count)
-                .Select(a => a.InvoiceId).ToHashSet();
-            var arAllocations = arAllocationRows.GroupBy(x => x.InvoiceId)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
-            var arCreditNoteRows = receivableIds.Count == 0 ? new List<(Guid CreditNoteId, Guid InvoiceId, decimal Amount, DateTime JournalDate)>() :
-                (await (
-                    from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
-                    join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
-                    where creditNote.CompanyId == company.Id && receivableIds.Contains(creditNote.ArInvoiceId) &&
-                        creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
-                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted
-                    select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
-                ).ToListAsync(ct)).Select(x => (CreditNoteId: x.Id, InvoiceId: x.ArInvoiceId, Amount: x.Amount, JournalDate: x.EntryDate)).ToList();
-            var arCreditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
-                .Where(x => x.CompanyId == company.Id && receivableIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
-                .GroupBy(x => x.ArInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
-                .ToListAsync(ct);
-            var arInvalidCreditNoteIds = arCreditNoteCounts
-                .Where(x => arCreditNoteRows.Count(row => row.InvoiceId == x.InvoiceId) != x.Count)
-                .Select(x => x.InvoiceId).ToHashSet();
-            var arCreditNotes = arCreditNoteRows.GroupBy(x => x.InvoiceId)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.Amount));
-            foreach (var invoice in receivables)
-            {
-                if (arInvalidAllocationIds.Contains(invoice.Id))
-                {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted receipt journal; translation is excluded.");
-                    continue;
-                }
-                if (arInvalidCreditNoteIds.Contains(invoice.Id))
-                {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has posted credit notes without eligible same-company posted journals; translation is excluded.");
-                    continue;
-                }
-                var allApplied = arAllocations.GetValueOrDefault(invoice.Id);
-                var allCredited = arCreditNotes.GetValueOrDefault(invoice.Id);
-                if (arAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
-                    arCreditNoteRows.Any(x => x.InvoiceId == invoice.Id && x.Amount < 0m) ||
-                    allApplied + allCredited > invoice.Total || invoice.Total < 0m)
-                {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive posted receipt/credit-note movements; historical closing-rate translation is excluded.");
-                    continue;
-                }
-                if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied - allCredited)) > 0.01m)
-                {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated posted receipts and credit notes; historical closing-rate translation is not accepted.");
-                    continue;
-                }
-                var allocationsAtDate = arAllocationRows.Where(x =>
-                    x.InvoiceId == invoice.Id && x.ReceiptDate < endExclusive && x.JournalDate < endExclusive)
-                    .Sum(x => x.AmountApplied);
-                var creditsAtDate = arCreditNoteRows.Where(x =>
-                    x.InvoiceId == invoice.Id && x.JournalDate < endExclusive).Sum(x => x.Amount);
-                var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate - creditsAtDate);
-                if (outstandingAtDate > 0m)
-                    TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
-                        "Trade receivables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
-            }
 
-            var payables = await _db.ApInvoices.IgnoreQueryFilters()
+            var apCandidates = await _db.ApInvoices.IgnoreQueryFilters()
                 .Where(x => x.CompanyId == company.Id && x.InvoiceDate < endExclusive &&
-                    x.Status != InvoiceStatus.Cancelled)
-                .ToListAsync(ct);
-            var payableJournalIds = payables.Where(x => x.JournalEntryId.HasValue)
-                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
-            var payablePostedJournals = await _db.JournalEntries.IgnoreQueryFilters()
-                .Where(j => j.CompanyId == company.Id && j.Status == JournalStatus.Posted &&
-                    payableJournalIds.Contains(j.Id) && j.EntryDate < endExclusive)
-                .Select(j => j.Id).ToListAsync(ct);
-            foreach (var invoice in payables.Where(x => !x.JournalEntryId.HasValue ||
-                !payablePostedJournals.Contains(x.JournalEntryId.Value)))
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled))
+                .Select(x => new { x.InvoiceNo, x.JournalEntryId }).ToListAsync(ct);
+            var apJournalIds = apCandidates.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var validApJournalIds = apJournalIds.Length == 0 ? new HashSet<Guid>() :
+                (await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.CompanyId == company.Id && apJournalIds.Contains(x.Id))
+                    .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            foreach (var invoice in apCandidates.Where(x =>
+                !x.JournalEntryId.HasValue || !validApJournalIds.Contains(x.JournalEntryId.Value)))
                 exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} lacks an eligible same-company posted source journal at the reporting date; translation is excluded.");
-            payables = payables.Where(x => x.JournalEntryId.HasValue &&
-                payablePostedJournals.Contains(x.JournalEntryId.Value)).ToList();
-            var payableIds = payables.Select(x => x.Id).ToList();
-            var apAllocationRows = new List<(Guid InvoiceId, DateTime PaymentDate, DateTime JournalDate, decimal AmountApplied)>();
-            if (payableIds.Count > 0)
+
+            if (source.TradeReceivablesAgeing is IEnumerable<(Guid CustomerId, string CustomerName,
+                decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)> receivableAgeing)
             {
-                var rows = await (
-                    from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
-                    join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
-                    join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals (Guid?)journal.Id
-                    where payment.CompanyId == company.Id && payment.JournalEntryId.HasValue &&
-                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted && payableIds.Contains(allocation.ApInvoiceId)
-                    select new { allocation.ApInvoiceId, payment.PaymentDate, JournalDate = journal.EntryDate, allocation.AmountApplied }
-                ).ToListAsync(ct);
-                apAllocationRows.AddRange(rows.Select(x =>
-                    (x.ApInvoiceId, x.PaymentDate, x.JournalDate, x.AmountApplied)));
+                foreach (var row in receivableAgeing)
+                {
+                    var buckets = new[]
+                    {
+                        ("Current", row.Current), ("1–30 days", row.Days30),
+                        ("31–60 days", row.Days60), ("Over 60 days", row.Days90Plus)
+                    };
+                    foreach (var (caption, amount) in buckets.Where(x => x.Item2 != 0m))
+                        TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, amount,
+                            $"Trade receivables ageing - {caption}", row.CustomerName,
+                            "Functional-currency monetary balance translated at group closing rate");
+                }
             }
-            // Do not silently discard allocations with missing or ineligible journal evidence.
-            var apAllocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
-                .Where(a => payableIds.Contains(a.ApInvoiceId))
-                .GroupBy(a => a.ApInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
-                .ToListAsync(ct);
-            var apInvalidAllocationIds = apAllocationCounts
-                .Where(a => apAllocationRows.Count(row => row.InvoiceId == a.InvoiceId) != a.Count)
-                .Select(a => a.InvoiceId).ToHashSet();
-            var apAllocations = apAllocationRows.GroupBy(x => x.InvoiceId)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
-            foreach (var invoice in payables)
+            else exceptions.Add($"AR ageing for {company.Name} is unavailable in the expected functional-currency schedule shape; group translation is excluded.");
+
+            if (source.TradePayablesAgeing is IEnumerable<(Guid SupplierId, string SupplierName,
+                decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)> payableAgeing)
             {
-                if (apInvalidAllocationIds.Contains(invoice.Id))
+                foreach (var row in payableAgeing)
                 {
-                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted payment journal; translation is excluded.");
-                    continue;
+                    var buckets = new[]
+                    {
+                        ("Current", row.Current), ("1–30 days", row.Days30),
+                        ("31–60 days", row.Days60), ("Over 60 days", row.Days90Plus)
+                    };
+                    foreach (var (caption, amount) in buckets.Where(x => x.Item2 != 0m))
+                        TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, amount,
+                            $"Trade payables ageing - {caption}", row.SupplierName,
+                            "Functional-currency monetary balance translated at group closing rate");
                 }
-                var allApplied = apAllocations.GetValueOrDefault(invoice.Id);
-                if (apAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
-                    allApplied > invoice.Total || invoice.Total < 0m)
-                {
-                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive allocations; historical closing-rate translation requires a classified credit-note or reversal lifecycle.");
-                    continue;
-                }
-                if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied)) > 0.01m)
-                {
-                    exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated payment allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
-                    continue;
-                }
-                var allocationsAtDate = apAllocationRows.Where(x =>
-                    x.InvoiceId == invoice.Id && x.PaymentDate < endExclusive &&
-                    x.JournalDate < endExclusive).Sum(x => x.AmountApplied);
-                var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate);
-                if (outstandingAtDate > 0m)
-                    TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
-                        "Trade payables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
             }
+            else exceptions.Add($"AP ageing for {company.Name} is unavailable in the expected functional-currency schedule shape; group translation is excluded.");
 
             foreach (var line in source.ShareCapital)
                 TryTranslate(company.Id, company.Name, functionalCurrency, line.Date, line.Amount,
@@ -1756,9 +1995,16 @@ public sealed class GroupFinancialStatementPackService
                     .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
                         x.PeriodDate < endExclusive)
                     .ToListAsync(ct);
+            var componentTransfers = await _db.FixedAssetComponentAllocations.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.Status == "Posted" &&
+                    x.AllocationDate >= ReportingDates.StartInclusive(periodStart) &&
+                    x.AllocationDate < endExclusive)
+                .OrderBy(x => x.AllocationDate).ThenBy(x => x.BatchId).ThenBy(x => x.ComponentAssetId)
+                .ToListAsync(ct);
             var assetEventJournalIds = revaluations.Where(x => x.JournalEntryId.HasValue)
                 .Select(x => x.JournalEntryId!.Value)
                 .Concat(depreciation.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(componentTransfers.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
                 .Distinct().ToList();
             var assetEventJournals = assetEventJournalIds.Count == 0
                 ? new Dictionary<Guid, JournalEntry>()
@@ -1866,6 +2112,46 @@ public sealed class GroupFinancialStatementPackService
                     charge.Amount, "PPE depreciation movement", charge.FixedAssetId.ToString(),
                     "Depreciation transaction-date rate");
 
+            foreach (var transfer in componentTransfers)
+            {
+                if (!transfer.JournalEntryId.HasValue ||
+                    !assetEventJournals.TryGetValue(transfer.JournalEntryId.Value, out var transferJournal) ||
+                    transferJournal.CompanyId != company.Id || transferJournal.Status != JournalStatus.Posted ||
+                    transferJournal.Source != JournalSource.Assets ||
+                    transferJournal.Reference != "ASSET-COMPONENT-ALLOC-" + transfer.BatchId.ToString("N") ||
+                    transferJournal.EntryDate.Date != transfer.AllocationDate.Date)
+                {
+                    exceptions.Add($"PPE component transfer {transfer.BatchId} for {company.Name} lacks a matching posted Assets journal; transfer translation is not accepted.");
+                    continue;
+                }
+                var parentName = assets.FirstOrDefault(x => x.Id == transfer.ParentAssetId)?.Name ?? transfer.ParentAssetId.ToString();
+                var componentName = assets.FirstOrDefault(x => x.Id == transfer.ComponentAssetId)?.Name ?? transfer.ComponentAssetId.ToString();
+                TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate,
+                    transfer.AllocatedCost, "PPE component cost transfers in", componentName,
+                    "Component transfer date; historical non-cash reallocation");
+                TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate, -transfer.AllocatedCost,
+                    "PPE component cost transfers out", parentName,
+                    "Component transfer date; historical non-cash reallocation");
+                if (transfer.AllocatedAccumulatedDepreciation != 0m)
+                {
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate,
+                        transfer.AllocatedAccumulatedDepreciation, "PPE component accumulated depreciation transfers in",
+                        componentName, "Component transfer date; historical non-cash reallocation");
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate, -transfer.AllocatedAccumulatedDepreciation,
+                        "PPE component accumulated depreciation transfers out", parentName,
+                        "Component transfer date; historical non-cash reallocation");
+                }
+                if (transfer.AllocatedRevaluationSurplus != 0m)
+                {
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate, transfer.AllocatedRevaluationSurplus,
+                        "PPE component revaluation surplus transfers in", componentName,
+                        "Component transfer date; historical non-cash reallocation");
+                    TryTranslate(company.Id, company.Name, functionalCurrency, transfer.AllocationDate, -transfer.AllocatedRevaluationSurplus,
+                        "PPE component revaluation surplus transfers out", parentName,
+                        "Component transfer date; historical non-cash reallocation");
+                }
+            }
+
             // Translate segment revenue/expense from the source journal lines, not the period totals.
             var segmentRows = await (
                 from line in _db.JournalLines.IgnoreQueryFilters()
@@ -1910,7 +2196,7 @@ public sealed class GroupFinancialStatementPackService
 
         var intercompany = await _db.IntercompanyTransactions.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
-                x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd)
+                x.TransactionDate >= ReportingDates.StartInclusive(periodStart) && x.TransactionDate < ReportingDates.EndExclusive(periodEnd))
             .OrderBy(x => x.TransactionDate).ThenBy(x => x.Id)
             .Select(x => new
             {

@@ -27,7 +27,7 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   const [resourceActuals, setResourceActuals] = useState<Record<string,{quantity:string;cost:string}>>({});
   const [closeouts, setCloseouts] = useState<Closeout[]>([]);
   const [resource, setResource] = useState({ type: "Employee", name: "", sourceId: "", warehouseId: "", unit: "Hours", quantity: 1, unitCost: 0, startDate: new Date().toISOString().slice(0,10), endDate: "", notes: "" });
-  const [milestone, setMilestone] = useState({ name: "", dueDate: new Date().toISOString().slice(0,10), amount: 0, currency: "USD", exchangeRate: 1, revenue: "", ar: "", vatControl: "", vatOutput: "" });
+  const [milestone, setMilestone] = useState({ name: "", dueDate: new Date().toISOString().slice(0,10), amount: 0, currency: "", exchangeRate: 1, revenue: "", ar: "", vatControl: "", vatOutput: "" });
   const [cost, setCost] = useState({ sourceType: "Timesheet", sourceId: "", date: new Date().toISOString().slice(0,10), amount: 0, debit: "", credit: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,7 +131,17 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
   }
   async function prepareCloseout(){await run(async()=>{await api.post("/projects/"+projectId+"/closeouts",{notes:null});},"Project closeout evidence refreshed.");}
   async function closeoutAction(id:string,action:"approve"|"close"){
-    await run(async()=>{await api.post("/projects/closeouts/"+id+"/"+action,{});},action==="approve"?"Closeout evidence revalidated for approval.":"Project closed after independent approval and final reconciliation.");
+    await run(async()=>{
+      const result=(await api.post("/projects/closeouts/"+id+"/"+action,{})).data;
+      if(action==="close" && result.status!=="Closed"){
+        await load();
+        throw new Error("Closeout evidence changed. Review the refreshed evidence and obtain a new independent approval.");
+      }
+      if(action==="approve" && result.status!=="Approved"){
+        await load();
+        throw new Error("Closeout remains blocked. Resolve the outstanding evidence before approval.");
+      }
+    },action==="approve"?"Closeout evidence revalidated for approval.":"Project closed after independent approval and final reconciliation.");
   }
   const byType=(type:string)=>accounts.filter(x=>x.type===type);
   return <div className="space-y-4">
@@ -160,7 +170,7 @@ export default function ProjectDeliveryWorkspace({ projectId }: { projectId: str
           <div className="col-span-2"><label className="label">Milestone name</label><input className="input" required value={milestone.name} onChange={e=>setMilestone(v=>({...v,name:e.target.value}))}/></div>
           <div><label className="label">Due date</label><input className="input" type="date" required value={milestone.dueDate} onChange={e=>setMilestone(v=>({...v,dueDate:e.target.value}))}/></div>
           <div><label className="label">Amount</label><input className="input" type="number" min="0.01" step="0.01" required value={milestone.amount} onChange={e=>setMilestone(v=>({...v,amount:Number(e.target.value)}))}/></div>
-          <div><label className="label">Currency</label><input className="input" required value={milestone.currency} onChange={e=>setMilestone(v=>({...v,currency:e.target.value.toUpperCase()}))}/></div>
+          <div><label className="label">Currency</label><input className="input" value={milestone.currency} onChange={e=>setMilestone(v=>({...v,currency:e.target.value.toUpperCase()}))}/><p className="text-xs text-slate-500 mt-1">Leave blank to use the company functional currency.</p></div>
           <div><label className="label">Exchange rate</label><input className="input" type="number" min="0.000001" step="0.000001" value={milestone.exchangeRate} onChange={e=>setMilestone(v=>({...v,exchangeRate:Number(e.target.value)}))}/></div>
           <div><label className="label">Revenue account</label><select className="input" required value={milestone.revenue} onChange={e=>setMilestone(v=>({...v,revenue:e.target.value}))}><option value="">Select</option>{byType("Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
           <div><label className="label">AR control</label><select className="input" required value={milestone.ar} onChange={e=>setMilestone(v=>({...v,ar:e.target.value}))}><option value="">Select</option>{byType("Asset").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>

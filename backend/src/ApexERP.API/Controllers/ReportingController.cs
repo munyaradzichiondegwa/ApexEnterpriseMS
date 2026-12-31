@@ -28,8 +28,17 @@ namespace ApexERP.API.Controllers
         string FinancingActivityRationale,
         IReadOnlyList<string> FinancingActivityEvidenceReferences,
         DateTime EffectiveFrom,
-        DateTime? EffectiveTo);
+        DateTime? EffectiveTo,
+        string? InterestPaidCashFlowCategory = null,
+        string? InterestReceivedCashFlowCategory = null,
+        string? DividendsReceivedCashFlowCategory = null);
     public sealed record ApproveIfrs18BusinessActivityProfileRequest(Guid ProfileId);
+    public sealed record SaveIas7CashFlowPolicyRequest(
+        string InterestPaidCategory, string InterestReceivedCategory,
+        string DividendsReceivedCategory, string DividendsPaidCategory,
+        DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale,
+        IReadOnlyList<string> EvidenceReferences);
+    public sealed record ApproveIas7CashFlowPolicyRequest(Guid PolicyId);
     public sealed record SaveIfrs18OperatingExpenseMappingsRequest(
         string Basis, IReadOnlyDictionary<Guid, Ifrs18ExpenseAllocation> Allocations,
         DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
@@ -150,7 +159,10 @@ namespace ApexERP.API.Controllers
                 request.ProvidesFinancingToCustomersAsMainBusinessActivity.Value,
                 request.InvestmentActivityRationale, request.InvestmentActivityEvidenceReferences,
                 request.FinancingActivityRationale, request.FinancingActivityEvidenceReferences,
-                request.EffectiveFrom, request.EffectiveTo, ct);
+                request.EffectiveFrom, request.EffectiveTo, ct,
+                request.InterestPaidCashFlowCategory,
+                request.InterestReceivedCashFlowCategory,
+                request.DividendsReceivedCashFlowCategory);
             return Ok(result);
         }
 
@@ -160,6 +172,30 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> ApproveIfrs18BusinessActivityProfile(
             [FromBody] ApproveIfrs18BusinessActivityProfileRequest request, CancellationToken ct) =>
             Ok(await _ifrs18Presentation.ApproveBusinessActivityDraftAsync(CompanyId, request.ProfileId, UserId, ct));
+
+        [HttpGet("ias7/cash-flow-policies")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIas7CashFlowPolicies(CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct));
+
+        [HttpPost("ias7/cash-flow-policies")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> CreateIas7CashFlowPolicy(
+            [FromBody] SaveIas7CashFlowPolicyRequest request, CancellationToken ct)
+        {
+            var policy = await _ifrs18Presentation.CreateIas7CashFlowPolicyDraftAsync(
+                CompanyId, UserId, request.InterestPaidCategory, request.InterestReceivedCategory,
+                request.DividendsReceivedCategory, request.DividendsPaidCategory,
+                request.EffectiveFrom, request.EffectiveTo, request.Rationale, request.EvidenceReferences, ct);
+            return Ok(policy);
+        }
+
+        [HttpPost("ias7/cash-flow-policies/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIas7CashFlowPolicy(
+            [FromBody] ApproveIas7CashFlowPolicyRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.ApproveIas7CashFlowPolicyDraftAsync(
+                CompanyId, request.PolicyId, UserId, ct));
 
         /// <summary>Returns IFRS 18 category totals and required subtotal calculations for posted GL activity.</summary>
         [HttpGet("ifrs18/profit-or-loss-presentation")]
@@ -475,6 +511,9 @@ namespace ApexERP.API.Controllers
         {
             if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
                 return BadRequest(new { error = "Current and comparative periods must both be valid." });
+            if (scenarioRequest == null || scenarioRequest.AsOfDate == default ||
+                scenarioRequest.AsOfDate.Date != to.Date)
+                return BadRequest(new { error = "The scenario as-of date must match the management dashboard reporting-period end date." });
             if (publicSectorFinancialYear.HasValue &&
                 (publicSectorFinancialYear.Value < 1900 || publicSectorFinancialYear.Value > 2200))
                 return BadRequest(new { error = "The public-sector financial year is outside the supported range." });
@@ -685,11 +724,24 @@ namespace ApexERP.API.Controllers
         /// <summary>Necessary Financial Report #4: Statement of Cash Flows (indirect method).</summary>
         [HttpGet("cash-flow-statement")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetCashFlowStatement([FromQuery] DateTime from, [FromQuery] DateTime to)
+        public async Task<IActionResult> GetCashFlowStatement(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
-            var result = await _cashFlow.GetStatementAsync(CompanyId, from, to);
+            var (reportingFrameworkCode, requireIfrs18Profile) =
+                await ResolveCashFlowFrameworkAsync(from, ct);
+            var ifrs18Presentation = requireIfrs18Profile
+                ? await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct)
+                : null;
+            var usesIas7PolicyChoices = reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" or "IPSAS_CASH";
+            var ias7Policies = usesIas7PolicyChoices && !requireIfrs18Profile
+                ? await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct)
+                : Array.Empty<Ias7CashFlowPolicyRecord>();
+            var result = await _cashFlow.GetStatementAsync(
+                CompanyId, from, to, ct, ifrs18Presentation, requireIfrs18Profile, ias7Policies,
+                reportingFrameworkCode,
+                requireIncomeTaxCashFlowEvidence: reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" or "IPSAS_ACCRUAL");
             return Ok(result);
         }
 
@@ -1431,15 +1483,50 @@ namespace ApexERP.API.Controllers
             return (pack, context, snapshot, null);
         }
 
+        private async Task<(string? FrameworkCode, bool UsesIfrs18)> ResolveCashFlowFrameworkAsync(
+            DateTime from, CancellationToken ct)
+        {
+            // Resolve framework identity independently from IFRS 18 applicability. A US GAAP
+            // report must not inherit IAS 7 elections merely because IFRS 18 is not applicable.
+            var jurisdiction = await _db.TenantJurisdictions
+                .Where(x => x.CompanyId == CompanyId)
+                .OrderByDescending(x => x.IsPrimary)
+                .ThenBy(x => x.CountryCode)
+                .Select(x => new { x.CountryCode, x.ReportingFramework })
+                .FirstOrDefaultAsync(ct);
+            var frameworkCode = string.IsNullOrWhiteSpace(jurisdiction?.ReportingFramework)
+                ? null
+                : jurisdiction.ReportingFramework.Trim().ToUpperInvariant();
+            if (frameworkCode != "IFRS") return (frameworkCode, false);
+            if (from.Date >= new DateTime(2027, 1, 1)) return (frameworkCode, true);
+
+            // Early application is permitted only when the published, effective-dated
+            // framework profile explicitly includes IFRS 18 for this period.
+            if (string.IsNullOrWhiteSpace(jurisdiction!.CountryCode)) return (frameworkCode, false);
+            var effectiveStandards = await _frameworkProfiles.GetEffectiveStandardsAsync(
+                CompanyId, jurisdiction.CountryCode, "IFRS", from.Date, ct);
+            return (frameworkCode, effectiveStandards.Any(x =>
+                string.Equals(x.Code.Replace(" ", string.Empty), "IFRS18", StringComparison.OrdinalIgnoreCase)));
+        }
+
         private async Task<StatementPack> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
         {
             var balanceSheet = await _reports.GetBalanceSheetAsync(CompanyId, to, ct);
             var incomeStatement = await _reports.GetIncomeStatementAsync(CompanyId, from, to, ct);
             var equity = await _equity.GetStatementAsync(CompanyId, from, to, ct);
-            var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct);
             var notes = await _notes.GetNotesAsync(CompanyId, from, to, ct);
             var managementPerformanceMeasures = await _managementPerformanceMeasures.ListAsync(CompanyId, from, to, ct);
             var ifrs18ProfitOrLossPresentation = await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
+            var (reportingFrameworkCode, usesIfrs18CashFlowStart) =
+                await ResolveCashFlowFrameworkAsync(from, ct);
+            var usesIas7PolicyChoices = reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" or "IPSAS_CASH";
+            var ias7Policies = usesIas7PolicyChoices && !usesIfrs18CashFlowStart
+                ? await _ifrs18Presentation.GetIas7CashFlowPoliciesAsync(CompanyId, ct)
+                : Array.Empty<Ias7CashFlowPolicyRecord>();
+            var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct,
+                usesIfrs18CashFlowStart ? ifrs18ProfitOrLossPresentation : null,
+                usesIfrs18CashFlowStart, ias7Policies, reportingFrameworkCode,
+                requireIncomeTaxCashFlowEvidence: reportingFrameworkCode is "IFRS" or "IFRS_FOR_SME" or "US_GAAP" or "IPSAS_ACCRUAL");
             var ifrs18OperatingExpensePresentation = await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct);
             var trialBalance = await _reports.GetTrialBalanceAsync(CompanyId, to, ct);
             var reconciliation = FinancialStatementReconciliationService.Evaluate(

@@ -58,6 +58,30 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
     if (path === "/reports/balance-sheet") return route.fulfill({ json: {
       assets: [], liabilities: [], equity: [], totalAssets: 100, totalLiabilities: 30, totalEquity: 70,
     }});
+    if (path === "/reports/cash-flow-statement") return route.fulfill({ json: {
+      periodStart: "2027-01-01T00:00:00", periodEnd: "2027-12-31T00:00:00",
+      netProfit: 90, operatingProfitStartingPoint: 50,
+      operatingProfitStartingPointLabel: "Operating profit or loss (IFRS 18 / IAS 7)",
+      operatingAdjustments: [], netCashFromOperating: 50,
+      investingActivities: [], netCashFromInvesting: 0,
+      financingActivities: [], netCashFromFinancing: 0,
+      netIncreaseInCash: 50, cashAtStart: 100, cashAtEnd: 150,
+      reconciliationDifference: 0, fxEffectOnCash: 0,
+      nonCashInvestingAndFinancing: [], classificationExceptions: []
+    }});
+    if (path === "/reports/notes") return route.fulfill({ json: {
+      accountingPoliciesNote: "Accrual basis; framework policy evidence remains subject to review.",
+      propertyPlantEquipment: [], inventory: [], tradeReceivablesAgeing: [], tradePayablesAgeing: [],
+      shareCapital: [], relatedPartyTransactions: [], segmentReporting: [], otherDisclosures: [],
+      financingLiabilityMovementStatus: "Opening and closing balances reconcile to the general ledger. Other movements require preparer explanation.",
+      financingLiabilityMovements: [{
+        accountCode: "2500-LOAN", accountName: "Term loan",
+        openingBalance: 0, financingCashFlows: 100, foreignExchangeChanges: 10,
+        otherChanges: 5, closingBalance: 115, reconciliationDifference: 0,
+        requiresOtherChangeExplanation: true,
+        otherChangeSourceReferences: ["IAS7-NONCASH-001 | 2026-09-30 | Assets | LOAN-CAPITALISATION"]
+      }]
+    }});
     if (path === "/reports/operational-summary") return route.fulfill({ json: {
       asOfDate: "2026-12-18", generatedAtUtc: "2026-12-18T10:00:00Z", functionalCurrency: "USD",
       activeInventoryItems: 0, belowReorderItems: 0, outOfStockItems: 0, inventoryValuationExceptions: 0,
@@ -260,4 +284,31 @@ test("authenticated reporting user can run transparent management scenarios from
       { name: "User scenario", monthlyRevenueGrowthPercent: 2, monthlyExpenseGrowthPercent: 1 }
     ]
   });
+});
+
+
+test("IFRS 18 cash-flow view uses operating profit or loss as the indirect-method starting point", async ({ page }) => {
+  await prepareReportingUser(page);
+  await page.goto("/reports");
+
+  const dates = page.locator('input[type="date"]');
+  await dates.nth(0).fill("2027-01-01");
+  await dates.nth(1).fill("2027-12-31");
+  await page.getByRole("button", { name: "4. Cash Flows", exact: true }).click();
+
+  await expect(page.getByText("Operating profit or loss (IFRS 18 / IAS 7)", { exact: true })).toBeVisible();
+  await expect(page.getByText("50.00", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Net Profit", { exact: true })).toHaveCount(0);
+});
+
+
+test("financial statement notes expose the IAS 7 financing-liability rollforward and unresolved other-change evidence", async ({ page }) => {
+  await prepareReportingUser(page);
+  await page.goto("/reports");
+  await page.getByRole("button", { name: "5. Notes", exact: true }).click();
+
+  await expect(page.getByRole("heading", { name: "2b. Financing Liabilities — IAS 7.44A–44E" })).toBeVisible();
+  await expect(page.getByText("2500-LOAN — Term loan", { exact: true })).toBeVisible();
+  await expect(page.getByText("IAS7-NONCASH-001", { exact: false })).toBeVisible();
+  await expect(page.getByText("Other movements require preparer explanation.", { exact: false })).toBeVisible();
 });

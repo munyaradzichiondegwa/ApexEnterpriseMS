@@ -117,6 +117,26 @@ namespace ApexERP.Tests
             Assert.Equal(0.123457m, result[0].Debit);
             Assert.Equal(0.123457m, result[0].BaseDebit);
         }
+
+        [Theory]
+        [InlineData(0.0000001)]
+        [InlineData(0.0000004)]
+        public void Non_zero_debit_below_storage_precision_is_rejected_even_for_system_postings(double amount)
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() =>
+                JournalValidator.ValidateLines(new[] { Dr((decimal)amount), Cr(0m) }, allowZeroLines: true));
+            Assert.Contains("six-decimal storage precision", ex.Message);
+        }
+
+        [Theory]
+        [InlineData(0.0000001)]
+        [InlineData(0.0000004)]
+        public void Non_zero_credit_below_storage_precision_is_rejected(double amount)
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() =>
+                JournalValidator.ValidateLines(new[] { Dr(0m), Cr((decimal)amount) }, allowZeroLines: true));
+            Assert.Contains("six-decimal storage precision", ex.Message);
+        }
     }
 
     public class JournalWorkflowTests

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import SupplierReturnsWorkspace from "./SupplierReturnsWorkspace";
 
 type Vendor = { id: string; code: string; name: string; email?: string | null; currency: string; category?: string | null; isApproved: boolean; isBlacklisted: boolean; taxClearanceValidTo?: string | null; registrationValidTo?: string | null };
@@ -16,6 +17,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function SupplyChainPage() {
+  const { user } = useAuth();
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
@@ -25,7 +27,7 @@ export default function SupplyChainPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [vendorForm, setVendorForm] = useState({ code: "", name: "", email: "", phone: "", currency: "USD", category: "" });
+  const [vendorForm, setVendorForm] = useState({ code: "", name: "", email: "", phone: "", currency: user?.functionalCurrency ?? "", category: "" });
   const [eligibility, setEligibility] = useState({ vendorId: "", taxClearanceValidTo: "", registrationValidTo: "", isBlacklisted: false, blacklistedReason: "" });
   const [poForm, setPoForm] = useState({ vendorId: "", issueDate: today(), expectedDelivery: "", lines: [{ inventoryItemId: "", quantity: 1, unitCost: 0 }] as LineDraft[] });
   const [selectedPoId, setSelectedPoId] = useState("");
@@ -43,6 +45,10 @@ export default function SupplyChainPage() {
     } catch (e) { setError(extractErrorMessage(e)); }
   }
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (!vendorForm.currency && user?.functionalCurrency)
+      setVendorForm(current => ({ ...current, currency: user.functionalCurrency! }));
+  }, [vendorForm.currency, user?.functionalCurrency]);
 
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true); setError(null); setMessage(null);
@@ -54,7 +60,7 @@ export default function SupplyChainPage() {
     e.preventDefault();
     await run(async () => {
       await api.post("/supply-chain/vendors", vendorForm);
-      setVendorForm({ code: "", name: "", email: "", phone: "", currency: "USD", category: "" });
+      setVendorForm({ code: "", name: "", email: "", phone: "", currency: user?.functionalCurrency ?? "", category: "" });
     }, "Vendor created as Pending. A different authorised user must verify the documents and approve eligibility.");
   }
   async function updateEligibility(e: React.FormEvent) {

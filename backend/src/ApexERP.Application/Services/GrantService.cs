@@ -7,8 +7,8 @@ namespace ApexERP.Application.Services
 {
     public record GrantBudgetVsActualLine(Guid GlAccountId, string AccountName, decimal Budget, decimal Actual, decimal Variance, decimal PercentConsumed, bool OverBudget);
     public record DonorReport(Grant Grant, DateTime PeriodStart, DateTime PeriodEnd, List<GrantBudgetVsActualLine> BudgetLines,
-        decimal TotalBudget, decimal TotalActual, decimal IndirectCostRecovered, decimal FxVariance,
-        int BeneficiaryCount, decimal TotalDistributed);
+        decimal TotalBudget, decimal TotalActual, decimal IndirectCostRecovered, decimal? FxVariance,
+        string FxVarianceStatus, int BeneficiaryCount, decimal TotalDistributed);
 
     /// <summary>PRD Module 15 (Grants, Donors & NGO Management): grant master, GL-account-level
     /// budgets with real-time restriction enforcement, indirect cost recovery posting, sub-award
@@ -29,37 +29,56 @@ namespace ApexERP.Application.Services
             _frameworkRules = frameworkRules;
         }
 
-        public async Task<Grant> CreateGrantAsync(Guid companyId, string grantNo, string title, Guid donorCustomerId,
-            decimal awardAmount, string currency, DateTime startDate, DateTime endDate, decimal indirectCostRatePct,
+        public Task<Grant> CreateGrantAsync(Guid companyId, string grantNo, string title, Guid donorCustomerId,
+            decimal awardAmount, string? currency, DateTime startDate, DateTime endDate, decimal indirectCostRatePct,
             string restrictionsJson, bool enforceRestriction, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(grantNo) || string.IsNullOrWhiteSpace(title) ||
-                awardAmount <= 0m || string.IsNullOrWhiteSpace(currency) ||
+                awardAmount <= 0m ||
                 startDate == default || endDate < startDate || indirectCostRatePct < 0m || indirectCostRatePct > 100m)
-                throw new InvalidOperationException("Grant number, title, positive award amount, valid currency and date range, and an indirect-cost rate from 0 to 100% are required.");
-            if (!await _db.Customers.AnyAsync(c => c.Id == donorCustomerId && c.CompanyId == companyId && c.IsActive, ct))
-                throw new InvalidOperationException("The donor must be an active customer in this company.");
+                throw new InvalidOperationException("Grant number, title, positive award amount, valid date range, and an indirect-cost rate from 0 to 100% are required.");
             var grantNoNormalized = grantNo.Trim();
-            if (await _db.Grants.AnyAsync(g => g.CompanyId == companyId && g.GrantNo == grantNoNormalized, ct))
-                throw new InvalidOperationException("The grant number already exists in this company.");
-            var grant = new Grant
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId,
-                GrantNo = grantNoNormalized,
-                Title = title.Trim(),
-                DonorCustomerId = donorCustomerId,
-                AwardAmount = awardAmount,
-                Currency = currency.Trim().ToUpperInvariant(),
-                StartDate = startDate,
-                EndDate = endDate,
-                IndirectCostRatePct = indirectCostRatePct,
-                RestrictionsJson = restrictionsJson,
-                EnforceRestriction = enforceRestriction,
-                Status = GrantStatus.Active
-            };
-            _db.Grants.Add(grant);
-            await _db.SaveChangesAsync(ct);
-            return grant;
+                // Grant numbers are company-scoped identifiers. Serialize the existence check
+                // and insert so concurrent donor onboarding cannot create duplicate numbers.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"grant-number:{companyId:N}:{grantNoNormalized.ToUpperInvariant()}", token);
+                var donor = await _db.Customers.FirstOrDefaultAsync(c =>
+                    c.Id == donorCustomerId && c.CompanyId == companyId && c.IsActive, token)
+                    ?? throw new InvalidOperationException("The donor must be an active customer in this company.");
+                var companyCurrency = await _db.Companies.Where(c => c.Id == companyId)
+                    .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
+                var selectedCurrency = (string.IsNullOrWhiteSpace(currency)
+                    ? (string.IsNullOrWhiteSpace(donor.Currency) ? companyCurrency : donor.Currency)
+                    : currency)?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(selectedCurrency) || selectedCurrency.Length != 3 ||
+                    selectedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
+                    throw new InvalidOperationException("Grant currency must be a valid donor, company-functional or explicitly selected ISO currency.");
+                if (await _db.Grants.AnyAsync(g =>
+                    g.CompanyId == companyId && g.GrantNo == grantNoNormalized, token))
+                    throw new InvalidOperationException("The grant number already exists in this company.");
+
+                var grant = new Grant
+                {
+                    CompanyId = companyId,
+                    GrantNo = grantNoNormalized,
+                    Title = title.Trim(),
+                    DonorCustomerId = donorCustomerId,
+                    AwardAmount = awardAmount,
+                    Currency = selectedCurrency,
+                    StartDate = startDate,
+                    EndDate = endDate,
+                    IndirectCostRatePct = indirectCostRatePct,
+                    RestrictionsJson = restrictionsJson,
+                    EnforceRestriction = enforceRestriction,
+                    Status = GrantStatus.Active
+                };
+                _db.Grants.Add(grant);
+                await _db.SaveChangesAsync(token);
+                return grant;
+            }, ct);
         }
 
         public async Task<FrameworkAdvancedAccountingResult> ExecuteFrameworkGrantAccountingAsync(
@@ -319,13 +338,16 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Grant not found.");
             if (!grant.EnforceRestriction) return false;
 
-            var budget = await _db.GrantBudgetLines
-                .Where(l => l.GrantId == grantId && l.GlAccountId == glAccountId)
-                .SumAsync(l => l.BudgetAmount, ct);
-            if (budget == 0) return false; // no budget configured for this line = unrestricted
+            var budgetLines = _db.GrantBudgetLines
+                .Where(l => l.GrantId == grantId && l.GlAccountId == glAccountId);
+            // An explicitly approved zero budget is a restriction, not a missing budget.
+            if (!await budgetLines.AnyAsync(ct)) return false;
+            var budget = await budgetLines.SumAsync(l => l.BudgetAmount, ct);
 
             var actual = await _db.JournalLines
-                .Where(l => l.GrantId == grantId && l.GlAccountId == glAccountId && l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
+                .Where(l => l.GrantId == grantId && l.GlAccountId == glAccountId && l.JournalEntry!.CompanyId == companyId &&
+                    l.JournalEntry.Source != JournalSource.YearEnd &&
+                    (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
                 .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
 
             return actual + amount > budget;
@@ -384,6 +406,7 @@ namespace ApexERP.Application.Services
             var reference = $"GRANT-RECOVERY-{grantId:N}-{periodStart:yyyyMM}";
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync(
                     $"grant-indirect-cost-recovery:{companyId:N}:{grantId:N}:{periodStart:yyyyMM}", token);
                 var grant = await _db.Grants.FirstOrDefaultAsync(g =>
@@ -397,26 +420,6 @@ namespace ApexERP.Application.Services
                 var grantEndExclusive = grant.EndDate.Date.AddDays(1);
                 var eligiblePeriodEndExclusive = periodEndExclusive < grantEndExclusive
                     ? periodEndExclusive : grantEndExclusive;
-
-                var existing = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
-                    x.CompanyId == companyId && x.Reference == reference, token);
-                if (existing != null)
-                {
-                    var existingLines = existing.Lines.Where(x => x.GrantId == grantId).ToList();
-                    var validExisting = existing.Status == JournalStatus.Posted &&
-                        existing.Source == JournalSource.Manual && existing.Lines.Count == 2 &&
-                        existingLines.Count == 2 &&
-                        existingLines.Any(x => x.GlAccountId == indirectCostExpenseAccountId &&
-                            x.Debit > 0m && x.Credit == 0m) &&
-                        existingLines.Any(x => x.GlAccountId == overheadRecoveryIncomeAccountId &&
-                            x.Credit > 0m && x.Debit == 0m) &&
-                        Math.Abs(existingLines.Sum(x => x.Debit) - existingLines.Sum(x => x.Credit)) <= 0.000001m &&
-                        existingLines.Select(x => x.Currency).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 &&
-                        existingLines.All(x => x.ExchangeRate > 0m);
-                    if (!validExisting)
-                        throw new InvalidOperationException("A prior grant recovery reference exists but its original posted source journal is missing, reversed or structurally invalid. Resolve it through the controlled GL reversal workflow.");
-                    return existing;
-                }
 
                 var accounts = await _db.GlAccounts.AsNoTracking().Where(x =>
                     x.CompanyId == companyId &&
@@ -436,6 +439,32 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("The company's functional currency must be configured before grant indirect-cost recovery.");
                 functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+
+                var existing = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Reference == reference, token);
+                if (existing != null)
+                {
+                    var expenseLines = existing.Lines.Where(x => x.GlAccountId == indirectCostExpenseAccountId).ToList();
+                    var incomeLines = existing.Lines.Where(x => x.GlAccountId == overheadRecoveryIncomeAccountId).ToList();
+                    var periodMatches = await _db.AccountingPeriods.AnyAsync(x =>
+                        x.CompanyId == companyId && x.Id == existing.PeriodId &&
+                        x.StartDate.Date <= periodDate.Date && x.EndDate.Date >= periodDate.Date, token);
+                    var validExisting = existing.Status == JournalStatus.Posted &&
+                        existing.Source == JournalSource.Manual &&
+                        existing.EntryDate.Date == periodDate.Date && periodMatches &&
+                        existing.Lines.Count == 2 && expenseLines.Count == 1 && incomeLines.Count == 1 &&
+                        existing.Lines.All(x => x.GrantId == grantId &&
+                            string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) &&
+                            x.ExchangeRate == 1m &&
+                            x.BaseDebit == x.Debit && x.BaseCredit == x.Credit) &&
+                        expenseLines[0].Debit > 0m && expenseLines[0].Credit == 0m &&
+                        incomeLines[0].Credit == expenseLines[0].Debit && incomeLines[0].Debit == 0m &&
+                        incomeLines[0].BaseCredit == expenseLines[0].BaseDebit &&
+                        existing.Lines.Sum(x => x.Debit) == existing.Lines.Sum(x => x.Credit);
+                    if (!validExisting)
+                        throw new InvalidOperationException("A prior grant recovery reference exists but its posted journal does not match the exact grant, period, functional-currency and recovery-account evidence. Resolve it through the controlled GL reversal workflow.");
+                    return existing;
+                }
 
                 var expenseAccountIds = await _db.GlAccounts.AsNoTracking()
                     .Where(x => x.CompanyId == companyId && x.Type == GlAccountType.Expense)
@@ -470,135 +499,530 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
-        public async Task<SubAward> CreateSubAwardAsync(Guid companyId, Guid grantId, string subAwardeeName, Guid? vendorId,
-            decimal amount, string currency, DateTime startDate, DateTime endDate, string? reportingRequirements, CancellationToken ct = default)
+        public Task<SubAward> CreateSubAwardAsync(Guid companyId, Guid grantId, string subAwardeeName, Guid? vendorId,
+            decimal amount, string? currency, DateTime startDate, DateTime endDate, string? reportingRequirements, CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(subAwardeeName) || amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
+            if (string.IsNullOrWhiteSpace(subAwardeeName) || amount <= 0m ||
                 startDate == default || endDate < startDate)
-                throw new InvalidOperationException("Sub-awardee, positive amount, currency and a valid date range are required.");
-            if (!await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, ct))
-                throw new InvalidOperationException("The grant must be active and belong to this company.");
-            if (vendorId.HasValue && !await _db.Vendors.AnyAsync(v => v.Id == vendorId.Value && v.CompanyId == companyId, ct))
-                throw new InvalidOperationException("The selected vendor must belong to this company.");
-            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, ct)
-                ?? throw new InvalidOperationException("The grant must be active and belong to this company.");
-            var alreadyCommitted = await _db.SubAwards.Where(s => s.GrantId == grantId && s.CompanyId == companyId && s.Status == SubAwardStatus.Active)
-                .SumAsync(s => s.Amount, ct);
-            if (alreadyCommitted + amount > grant.AwardAmount)
-                throw new InvalidOperationException("The sub-award would cause total active sub-awards to exceed the grant award amount.");
-            var subAward = new SubAward
+                throw new InvalidOperationException("Sub-awardee, positive amount and a valid date range are required; currency defaults to the parent grant.");
+
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId,
-                GrantId = grantId,
-                SubAwardeeName = subAwardeeName,
-                SubAwardeeVendorId = vendorId,
-                Amount = amount,
-                Currency = currency,
-                StartDate = startDate,
-                EndDate = endDate,
-                ReportingRequirements = reportingRequirements,
-                Status = SubAwardStatus.Active
-            };
-            _db.SubAwards.Add(subAward);
-            await _db.SaveChangesAsync(ct);
-            return subAward;
+                // Acquire the global accounting-configuration lock before the grant lock.
+                // Sub-award currency/award amounts are part of the company's guarded source inventory.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                // Share the grant-level lock with disbursements and closeout. Without this,
+                // concurrent sub-award creation can both read the same remaining award balance.
+                await _db.AcquireTransactionLockAsync($"grant-subaward:{companyId:N}:{grantId:N}", token);
+                var grant = await _db.Grants.FirstOrDefaultAsync(g =>
+                    g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, token)
+                    ?? throw new InvalidOperationException("The grant must be active and belong to this company.");
+                if (vendorId.HasValue && !await _db.Vendors.AnyAsync(v =>
+                    v.Id == vendorId.Value && v.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The selected vendor must belong to this company.");
+
+                currency = (string.IsNullOrWhiteSpace(currency) ? grant.Currency : currency).Trim().ToUpperInvariant();
+                if (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z'))
+                    throw new InvalidOperationException("Sub-award currency must be a valid three-letter ISO code.");
+                if (!string.Equals(currency, grant.Currency.Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Sub-award commitments must use the grant award currency; cross-currency commitments require a separately approved conversion and cannot be compared at face value.");
+                if (startDate.Date < grant.StartDate.Date || endDate.Date > grant.EndDate.Date)
+                    throw new InvalidOperationException("A sub-award's effective dates must fall entirely within the grant award period.");
+
+                var alreadyCommitted = await _db.SubAwards.Where(s =>
+                    s.GrantId == grantId && s.CompanyId == companyId && s.Status == SubAwardStatus.Active)
+                    .SumAsync(s => s.Amount, token);
+                if (alreadyCommitted + amount > grant.AwardAmount)
+                    throw new InvalidOperationException("The sub-award would cause total active sub-awards to exceed the grant award amount.");
+
+                var subAward = new SubAward
+                {
+                    CompanyId = companyId,
+                    GrantId = grantId,
+                    SubAwardeeName = subAwardeeName.Trim(),
+                    SubAwardeeVendorId = vendorId,
+                    Amount = amount,
+                    Currency = currency,
+                    StartDate = startDate,
+                    EndDate = endDate,
+                    ReportingRequirements = reportingRequirements,
+                    Status = SubAwardStatus.Active
+                };
+                _db.SubAwards.Add(subAward);
+                await _db.SaveChangesAsync(token);
+                return subAward;
+            }, ct);
         }
 
         public async Task<SubAwardDisbursement> RecordDisbursementAsync(Guid companyId, Guid subAwardId, decimal amount, DateTime date, Guid? apPaymentId, CancellationToken ct = default)
         {
-            if (amount <= 0m || date == default) throw new InvalidOperationException("A positive disbursement amount and valid date are required.");
-            var subAward = await _db.SubAwards.FirstOrDefaultAsync(s => s.Id == subAwardId && s.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Sub-award not found.");
-            if (subAward.Status != SubAwardStatus.Active)
-                throw new InvalidOperationException("Only active sub-awards can receive disbursements.");
-            if (subAward.TotalDisbursed + amount > subAward.Amount)
-                throw new InvalidOperationException("Disbursement would exceed the sub-award's total amount.");
+            if (amount <= 0m || date == default)
+                throw new InvalidOperationException("A positive disbursement amount and valid date are required.");
+            return await _db.InTransactionAsync(async token =>
+            {
+                // Disbursement records carry grant-currency amounts and are included in the
+                // company accounting-configuration source guard.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                var grantId = await _db.SubAwards.Where(s => s.Id == subAwardId && s.CompanyId == companyId)
+                    .Select(s => (Guid?)s.GrantId).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Sub-award not found.");
+                await _db.AcquireTransactionLockAsync(
+                    $"grant-subaward:{companyId:N}:{grantId:N}", token);
+                await _db.AcquireTransactionLockAsync(
+                    $"grant-subaward-disbursement:{companyId:N}:{subAwardId:N}", token);
+                var subAward = await _db.SubAwards.FirstOrDefaultAsync(s =>
+                    s.Id == subAwardId && s.CompanyId == companyId && s.GrantId == grantId, token)
+                    ?? throw new InvalidOperationException("Sub-award not found.");
+                if (subAward.Status != SubAwardStatus.Active)
+                    throw new InvalidOperationException("Only active sub-awards can receive disbursements.");
+                if (date.Date < subAward.StartDate.Date || date.Date > subAward.EndDate.Date)
+                    throw new InvalidOperationException("A sub-award disbursement date must fall within the approved sub-award period.");
 
-            var disbursement = new SubAwardDisbursement { SubAwardId = subAwardId, Amount = amount, DisbursementDate = date, ApPaymentId = apPaymentId };
-            _db.SubAwardDisbursements.Add(disbursement);
-            subAward.TotalDisbursed += amount;
-            await _db.SaveChangesAsync(ct);
-            return disbursement;
+                if (apPaymentId.HasValue)
+                {
+                    await _db.AcquireTransactionLockAsync(
+                        $"grant-subaward-payment:{companyId:N}:{apPaymentId.Value:N}", token);
+                    var payment = await _db.ApPayments.FirstOrDefaultAsync(x =>
+                        x.Id == apPaymentId.Value && x.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The linked AP payment must exist in the same company.");
+                    if (!subAward.SubAwardeeVendorId.HasValue)
+                        throw new InvalidOperationException("An AP payment can be linked only when the sub-award identifies its procurement vendor.");
+                    var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                        x.Id == payment.SupplierId && x.CompanyId == companyId, token);
+                    if (supplier == null || supplier.ProcurementVendorId != subAward.SubAwardeeVendorId ||
+                        !string.Equals(payment.Currency, subAward.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        date.Date < payment.PaymentDate.Date || !payment.JournalEntryId.HasValue)
+                        throw new InvalidOperationException("The linked AP payment must match the sub-award vendor crosswalk, currency and disbursement date, and retain a posted source journal.");
+                    var paymentJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                        x.Id == payment.JournalEntryId.Value && x.CompanyId == companyId &&
+                        x.Source == JournalSource.AP && x.Status == JournalStatus.Posted &&
+                        x.Reference == payment.PaymentNo && x.ReversalOfId == null &&
+                        !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                            reversal.ReversalOfId == x.Id), token);
+                    if (paymentJournal == null || payment.Amount <= 0m || paymentJournal.Lines.Count < 2 ||
+                        Math.Abs(paymentJournal.Lines.Sum(x => x.Debit) - payment.Amount) > 0.01m ||
+                        Math.Abs(paymentJournal.Lines.Sum(x => x.Credit) - payment.Amount) > 0.01m ||
+                        paymentJournal.Lines.Any(x =>
+                            !string.Equals(x.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            Math.Abs(x.ExchangeRate - 1m) > 0.0000001m))
+                        throw new InvalidOperationException("The linked AP payment journal must remain posted, unreversed, reference the exact payment number and reconcile to its currency and amount.");
+                    var alreadyLinkedToPayment = await (from linkedDisbursement in _db.SubAwardDisbursements
+                        join award in _db.SubAwards on linkedDisbursement.SubAwardId equals award.Id
+                        where award.CompanyId == companyId && linkedDisbursement.ApPaymentId == payment.Id
+                        select linkedDisbursement.Amount).SumAsync(token);
+                    if (alreadyLinkedToPayment + amount > payment.Amount)
+                        throw new InvalidOperationException("Linked sub-award disbursements cannot exceed the exact AP payment amount.");
+                }
+
+                var persistedDisbursements = await _db.SubAwardDisbursements
+                    .Where(x => x.SubAwardId == subAwardId)
+                    .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                if (Math.Abs(subAward.TotalDisbursed - persistedDisbursements) > 0.01m)
+                    throw new InvalidOperationException("The sub-award's stored disbursed total does not reconcile to its immutable disbursement records.");
+                if (persistedDisbursements + amount > subAward.Amount)
+                    throw new InvalidOperationException("Disbursement would exceed the sub-award's total amount.");
+
+                var disbursement = new SubAwardDisbursement
+                {
+                    SubAwardId = subAwardId, Amount = amount,
+                    DisbursementDate = date, ApPaymentId = apPaymentId
+                };
+                _db.SubAwardDisbursements.Add(disbursement);
+                subAward.TotalDisbursed = persistedDisbursements + amount;
+                await _db.SaveChangesAsync(token);
+                return disbursement;
+            }, ct);
         }
 
         /// <summary>Compiles a donor financial report: budget vs actual by GL category, indirect
-        /// cost recovery, FX variance (if the grant currency differs from the functional currency),
-        /// and beneficiary/distribution summary.</summary>
+        /// cost recovery, source-supported FX variance when available, and beneficiary/distribution summary.</summary>
         public async Task<DonorReport> GenerateDonorReportAsync(Guid companyId, Guid grantId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
+            if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date ||
+                (periodEnd.Date - periodStart.Date).TotalDays > 3660)
+                throw new InvalidOperationException("A valid donor-report period of no more than ten years is required.");
+
             var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Grant not found.");
+            var start = periodStart.Date;
+            var endExclusive = periodEnd.Date.AddDays(1);
 
-            var budgetLines = await GetBudgetVsActualAsync(companyId, grantId, ct);
-            var totalBudget = budgetLines.Sum(l => l.Budget);
-            var totalActual = budgetLines.Sum(l => l.Actual);
-
-            var indirectRecovered = await _db.JournalLines
-                .Where(l => l.GrantId == grantId && l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
-                            && l.JournalEntry.Reference == grant.GrantNo && l.JournalEntry.Description!.Contains("Indirect cost recovery"))
-                .SumAsync(l => l.BaseDebit, ct);
-
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct);
-            decimal fxVariance = 0;
-            if (company != null && grant.Currency != company.FunctionalCurrency)
+            // Match the periodised grant budget policy: include selected monthly budgets,
+            // include annual budgets only for complete calendar years, and never prorate them.
+            var budgetSource = await _db.GrantBudgetLines.AsNoTracking()
+                .Where(x => x.GrantId == grantId && x.PeriodYear >= start.Year && x.PeriodYear <= periodEnd.Year)
+                .ToListAsync(ct);
+            var monthlyKeys = budgetSource.Where(x => x.PeriodMonth.HasValue)
+                .Select(x => (x.GlAccountId, x.CostCentreId, x.PeriodYear)).ToHashSet();
+            var selectedBudget = new Dictionary<Guid, decimal>();
+            foreach (var line in budgetSource)
             {
-                // Illustrative: real variance requires the rate at budget-set time vs. period-end rate.
-                var periodEndRate = await _db.ExchangeRates
-                    .Where(r => r.CompanyId == companyId && r.FromCurrency == grant.Currency && r.RateDate <= periodEnd)
-                    .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
-                if (periodEndRate != null)
-                    fxVariance = _tax.CalculateRealisedFxGainLoss(totalActual, 1m, periodEndRate.Rate);
+                if (line.PeriodMonth.HasValue)
+                {
+                    var monthStart = new DateTime(line.PeriodYear, line.PeriodMonth.Value, 1);
+                    if (monthStart < endExclusive && monthStart.AddMonths(1) > start)
+                        selectedBudget[line.GlAccountId] = selectedBudget.GetValueOrDefault(line.GlAccountId) + line.BudgetAmount;
+                    continue;
+                }
+
+                var yearStart = new DateTime(line.PeriodYear, 1, 1);
+                var yearEndExclusive = yearStart.AddYears(1);
+                if (!monthlyKeys.Contains((line.GlAccountId, line.CostCentreId, line.PeriodYear)) &&
+                    start <= yearStart && endExclusive >= yearEndExclusive)
+                    selectedBudget[line.GlAccountId] = selectedBudget.GetValueOrDefault(line.GlAccountId) + line.BudgetAmount;
             }
 
-            var distributions = await _db.Distributions.Where(d => d.GrantId == grantId && d.DistributionDate >= periodStart && d.DistributionDate <= periodEnd).ToListAsync(ct);
+            var actuals = await _db.JournalEntries.AsNoTracking()
+                .Where(j => j.CompanyId == companyId &&
+                    j.EntryDate >= start && j.EntryDate < endExclusive &&
+                    j.Source != JournalSource.YearEnd &&
+                    (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
+                .SelectMany(j => j.Lines)
+                .Where(line => line.GrantId == grantId)
+                .GroupBy(line => line.GlAccountId)
+                .Select(group => new
+                {
+                    AccountId = group.Key,
+                    Actual = group.Sum(line => line.BaseDebit - line.BaseCredit)
+                })
+                .ToDictionaryAsync(x => x.AccountId, x => x.Actual, ct);
+
+            var accountIds = selectedBudget.Keys.Concat(actuals.Keys).Distinct().ToList();
+            var accounts = await _db.GlAccounts.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            if (accounts.Count != accountIds.Count)
+                throw new InvalidOperationException("Every donor-report budget and actual GL account must belong to the selected company.");
+
+            var budgetLines = accountIds.Select(accountId =>
+            {
+                var budget = selectedBudget.GetValueOrDefault(accountId);
+                var actual = actuals.GetValueOrDefault(accountId);
+                return new GrantBudgetVsActualLine(accountId, accounts[accountId].Name,
+                    budget, actual, budget - actual,
+                    budget == 0m ? 0m : Math.Round(actual / budget * 100m, 2),
+                    actual > budget);
+            }).OrderBy(x => accounts[x.GlAccountId].Code, StringComparer.Ordinal).ToList();
+
+            var totalBudget = budgetLines.Where(x => accounts[x.GlAccountId].Type == GlAccountType.Expense)
+                .Sum(x => x.Budget);
+            var totalActual = budgetLines.Where(x => accounts[x.GlAccountId].Type == GlAccountType.Expense)
+                .Sum(x => x.Actual);
+
+            // Recovery journals use an exact GRANT-RECOVERY-{grantId}-{yyyyMM}
+            // reference. Validate the two-sided grant-tagged journal before including its
+            // income leg; a forged prefix or a balanced but misclassified journal is not
+            // donor-report evidence. Load the full recovery history so reversals can be
+            // checked against their original, even when the two entries fall in different
+            // reporting periods.
+            var recoveryPrefix = $"GRANT-RECOVERY-{grantId:N}-";
+            var recoverySources = await _db.JournalEntries.AsNoTracking()
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.Source == JournalSource.Manual &&
+                    x.Reference != null && x.Reference.StartsWith(recoveryPrefix))
+                .ToListAsync(ct);
+            var recoverySourceIds = recoverySources.Select(x => x.Id).ToArray();
+            var recoveryReversalRows = recoverySourceIds.Length == 0
+                ? new List<JournalEntry>()
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                        recoverySourceIds.Contains(x.ReversalOfId.Value))
+                    .ToListAsync(ct);
+            // Load every direct sibling, including wrong-reference, Draft and duplicate
+            // rows. They are lifecycle evidence, not optional reporting decorations.
+            var recoveryEntries = recoverySources.Concat(recoveryReversalRows)
+                .GroupBy(x => x.Id).Select(x => x.First()).ToList();
+            var recoveryAccountIds = recoveryEntries.SelectMany(x => x.Lines)
+                .Select(x => x.GlAccountId).Distinct().ToArray();
+            var recoveryAccounts = await _db.GlAccounts.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && recoveryAccountIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var recoveryById = recoveryEntries.ToDictionary(x => x.Id);
+            decimal indirectRecovered = 0m;
+
+            bool ValidRecoveryStructure(JournalEntry journal, out JournalLine expenseLine, out JournalLine incomeLine)
+            {
+                expenseLine = null!;
+                incomeLine = null!;
+                if (string.IsNullOrWhiteSpace(journal.Reference) ||
+                    !journal.Reference.StartsWith(recoveryPrefix, StringComparison.Ordinal))
+                    return false;
+                var suffix = journal.Reference.Substring(recoveryPrefix.Length);
+                if (suffix.Length != 6 || !int.TryParse(suffix[..4], out var year) ||
+                    !int.TryParse(suffix[4..], out var month) || year < 1 || month is < 1 or > 12 ||
+                    journal.Lines.Count != 2 ||
+                    journal.Lines.Any(x => x.GrantId != grantId || !recoveryAccounts.ContainsKey(x.GlAccountId)))
+                    return false;
+
+                expenseLine = journal.Lines.SingleOrDefault(x =>
+                    recoveryAccounts[x.GlAccountId].Type == GlAccountType.Expense)!;
+                incomeLine = journal.Lines.SingleOrDefault(x =>
+                    recoveryAccounts[x.GlAccountId].Type == GlAccountType.Income)!;
+                if (expenseLine == null || incomeLine == null ||
+                    expenseLine.GlAccountId == incomeLine.GlAccountId ||
+                    string.IsNullOrWhiteSpace(expenseLine.Currency) ||
+                    !string.Equals(expenseLine.Currency, incomeLine.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    expenseLine.ExchangeRate <= 0m || expenseLine.ExchangeRate != incomeLine.ExchangeRate)
+                    return false;
+
+                var originalDirection = expenseLine.Debit > 0m && expenseLine.Credit == 0m &&
+                    incomeLine.Credit > 0m && incomeLine.Debit == 0m;
+                var reversalDirection = expenseLine.Credit > 0m && expenseLine.Debit == 0m &&
+                    incomeLine.Debit > 0m && incomeLine.Credit == 0m;
+                var expenseAmount = expenseLine.Debit - expenseLine.Credit;
+                var incomeAmount = incomeLine.Credit - incomeLine.Debit;
+                var expenseBase = expenseLine.BaseDebit - expenseLine.BaseCredit;
+                var incomeBase = incomeLine.BaseCredit - incomeLine.BaseDebit;
+                if ((!originalDirection && !reversalDirection) ||
+                    expenseAmount != incomeAmount || expenseBase != incomeBase ||
+                    Math.Abs(expenseLine.BaseDebit - expenseLine.Debit * expenseLine.ExchangeRate) > 0.005m ||
+                    Math.Abs(expenseLine.BaseCredit - expenseLine.Credit * expenseLine.ExchangeRate) > 0.005m ||
+                    Math.Abs(incomeLine.BaseDebit - incomeLine.Debit * incomeLine.ExchangeRate) > 0.005m ||
+                    Math.Abs(incomeLine.BaseCredit - incomeLine.Credit * incomeLine.ExchangeRate) > 0.005m)
+                    return false;
+
+                if (journal.ReversalOfId == null)
+                {
+                    var directReversals = recoveryEntries.Where(x => x.ReversalOfId == journal.Id).ToList();
+                    if (journal.Status == JournalStatus.Posted)
+                        return directReversals.Count == 0 && journal.EntryDate.Year == year &&
+                            journal.EntryDate.Month == month && originalDirection;
+                    if (journal.Status == JournalStatus.Reversed)
+                        return directReversals.Count == 1 &&
+                            directReversals[0].Status == JournalStatus.Posted &&
+                            journal.EntryDate.Year == year && journal.EntryDate.Month == month &&
+                            originalDirection &&
+                            ReconciliationService.JournalReversesExactly(journal, directReversals[0]);
+                    return false;
+                }
+
+                if (!recoveryById.TryGetValue(journal.ReversalOfId.Value, out var original) ||
+                    original.ReversalOfId != null || original.Status != JournalStatus.Reversed ||
+                    journal.Status != JournalStatus.Posted ||
+                    original.CompanyId != journal.CompanyId || original.Source != journal.Source ||
+                    !string.Equals(original.Reference, journal.Reference, StringComparison.Ordinal) ||
+                    journal.EntryDate.Date < original.EntryDate.Date ||
+                    !ReconciliationService.JournalReversesExactly(original, journal) ||
+                    !ValidRecoveryStructureWithoutRecursion(original, out var originalExpense, out var originalIncome))
+                    return false;
+
+                return reversalDirection &&
+                    expenseLine.GlAccountId == originalExpense.GlAccountId &&
+                    incomeLine.GlAccountId == originalIncome.GlAccountId &&
+                    expenseLine.Debit == originalExpense.Credit &&
+                    expenseLine.Credit == originalExpense.Debit &&
+                    incomeLine.Debit == originalIncome.Credit &&
+                    incomeLine.Credit == originalIncome.Debit &&
+                    expenseLine.BaseDebit == originalExpense.BaseCredit &&
+                    expenseLine.BaseCredit == originalExpense.BaseDebit &&
+                    incomeLine.BaseDebit == originalIncome.BaseCredit &&
+                    incomeLine.BaseCredit == originalIncome.BaseDebit &&
+                    string.Equals(expenseLine.Currency, originalExpense.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    expenseLine.ExchangeRate == originalExpense.ExchangeRate;
+            }
+
+            bool ValidRecoveryStructureWithoutRecursion(JournalEntry journal, out JournalLine expenseLine, out JournalLine incomeLine)
+            {
+                expenseLine = null!;
+                incomeLine = null!;
+                if (string.IsNullOrWhiteSpace(journal.Reference) ||
+                    !journal.Reference.StartsWith(recoveryPrefix, StringComparison.Ordinal)) return false;
+                var suffix = journal.Reference.Substring(recoveryPrefix.Length);
+                if (suffix.Length != 6 || !int.TryParse(suffix[..4], out var year) ||
+                    !int.TryParse(suffix[4..], out var month) || year < 1 || month is < 1 or > 12 ||
+                    journal.EntryDate.Year != year || journal.EntryDate.Month != month ||
+                    journal.Lines.Count != 2 ||
+                    journal.Lines.Any(x => x.GrantId != grantId || !recoveryAccounts.ContainsKey(x.GlAccountId)))
+                    return false;
+                expenseLine = journal.Lines.SingleOrDefault(x =>
+                    recoveryAccounts[x.GlAccountId].Type == GlAccountType.Expense)!;
+                incomeLine = journal.Lines.SingleOrDefault(x =>
+                    recoveryAccounts[x.GlAccountId].Type == GlAccountType.Income)!;
+                if (expenseLine == null || incomeLine == null ||
+                    !string.Equals(expenseLine.Currency, incomeLine.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    expenseLine.ExchangeRate <= 0m || expenseLine.ExchangeRate != incomeLine.ExchangeRate)
+                    return false;
+                return expenseLine.Debit > 0m && expenseLine.Credit == 0m &&
+                    incomeLine.Credit > 0m && incomeLine.Debit == 0m &&
+                    expenseLine.Debit == incomeLine.Credit &&
+                    expenseLine.BaseDebit == incomeLine.BaseCredit &&
+                    Math.Abs(expenseLine.BaseDebit - expenseLine.Debit * expenseLine.ExchangeRate) <= 0.005m;
+            }
+
+            foreach (var journal in recoveryEntries.Where(x => x.EntryDate >= start && x.EntryDate < endExclusive))
+            {
+                if (!ValidRecoveryStructure(journal, out _, out var incomeLine))
+                    throw new InvalidOperationException($"Grant recovery journal {journal.EntryNo} has an invalid reference, account classification, currency, amount, grant tag or reversal link; it is excluded from donor reporting.");
+                if (journal.ReversalOfId == null && journal.Status == JournalStatus.Reversed)
+                {
+                    var linkedReversals = recoveryEntries.Where(x =>
+                        x.ReversalOfId == journal.Id).ToList();
+                    if (linkedReversals.Count != 1 ||
+                        !ReconciliationService.JournalReversesExactly(journal, linkedReversals[0]))
+                        throw new InvalidOperationException($"Grant recovery journal {journal.EntryNo} must have exactly one posted, exact reversal; missing, duplicate or altered reversal evidence blocks donor reporting.");
+                }
+                indirectRecovered += incomeLine.BaseCredit - incomeLine.BaseDebit;
+            }
+
+            var company = await _db.Companies.AsNoTracking()
+                .Where(c => c.Id == companyId)
+                .Select(c => new { c.FunctionalCurrency })
+                .SingleAsync(ct);
+            decimal? fxVariance = null;
+            var fxVarianceStatus = string.Equals(grant.Currency, company.FunctionalCurrency,
+                StringComparison.OrdinalIgnoreCase)
+                ? "Not applicable: grant and company functional currencies are the same."
+                : "Not calculated: donor-report actuals are already functional-currency ledger values. Grant-level FX variance requires source-linked transaction-currency balances and realised or unrealised FX evidence; applying a period-end rate to functional-currency totals would be misleading.";
+            if (string.Equals(grant.Currency, company.FunctionalCurrency,
+                StringComparison.OrdinalIgnoreCase))
+                fxVariance = 0m;
+
+            var distributions = await _db.Distributions.Where(d =>
+                d.CompanyId == companyId && d.GrantId == grantId &&
+                d.DistributionDate >= start && d.DistributionDate < endExclusive).ToListAsync(ct);
             var beneficiaryCount = distributions.Select(d => d.BeneficiaryId).Distinct().Count();
             var totalDistributed = distributions.Sum(d => d.Quantity);
 
-            return new DonorReport(grant, periodStart, periodEnd, budgetLines, totalBudget, totalActual, indirectRecovered, fxVariance, beneficiaryCount, totalDistributed);
+            return new DonorReport(grant, start, periodEnd.Date, budgetLines,
+                totalBudget, totalActual, indirectRecovered, fxVariance, fxVarianceStatus,
+                beneficiaryCount, totalDistributed);
         }
 
         public async Task<GrantCloseoutChecklist> InitiateCloseoutAsync(Guid companyId, Guid grantId, CancellationToken ct = default)
         {
-            var existing = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c => c.GrantId == grantId && c.CompanyId == companyId, ct);
-            if (existing != null) return existing;
+            return await _db.InTransactionAsync(async token =>
+            {
+                // Checklist creation shares the grant-level lock used by sub-award creation,
+                // disbursement and closeout attestation. Concurrent callers therefore return
+                // the same persisted checklist instead of racing to create duplicate records.
+                await _db.AcquireTransactionLockAsync($"grant-subaward:{companyId:N}:{grantId:N}", token);
+                if (!await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId, token))
+                    throw new InvalidOperationException("Grant not found for closeout in the selected company.");
 
-            var checklist = new GrantCloseoutChecklist { CompanyId = companyId, GrantId = grantId };
-            _db.GrantCloseoutChecklists.Add(checklist);
-            await _db.SaveChangesAsync(ct);
-            return checklist;
+                var existing = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c =>
+                    c.GrantId == grantId && c.CompanyId == companyId, token);
+                if (existing != null) return existing;
+
+                var checklist = new GrantCloseoutChecklist { CompanyId = companyId, GrantId = grantId };
+                _db.GrantCloseoutChecklists.Add(checklist);
+                await _db.SaveChangesAsync(token);
+                return checklist;
+            }, ct);
         }
 
         public async Task<GrantCloseoutChecklist> UpdateCloseoutChecklistAsync(Guid companyId, Guid checklistId,
             bool allExpendituresPosted, bool subAwardsClosed, bool indirectCostCalculated, bool finalReportGenerated,
             decimal? surplusAmount, string? surplusDisposition, Guid acknowledgedBy, CancellationToken ct = default)
         {
-            if (surplusAmount < 0m || (surplusAmount > 0m && string.IsNullOrWhiteSpace(surplusDisposition)))
-                throw new InvalidOperationException("A non-negative surplus amount is required; any positive surplus must have a documented disposition.");
-            var checklist = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c => c.Id == checklistId && c.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Closeout checklist not found.");
-            if (checklist.AcknowledgedAt.HasValue)
-                throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
-
-            checklist.AllExpendituresPosted = allExpendituresPosted;
-            checklist.SubAwardsClosed = subAwardsClosed;
-            checklist.IndirectCostCalculated = indirectCostCalculated;
-            checklist.FinalDonorReportGenerated = finalReportGenerated;
-            checklist.SurplusIdentified = surplusAmount.HasValue && surplusAmount > 0;
-            checklist.SurplusAmount = surplusAmount;
-            checklist.SurplusDisposition = surplusDisposition;
-
-            if (allExpendituresPosted && subAwardsClosed && indirectCostCalculated && finalReportGenerated)
+            return await _db.InTransactionAsync(async token =>
             {
-                if (checklist.CreatedBy == acknowledgedBy)
-                    throw new InvalidOperationException("The user who initiated the closeout checklist cannot independently acknowledge and close the grant.");
-                checklist.AcknowledgedBy = acknowledgedBy;
-                checklist.AcknowledgedAt = DateTime.UtcNow;
-                var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == checklist.GrantId && g.CompanyId == companyId, ct);
-                if (grant != null) grant.Status = GrantStatus.Closed;
-            }
+                if (surplusAmount < 0m || (surplusAmount > 0m && string.IsNullOrWhiteSpace(surplusDisposition)))
+                    throw new InvalidOperationException("A non-negative surplus amount is required; any positive surplus must have a documented disposition.");
+                var checklist = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c =>
+                    c.Id == checklistId && c.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Closeout checklist not found.");
+                if (checklist.AcknowledgedAt.HasValue)
+                    throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
+                var grant = await _db.Grants.FirstOrDefaultAsync(g =>
+                    g.Id == checklist.GrantId && g.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The grant linked to this closeout checklist no longer exists in the selected company.");
 
-            await _db.SaveChangesAsync(ct);
-            return checklist;
+                if (subAwardsClosed)
+                {
+                    // Use the same grant-level lock as sub-award creation and disbursement.
+                    // This prevents a disbursement from racing the final closeout attestation.
+                    await _db.AcquireTransactionLockAsync($"grant-subaward:{companyId:N}:{grant.Id:N}", token);
+                    await _db.Entry(checklist).ReloadAsync(token);
+                    await _db.Entry(grant).ReloadAsync(token);
+                    if (checklist.AcknowledgedAt.HasValue)
+                        throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
+
+                    var subAwards = await _db.SubAwards.Where(x =>
+                        x.CompanyId == companyId && x.GrantId == grant.Id)
+                        .Select(x => new { x.Id, x.Status, x.Amount, x.TotalDisbursed })
+                        .ToListAsync(token);
+                    if (subAwards.Any(x => x.Status == SubAwardStatus.Active))
+                        throw new InvalidOperationException("Active sub-awards must be formally closed before the grant closeout can attest that all sub-awards are closed.");
+                    var subAwardIds = subAwards.Select(x => x.Id).ToArray();
+                    var disbursements = subAwardIds.Length == 0
+                        ? new Dictionary<Guid, decimal>()
+                        : await _db.SubAwardDisbursements.Where(x => subAwardIds.Contains(x.SubAwardId))
+                            .GroupBy(x => x.SubAwardId)
+                            .Select(group => new { SubAwardId = group.Key, Amount = group.Sum(x => x.Amount) })
+                            .ToDictionaryAsync(x => x.SubAwardId, x => x.Amount, token);
+                    if (subAwards.Any(x => x.TotalDisbursed > x.Amount ||
+                        Math.Abs(x.TotalDisbursed - disbursements.GetValueOrDefault(x.Id)) > 0.01m))
+                        throw new InvalidOperationException("Sub-award disbursement totals must reconcile to their immutable disbursement records and remain within each award before grant closeout.");
+
+                    // A previously accepted disbursement cannot remain valid merely because
+                    // its AP payment was later cancelled, reversed, or detached from its vendor.
+                    // Recheck the source payment and its exact posted journal at closeout.
+                    var linkedDisbursements = await _db.SubAwardDisbursements
+                        .Where(x => subAwardIds.Contains(x.SubAwardId) && x.ApPaymentId.HasValue)
+                        .ToListAsync(token);
+                    foreach (var disbursement in linkedDisbursements)
+                    {
+                        var award = await _db.SubAwards.FirstOrDefaultAsync(x =>
+                            x.Id == disbursement.SubAwardId && x.CompanyId == companyId &&
+                            x.GrantId == grant.Id, token);
+                        var payment = await _db.ApPayments.FirstOrDefaultAsync(x =>
+                            x.Id == disbursement.ApPaymentId!.Value && x.CompanyId == companyId, token);
+                        if (award == null || payment == null || !award.SubAwardeeVendorId.HasValue ||
+                            !payment.JournalEntryId.HasValue ||
+                            !string.Equals(payment.Currency, award.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            disbursement.DisbursementDate.Date < payment.PaymentDate.Date ||
+                            payment.Amount <= 0m || disbursement.Amount <= 0m)
+                            throw new InvalidOperationException("Every AP-linked sub-award disbursement must retain its same-company payment, vendor, currency, date and source-journal linkage through grant closeout.");
+
+                        var linkedPaymentDisbursements = await _db.SubAwardDisbursements
+                            .Where(x => x.ApPaymentId == payment.Id)
+                            .SumAsync(x => (decimal?)x.Amount, token) ?? 0m;
+                        var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                            x.Id == payment.SupplierId && x.CompanyId == companyId, token);
+                        if (linkedPaymentDisbursements <= 0m ||
+                            linkedPaymentDisbursements > payment.Amount + 0.01m ||
+                            supplier == null || supplier.ProcurementVendorId != award.SubAwardeeVendorId)
+                            throw new InvalidOperationException("An AP-linked sub-award disbursement no longer matches its approved supplier/vendor crosswalk.");
+
+                        var paymentJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                            x.Id == payment.JournalEntryId.Value && x.CompanyId == companyId &&
+                            x.Source == JournalSource.AP && x.Status == JournalStatus.Posted &&
+                            x.Reference == payment.PaymentNo && x.ReversalOfId == null &&
+                            !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                                reversal.ReversalOfId == x.Id), token);
+                        if (paymentJournal == null || paymentJournal.Lines.Count < 2 ||
+                            Math.Abs(paymentJournal.Lines.Sum(x => x.Debit) - payment.Amount) > 0.01m ||
+                            Math.Abs(paymentJournal.Lines.Sum(x => x.Credit) - payment.Amount) > 0.01m ||
+                            Math.Abs(paymentJournal.Lines.Sum(x => x.BaseDebit) - payment.Amount) > 0.01m ||
+                            Math.Abs(paymentJournal.Lines.Sum(x => x.BaseCredit) - payment.Amount) > 0.01m ||
+                            paymentJournal.Lines.Any(x =>
+                                !string.Equals(x.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
+                                Math.Abs(x.ExchangeRate - 1m) > 0.0000001m ||
+                                x.BaseDebit != x.Debit || x.BaseCredit != x.Credit))
+                            throw new InvalidOperationException("An AP-linked sub-award disbursement no longer has an exact posted, unreversed AP payment journal matching its payment amount and currency.");
+                    }
+                }
+
+                checklist.AllExpendituresPosted = allExpendituresPosted;
+                checklist.SubAwardsClosed = subAwardsClosed;
+                checklist.IndirectCostCalculated = indirectCostCalculated;
+                checklist.FinalDonorReportGenerated = finalReportGenerated;
+                checklist.SurplusIdentified = surplusAmount.HasValue && surplusAmount > 0;
+                checklist.SurplusAmount = surplusAmount;
+                checklist.SurplusDisposition = surplusDisposition;
+
+                if (allExpendituresPosted && subAwardsClosed && indirectCostCalculated && finalReportGenerated)
+                {
+                    if (checklist.CreatedBy == acknowledgedBy)
+                        throw new InvalidOperationException("The user who initiated the closeout checklist cannot independently acknowledge and close the grant.");
+                    checklist.AcknowledgedBy = acknowledgedBy;
+                    checklist.AcknowledgedAt = DateTime.UtcNow;
+                    grant.Status = GrantStatus.Closed;
+                }
+
+                await _db.SaveChangesAsync(token);
+                return checklist;
+            }, ct);
         }
     }
 }

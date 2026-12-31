@@ -1,4 +1,5 @@
 using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -113,6 +114,51 @@ public sealed class StatutoryPackIntegrationTests
                 Id = companyId, Name = "Payroll Statutory Integration",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
+            var futureEffectiveFrom = new DateTime(2027, 1, 1);
+            foreach (var currency in new[] { "USD", "ZWG" })
+            {
+                seed.PayeTaxBands.Add(new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = currency, LowerBound = 0m, UpperBound = null,
+                    Rate = currency == "USD" ? 0.20m : 0.10m, Deduct = 0m,
+                    EffectiveFrom = futureEffectiveFrom
+                });
+                seed.StatutoryRates.AddRange(
+                    new StatutoryRate
+                    {
+                        CompanyId = companyId, Code = "NSSA_EMPLOYEE", RatePct = 4.5m,
+                        Ceiling = currency == "USD" ? 700m : 7000m, Currency = currency,
+                        EffectiveFrom = futureEffectiveFrom, CreatedBy = Guid.NewGuid(), ApprovedBy = Guid.NewGuid(),
+                        SourceReference = "Future approved NSSA schedule"
+                    },
+                    new StatutoryRate
+                    {
+                        CompanyId = companyId, Code = "NSSA_EMPLOYER", RatePct = 4.5m,
+                        Ceiling = currency == "USD" ? 700m : 7000m, Currency = currency,
+                        EffectiveFrom = futureEffectiveFrom, CreatedBy = Guid.NewGuid(), ApprovedBy = Guid.NewGuid(),
+                        SourceReference = "Future approved NSSA schedule"
+                    },
+                    new StatutoryRate
+                    {
+                        CompanyId = companyId, Code = "AIDS_LEVY", RatePct = 3m,
+                        Currency = currency, EffectiveFrom = futureEffectiveFrom,
+                        CreatedBy = Guid.NewGuid(), ApprovedBy = Guid.NewGuid(),
+                        SourceReference = "Future approved AIDS Levy schedule"
+                    },
+                    new StatutoryRate
+                    {
+                        CompanyId = companyId, Code = "CORPORATE_INCOME_TAX", RatePct = 25m,
+                        Currency = currency, EffectiveFrom = futureEffectiveFrom,
+                        CreatedBy = Guid.NewGuid(), ApprovedBy = Guid.NewGuid(),
+                        SourceReference = "Future approved corporate tax schedule"
+                    });
+            }
+            seed.TaxCodes.Add(new TaxCode
+            {
+                CompanyId = companyId, Code = "VAT_STANDARD", Name = "Future standard VAT",
+                Rate = 0.16m, Type = TaxType.VAT, IsActive = true,
+                EffectiveFrom = futureEffectiveFrom, CreatedBy = Guid.NewGuid()
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -145,7 +191,7 @@ public sealed class StatutoryPackIntegrationTests
         var approver = Guid.NewGuid();
         var publisher = Guid.NewGuid();
         await packs.CreateDraftAsync(companyId, "ZW", "Zimbabwe", 2, new DateTime(2026, 1, 1),
-            new DateTime(2026, 12, 31), rules, source, preparer);
+            null, rules, source, preparer);
         await packs.ReviewAsync(companyId, "ZW", 2, reviewer);
         await packs.ApproveAsync(companyId, "ZW", 2, approver);
         await packs.PublishAsync(companyId, "ZW", 2, publisher);
@@ -157,10 +203,14 @@ public sealed class StatutoryPackIntegrationTests
         Assert.Equal(31.5m, payroll.CalculateNssaEmployee(1000m, allRates, "USD"));
         Assert.Equal(45m, payroll.CalculateNssaEmployer(1000m, allRates, "ZWG"));
         Assert.Equal(6m, payroll.CalculateAidsLevy(200m, allRates, "USD"));
-        var standardVat = await ctx.TaxCodes.SingleAsync(t => t.CompanyId == companyId && t.Code == "VAT_STANDARD");
+        var standardVat = await ctx.TaxCodes.SingleAsync(t => t.CompanyId == companyId &&
+            t.Code == "VAT_STANDARD" && t.EffectiveFrom == new DateTime(2026, 1, 1));
         Assert.Equal(0.155m, standardVat.Rate);
-        var levyRates = await ctx.StatutoryRates.Where(r => r.CompanyId == companyId && r.Code == "AIDS_LEVY").ToListAsync();
+        Assert.Equal(new DateTime(2026, 12, 31), standardVat.EffectiveTo);
+        var levyRates = await ctx.StatutoryRates.Where(r => r.CompanyId == companyId &&
+            r.Code == "AIDS_LEVY" && r.EffectiveFrom == new DateTime(2026, 1, 1)).ToListAsync();
         Assert.Equal(2, levyRates.Count);
+        Assert.All(levyRates, rate => Assert.Equal(new DateTime(2026, 12, 31), rate.EffectiveTo));
         Assert.All(levyRates, rate => Assert.Equal(3m, rate.RatePct));
         Assert.Contains(levyRates, rate => rate.Currency == "USD" && rate.ApprovedBy == approver);
         Assert.Contains(levyRates, rate => rate.Currency == "ZWG" && rate.ApprovedBy == approver);
@@ -338,6 +388,52 @@ public sealed class StatutoryPackIntegrationTests
         Assert.Empty(await ctx.PayeTaxBands.Where(x => x.CompanyId == companyId).ToListAsync());
         Assert.Empty(await ctx.StatutoryRates.Where(x => x.CompanyId == companyId).ToListAsync());
         Assert.Empty(await ctx.TaxCodes.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Manual_statutory_rate_approvals_serialize_currency_specific_effective_date_ranges()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Statutory rate concurrency company",
+                BaseCurrency = "USD", FunctionalCurrency = "ZWG"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new StatutoryRateService(context, new AuditService(context));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ProposeAsync(
+            companyId, "NSSA_EMPLOYEE", 4.5m, 700m, "US",
+            new DateTime(2026, 1, 1), "Invalid currency test", Guid.NewGuid()));
+
+        var early = await service.ProposeAsync(companyId, "nssa_employee", 4.5m, 700m, "zwg",
+            new DateTime(2026, 1, 1), "Earlier statutory notice", Guid.NewGuid());
+        var late = await service.ProposeAsync(companyId, "NSSA_EMPLOYEE", 5m, 800m, "ZWG",
+            new DateTime(2027, 1, 1), "Later statutory notice", Guid.NewGuid());
+
+        async Task Approve(Guid rateId)
+        {
+            await using var approvalContext = db.NewContext(companyId);
+            var approvalService = new StatutoryRateService(approvalContext, new AuditService(approvalContext));
+            await approvalService.ApproveAsync(companyId, rateId, Guid.NewGuid());
+        }
+
+        await Task.WhenAll(Approve(early.Id), Approve(late.Id));
+
+        await using var verify = db.NewContext(companyId);
+        var rates = await verify.StatutoryRates.Where(x => x.CompanyId == companyId &&
+            x.Code == "NSSA_EMPLOYEE" && x.Currency == "ZWG" && x.ApprovedBy != null)
+            .OrderBy(x => x.EffectiveFrom).ToListAsync();
+        Assert.Equal(2, rates.Count);
+        Assert.Equal(new DateTime(2026, 12, 31), rates[0].EffectiveTo);
+        Assert.Null(rates[1].EffectiveTo);
+        Assert.All(rates, rate => Assert.Equal("ZWG", rate.Currency));
+        Assert.True(rates[0].EffectiveTo < rates[1].EffectiveFrom);
     }
 
     private sealed class TestJurisdictionAdapter : IStatutoryPackActivationAdapter

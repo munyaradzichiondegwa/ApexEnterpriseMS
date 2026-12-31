@@ -1,7 +1,11 @@
+using System.Security.Claims;
+using ApexERP.API.Controllers;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -95,6 +99,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
         var managerId = Guid.NewGuid();
         var employeeId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
@@ -111,6 +117,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         var purchaseOrderLineId = Guid.NewGuid();
         var goodsReceiptId = Guid.NewGuid();
         var goodsReceiptLineId = Guid.NewGuid();
+        var goodsReceiptMovementId = Guid.NewGuid();
+        var goodsReceiptJournalId = Guid.NewGuid();
         var supplierReturnId = Guid.NewGuid();
         var supplierReturnLineId = Guid.NewGuid();
         var debitAccountId = Guid.NewGuid();
@@ -149,12 +157,26 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 FirstName = "Project", LastName = "Engineer", StartDate = new DateTime(2026, 1, 1),
                 BasicSalary = 1000m
             });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorId, CompanyId = companyId, Code = "DONOR-PROJ",
+                Name = "Project donor", Currency = "USD", IsActive = true
+            });
+            seed.Grants.Add(new Grant
+            {
+                Id = grantId, CompanyId = companyId, GrantNo = "GRANT-PROJ-001",
+                Title = "Grant-funded project", DonorCustomerId = donorId,
+                AwardAmount = 1000m, Currency = "USD",
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+                IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true,
+                Status = GrantStatus.Active
+            });
             seed.Projects.Add(new Project
             {
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-DELIVERY",
                 Name = "Project delivery lifecycle", ManagerId = managerId,
                 StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
-                Budget = 1000m, Status = ProjectStatus.Active
+                Budget = 1000m, Status = ProjectStatus.Active, GrantId = grantId
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = debitAccountId, CompanyId = companyId, Code = "6200", Name = "Project labour cost", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
@@ -205,7 +227,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             seed.PurchaseOrders.Add(new PurchaseOrder
             {
                 Id = purchaseOrderId, CompanyId = companyId, PoNo = "PO-PRJ-001",
-                VendorId = vendorId, ProjectId = projectId, IssueDate = new DateTime(2026, 12, 1),
+                VendorId = vendorId, ProjectId = projectId, GrantId = grantId,
+                IssueDate = new DateTime(2026, 12, 1),
                 Status = PurchaseOrderStatus.Partial, Currency = "USD", Total = 240m,
                 Lines = new List<PurchaseOrderLine>
                 {
@@ -215,6 +238,19 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                         QuantityOrdered = 8m, QuantityReceived = 8m, UnitCost = 30m, LineTotal = 240m
                     }
                 }
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = goodsReceiptJournalId, CompanyId = companyId, EntryNo = "TEST-GRN-PRJ-001",
+                EntryDate = new DateTime(2026, 12, 10), PeriodId = seed.AccountingPeriods.Local.Single().Id,
+                Source = JournalSource.Inventory, Reference = "GRN-PRJ-001", Status = JournalStatus.Posted
+            });
+            seed.InventoryMovements.Add(new InventoryMovement
+            {
+                Id = goodsReceiptMovementId, CompanyId = companyId, InventoryItemId = materialItemId,
+                WarehouseId = warehouseId, MovementDate = new DateTime(2026, 12, 10),
+                MovementType = MovementType.GRN, Quantity = 8m, UnitCost = 30m,
+                Reference = "GRN-PRJ-001", JournalEntryId = goodsReceiptJournalId
             });
             seed.GoodsReceipts.Add(new GoodsReceipt
             {
@@ -226,7 +262,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                     new GoodsReceiptLine
                     {
                         Id = goodsReceiptLineId, PurchaseOrderLineId = purchaseOrderLineId,
-                        InventoryItemId = materialItemId, QuantityReceived = 8m, UnitCost = 30m
+                        InventoryItemId = materialItemId, QuantityReceived = 8m, UnitCost = 30m,
+                        InventoryMovementId = goodsReceiptMovementId
                     }
                 }
             });
@@ -263,6 +300,10 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             planId = plan.Id;
             Assert.Equal("Draft", plan.Status);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateResourcePlanAsync(companyId, projectId, "Employee",
+                    "Duplicate overlapping engineer allocation", employeeId, null, null, null, "Hours", 2m, 20m,
+                    new DateTime(2026, 12, 15), new DateTime(2026, 12, 20), preparedBy));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ApproveResourcePlanAsync(companyId, planId, preparedBy));
             await service.ApproveResourcePlanAsync(companyId, planId, approvedBy);
 
@@ -275,6 +316,14 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             var postedCost = await service.PostProjectCostJournalAsync(companyId, costJournalId, journalPoster);
             Assert.Equal("Posted", postedCost.Status);
             Assert.NotNull(postedCost.JournalEntryId);
+            var postedCostLines = await ctx.JournalLines.Where(x =>
+                x.JournalEntryId == postedCost.JournalEntryId).ToListAsync();
+            Assert.Equal(2, postedCostLines.Count);
+            Assert.All(postedCostLines, line =>
+            {
+                Assert.Equal(grantId, line.GrantId);
+                Assert.Equal(projectId, line.ProjectId);
+            });
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.PrepareProjectCostJournalAsync(companyId, projectId,
                     "Timesheet", timesheetId, new DateTime(2026, 12, 10), 200m,
@@ -311,6 +360,14 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             await service.ApproveResourcePlanAsync(companyId, vendorPlan.Id, approvedBy);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 7m, 210m, completedBy));
+            var sourceReceiptLine = await ctx.GoodsReceiptLines.SingleAsync(x => x.Id == goodsReceiptLineId);
+            var sourceMovementId = sourceReceiptLine.InventoryMovementId;
+            sourceReceiptLine.InventoryMovementId = null;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CompleteResourcePlanAsync(companyId, vendorPlan.Id, 6m, 180m, completedBy));
+            sourceReceiptLine.InventoryMovementId = sourceMovementId;
+            await ctx.SaveChangesAsync();
             var completedVendorPlan = await service.CompleteResourcePlanAsync(
                 companyId, vendorPlan.Id, 6m, 180m, completedBy);
             Assert.Equal("Completed", completedVendorPlan.Status);
@@ -319,6 +376,22 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 "ResourcePlan", vendorPlan.Id, new DateTime(2026, 12, 12), 180m,
                 debitAccountId, creditAccountId, preparedBy);
             await service.PostProjectCostJournalAsync(companyId, vendorCost.Id, journalPoster);
+
+            var costJournalIds = await ctx.ProjectCostJournals.Where(x =>
+                x.CompanyId == companyId && x.ProjectId == projectId && x.Status == "Posted")
+                .Select(x => x.JournalEntryId!.Value).ToListAsync();
+            var allProjectCostLines = await ctx.JournalLines.Where(x =>
+                costJournalIds.Contains(x.JournalEntryId)).ToListAsync();
+            Assert.Equal(6, allProjectCostLines.Count);
+            Assert.All(allProjectCostLines, line =>
+            {
+                Assert.Equal(grantId, line.GrantId);
+                Assert.Equal(projectId, line.ProjectId);
+            });
+            var donorReport = await new GrantService(ctx, gl, new TaxComplianceService(ctx))
+                .GenerateDonorReportAsync(companyId, grantId,
+                    new DateTime(2026, 1, 1), new DateTime(2026, 12, 31));
+            Assert.Equal(440m, donorReport.TotalActual);
 
             // A later AP invoice for the same vendor/project delivery must not create a second
             // cost journal after the completed vendor plan has already been costed.
@@ -329,7 +402,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 DueDate = new DateTime(2027, 1, 11), Currency = "USD", ExchangeRate = 1m,
                 Subtotal = 180m, Total = 180m, Outstanding = 180m,
                 Status = InvoiceStatus.Posted, PurchaseOrderId = purchaseOrderId,
-                ProjectId = projectId, MatchStatus = "Matched"
+                ProjectId = projectId, GrantId = grantId, MatchStatus = "Matched"
             });
             await ctx.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -357,6 +430,29 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             ctx.ProjectCostJournals.Remove(orphanedPostedCost);
             await ctx.SaveChangesAsync();
 
+            // All source types must fail closed when their journal link is missing,
+            // not just timesheets. A posted status alone is not accounting evidence.
+            foreach (var sourceType in new[] { "InventoryMovement", "ApInvoice", "ResourcePlan" })
+            {
+                var orphan = new ProjectCostJournal
+                {
+                    CompanyId = companyId, ProjectId = projectId, SourceType = sourceType,
+                    SourceId = Guid.NewGuid(), CostDate = new DateTime(2026, 12, 10),
+                    Amount = 1m, DebitAccountId = debitAccountId, CreditAccountId = creditAccountId,
+                    Status = "Posted", PreparedBy = preparedBy, PostedBy = journalPoster,
+                    PostedAt = DateTime.UtcNow, JournalEntryId = Guid.NewGuid()
+                };
+                ctx.ProjectCostJournals.Add(orphan);
+                await ctx.SaveChangesAsync();
+                var blocked = await service.PrepareProjectCloseoutAsync(companyId, projectId, closeoutPreparer);
+                Assert.Equal("Blocked", blocked.Status);
+                Assert.Equal(1, blocked.UnreconciledCostCount);
+                Assert.Equal(440m, blocked.TotalActualCost);
+                ctx.ProjectCloseouts.Remove(blocked);
+                ctx.ProjectCostJournals.Remove(orphan);
+                await ctx.SaveChangesAsync();
+            }
+
             var closeout = await service.PrepareProjectCloseoutAsync(companyId, projectId, closeoutPreparer);
             closeoutId = closeout.Id;
             Assert.Equal("Draft", closeout.Status);
@@ -371,6 +467,25 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 service.ApproveProjectCloseoutAsync(companyId, closeoutId, closeoutPreparer));
             var approvedCloseout = await service.ApproveProjectCloseoutAsync(companyId, closeoutId, closeoutApprover);
             Assert.Equal("Approved", approvedCloseout.Status);
+
+            // A completed plan's approved commercial basis remains part of closeout evidence.
+            // Changing its planned rate after approval must invalidate that approval even
+            // when the posted actual-cost journal itself has not changed.
+            var planForCloseout = await ctx.ProjectResourcePlans.SingleAsync(x => x.Id == planId);
+            planForCloseout.PlannedUnitCost = 25m;
+            await ctx.SaveChangesAsync();
+            var staleCloseout = await service.CloseProjectAsync(companyId, closeoutId, closer);
+            Assert.Equal("Blocked", staleCloseout.Status);
+            Assert.Null(staleCloseout.ApprovedBy);
+            Assert.Contains("\"PlannedUnitCost\":25", staleCloseout.EvidenceJson);
+            Assert.True(staleCloseout.UnreconciledCostCount > 0);
+
+            // Restore the approved plan rate; closeout must still require a fresh review.
+            completedPlan.PlannedUnitCost = 20m;
+            await ctx.SaveChangesAsync();
+            Assert.Equal("Approved", (await service.ApproveProjectCloseoutAsync(
+                companyId, closeoutId, closeoutApprover)).Status);
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CloseProjectAsync(companyId, closeoutId, closeoutApprover));
             var closed = await service.CloseProjectAsync(companyId, closeoutId, closer);
@@ -658,6 +773,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         }
 
         Guid milestoneId;
+        Guid creditNoteId;
         await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
         {
             var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
@@ -681,7 +797,7 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId));
 
             var firstInvoiceId = first.InvoiceId!.Value;
-            var creditNoteId = Guid.NewGuid();
+            creditNoteId = Guid.NewGuid();
             var creditJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 22),
                 JournalSource.AR, "Project milestone credit note", "CN-MILESTONE-001",
                 new[]
@@ -700,7 +816,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
                 ArInvoiceId = firstInvoiceId, CustomerId = customerId, Amount = 10.7m,
                 Reason = "Approved milestone scope reduction", Status = "Posted",
                 JournalEntryId = creditJournal.Id, RevenueReversalAccountId = revenueId,
-                ArControlAccountId = arId, PreparedBy = preparer, ApprovedBy = approver
+                ArControlAccountId = arId, VatOutputAccountId = vatOutputId,
+                PreparedBy = preparer, ApprovedBy = approver
             });
             await ctx.SaveChangesAsync();
             var linkedCredit = await service.LinkMilestoneCreditNoteAsync(
@@ -710,6 +827,32 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal("PartiallyBilled", afterCredit.Status);
             Assert.Equal(10.5m, afterCredit.BilledAmount);
             Assert.Equal(10m, afterCredit.CreditedAmount);
+
+            // A balanced journal is not sufficient: its exact AR control and gross
+            // credit must reconcile to the credit-note header before it affects milestone revenue.
+            var mismatchedCreditJournal = await gl.PostAsync(companyId, new DateTime(2026, 12, 23),
+                JournalSource.AR, "Mismatched project milestone credit", "CN-MILESTONE-MISMATCH-001",
+                new[]
+                {
+                    new GlLineRequest(revenueId, 0.5m, 0m, "USD", 1m, null, "Revenue reversal"),
+                    new GlLineRequest(vatOutputId, 0.1m, 0m, "USD", 1m, null, "VAT reversal"),
+                    new GlLineRequest(arId, 0m, 0.6m, "USD", 1m, null, "Receivable credit")
+                }, CancellationToken.None, Guid.NewGuid());
+            var mismatchedCreditId = Guid.NewGuid();
+            ctx.ArCreditNotes.Add(new ArCreditNote
+            {
+                Id = mismatchedCreditId, CompanyId = companyId,
+                CreditNoteNo = "CN-MILESTONE-MISMATCH-001", ArInvoiceId = firstInvoiceId,
+                CustomerId = customerId, Amount = 0.5m,
+                Reason = "Journal gross amount exceeds credit-note header",
+                Status = "Posted", JournalEntryId = mismatchedCreditJournal.Id,
+                RevenueReversalAccountId = revenueId, ArControlAccountId = arId,
+                VatOutputAccountId = vatOutputId, PreparedBy = preparer, ApprovedBy = approver
+            });
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.LinkMilestoneCreditNoteAsync(companyId, milestoneId,
+                    mismatchedCreditId, Guid.NewGuid()));
 
             async Task<(bool Success, string? Error)> TryConcurrentBillingAsync()
             {
@@ -747,6 +890,26 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             Assert.Equal(100m, closeout.TotalBilled);
             Assert.Contains("\"InvalidMilestoneBillings\":[]", closeout.EvidenceJson);
             Assert.Contains("\"InconsistentMilestones\":[]", closeout.EvidenceJson);
+
+            // Closeout must recheck the linked credit journal, not merely trust the
+            // persisted milestone-credit amount and a posted journal reference.
+            var firstBillingId = await ctx.ProjectMilestoneBillings
+                .Where(x => x.CompanyId == companyId && x.InvoiceId == firstInvoiceId)
+                .Select(x => x.Id).SingleAsync();
+            ctx.ProjectMilestoneCredits.Add(new ProjectMilestoneCredit
+            {
+                CompanyId = companyId, ProjectMilestoneId = milestoneId,
+                ProjectMilestoneBillingId = firstBillingId, CreditNoteId = mismatchedCreditId,
+                InvoiceId = firstInvoiceId, Amount = 0.4m,
+                LinkedBy = Guid.NewGuid(), LinkedAt = DateTime.UtcNow
+            });
+            afterCredit.CreditedAmount = 10.4m;
+            await ctx.SaveChangesAsync();
+            var blockedCloseout = await service.ApproveProjectCloseoutAsync(
+                companyId, closeout.Id, Guid.NewGuid());
+            Assert.Equal("Blocked", blockedCloseout.Status);
+            Assert.Contains(mismatchedCreditId.ToString(), blockedCloseout.EvidenceJson);
+            Assert.Contains("\"InvalidMilestoneCredits\":[", blockedCloseout.EvidenceJson);
         }
 
         await using var verify = db.NewContext(companyId, tenantId: tenantId);
@@ -754,17 +917,17 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId)
             .OrderBy(x => x.Amount).ToListAsync();
         Assert.Equal(new[] { 10.5m, 99.5m }, billingRecords.Select(x => x.Amount).ToArray());
-        Assert.Equal(10m, await verify.ProjectMilestoneCredits.Where(x =>
+        Assert.Equal(10.4m, await verify.ProjectMilestoneCredits.Where(x =>
             x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId).SumAsync(x => x.Amount));
         var savedMilestone = await verify.ProjectMilestones.SingleAsync(x => x.Id == milestoneId);
         Assert.Equal(110m, savedMilestone.BilledAmount);
-        Assert.Equal(10m, savedMilestone.CreditedAmount);
+        Assert.Equal(10.4m, savedMilestone.CreditedAmount);
         var invoices = await verify.ArInvoices.Where(x =>
             billingRecords.Select(b => b.InvoiceId).Contains(x.Id)).ToListAsync();
         Assert.Equal(new[] { 11.24m, 106.47m }, invoices.Select(x => x.Total).OrderBy(x => x).ToArray());
         Assert.All(invoices, x => Assert.Equal(InvoiceStatus.Posted, x.Status));
         var immutableCredit = await verify.ProjectMilestoneCredits.SingleAsync(x =>
-            x.CompanyId == companyId && x.ProjectMilestoneId == milestoneId);
+            x.CompanyId == companyId && x.CreditNoteId == creditNoteId);
         immutableCredit.Amount = 9m;
         await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
     }
@@ -811,8 +974,8 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
             await using var ctx = db.NewContext(companyId);
             try
             {
-                await new ProjectService(ctx).CloseProjectAsync(companyId, closeoutId, closedBy);
-                return (true, null);
+                var result = await new ProjectService(ctx).CloseProjectAsync(companyId, closeoutId, closedBy);
+                return (result.Status == "Closed", null);
             }
             catch (InvalidOperationException ex) { return (false, ex.Message); }
         }
@@ -845,7 +1008,197 @@ public sealed class ProjectDeliveryLifecycleIntegrationTests
         {
             Assert.Equal(ProjectStatus.Active, project.Status);
             Assert.Single(tasks);
-            Assert.Equal("Approved", closeout.Status);
+            Assert.Equal("Blocked", closeout.Status);
+            Assert.Null(closeout.ApprovedBy);
         }
     }
+
+    [PostgresFact]
+    public async Task Project_closeout_requires_fresh_approval_when_nonblocking_evidence_changes()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var closer = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Closeout evidence",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Projects.Add(new Project { Id = projectId, CompanyId = companyId,
+                ProjectNo = "PRJ-EVIDENCE", Name = "Evidence", StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2027, 12, 31), Budget = 1000m, Status = ProjectStatus.Active });
+            await seed.SaveChangesAsync();
+        }
+        Guid closeoutId;
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new ProjectService(ctx);
+            closeoutId = (await service.PrepareProjectCloseoutAsync(companyId, projectId, preparer)).Id;
+            Assert.Equal("Approved", (await service.ApproveProjectCloseoutAsync(companyId, closeoutId, approver)).Status);
+        }
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var project = await ctx.Projects.SingleAsync(x => x.Id == projectId);
+            project.Budget = 1200m;
+            await ctx.SaveChangesAsync();
+        }
+        await using (var ctx = db.NewContext(companyId))
+        {
+            var service = new ProjectService(ctx);
+            var stale = await service.CloseProjectAsync(companyId, closeoutId, closer);
+            Assert.Equal("Draft", stale.Status);
+            Assert.Null(stale.ApprovedBy);
+            Assert.Equal("Approved", (await service.ApproveProjectCloseoutAsync(companyId, closeoutId, approver)).Status);
+            Assert.Equal("Closed", (await service.CloseProjectAsync(companyId, closeoutId, closer)).Status);
+        }
+    }
+    [PostgresFact]
+    public async Task Sales_order_capture_reads_customer_only_after_company_configuration_lock_is_acquired()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var cogsAccountId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Sales-order configuration-lock company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "SO-LOCK-CUSTOMER",
+                Name = "Sales-order lock customer", Currency = "USD", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of sales", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "SO-LOCK-ITEM",
+                Name = "Sales-order lock item", UnitOfMeasure = "EA",
+                AssetAccountId = assetAccountId, CogsAccountId = cogsAccountId, IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var blocker = db.NewContext(companyId);
+        await using var held = await blocker.Database.BeginTransactionAsync();
+        await blocker.AcquireCompanyAccountingConfigurationLockAsync(companyId);
+
+        async Task<SalesOrder> Capture()
+        {
+            await using var context = db.NewContext(companyId);
+            var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+            var service = new CrmService(context, new ArService(context, gl));
+            return await service.CreateSalesOrderAsync(companyId, customerId,
+                new DateTime(2026, 12, 20),
+                new[] { new SalesOrderLineRequest(itemId, 1m, 25m) });
+        }
+
+        var capture = Capture();
+        await Task.Delay(150);
+        Assert.False(capture.IsCompleted,
+            "Sales-order capture must wait for the shared company-accounting-configuration lock before reading its customer.");
+
+        await using (var deactivate = db.NewContext(companyId))
+        {
+            var customer = await deactivate.Customers.SingleAsync(x => x.Id == customerId);
+            customer.IsActive = false;
+            await deactivate.SaveChangesAsync();
+        }
+
+        await held.CommitAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => capture);
+        Assert.Contains("customer must be active", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Empty(await verify.SalesOrders.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Project_budget_capture_reads_manager_only_after_company_configuration_lock_is_acquired()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Project budget configuration-lock company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "project-lock-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project",
+                LastName = "Manager", IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var blocker = db.NewContext(companyId);
+        await using var held = await blocker.Database.BeginTransactionAsync();
+        await blocker.AcquireCompanyAccountingConfigurationLockAsync(companyId);
+
+        async Task<IActionResult> Create()
+        {
+            await using var context = db.NewContext(companyId, actorId);
+            var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+            var controller = new ProjectsController(context, new ProjectService(context, gl,
+                new ArService(context, gl)), new AuditService(context));
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("sub", actorId.ToString())
+                    }, "integration-test"))
+                }
+            };
+            return await controller.CreateProject(new Project
+            {
+                ProjectNo = "PRJ-CONFIG-LOCK-001",
+                Name = "Project budget lock test",
+                ManagerId = managerId,
+                StartDate = new DateTime(2026, 12, 20),
+                Budget = 1000m
+            }, CancellationToken.None);
+        }
+
+        var create = Create();
+        await Task.Delay(150);
+        Assert.False(create.IsCompleted,
+            "Project budget capture must wait for the shared company-accounting-configuration lock before reading its manager.");
+
+        await using (var deactivate = db.NewContext(companyId))
+        {
+            var manager = await deactivate.Users.SingleAsync(x => x.Id == managerId);
+            manager.IsActive = false;
+            await deactivate.SaveChangesAsync();
+        }
+
+        await held.CommitAsync();
+        var result = await create;
+        var badRequest = Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Contains("manager must be an active user", badRequest.Value!.ToString(),
+            StringComparison.OrdinalIgnoreCase);
+
+        await using var verify = db.NewContext(companyId);
+        Assert.Empty(await verify.Projects.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
 }

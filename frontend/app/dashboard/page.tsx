@@ -22,7 +22,7 @@ function isPermissionDenied(result: PromiseSettledResult<unknown>): boolean {
 }
 
 function DashboardContent() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const canReadFinancial = can("reports.financial.read");
   const [balanceSheet, setBalanceSheet] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
@@ -83,7 +83,7 @@ function DashboardContent() {
     return () => { active = false; };
   }, [canReadFinancial]);
 
-  const fmt = (n: number | undefined) => (n ?? 0).toLocaleString(undefined, { style: "currency", currency: "USD" });
+  const fmt = (n: number | undefined) => fmtMoney(n ?? 0, user?.functionalCurrency);
 
   return (
     <>
@@ -145,7 +145,7 @@ function DashboardContent() {
           name: item.sku || item.name, value: Math.max(0, item.reorderLevel - item.quantityOnHand)
         }))} />}
       </div>
-      <ExecutiveDashboard exec={canReadFinancial ? exec : null} error={execError} controlsOnly={controlsExec} can={can} />
+      <ExecutiveDashboard exec={canReadFinancial ? exec : null} error={execError} controlsOnly={controlsExec} can={can} functionalCurrency={user?.functionalCurrency} />
     </>
   );
 }
@@ -188,7 +188,7 @@ function ControlsOnlyDashboard({ exec, can }: { exec: any; can: (permission: str
 type Ageing = { current: number; days1to30: number; days31to60: number; days61to90: number; over90: number; total: number };
 
 /** Financial position, control health, period close, compliance and operations (spec 14). Each tile links to the screen that fixes it. */
-function ExecutiveDashboard({ exec, error, controlsOnly, can }: { exec: any; error: string | null; controlsOnly: any; can: (permission: string) => boolean }) {
+function ExecutiveDashboard({ exec, error, controlsOnly, can, functionalCurrency }: { exec: any; error: string | null; controlsOnly: any; can: (permission: string) => boolean; functionalCurrency?: string }) {
   if (!exec && controlsOnly) return <ControlsOnlyDashboard exec={controlsOnly} can={can} />;
   if (error) return <p className="text-sm text-slate-500 mt-8">{error}</p>;
   if (!exec) return null;
@@ -201,10 +201,10 @@ function ExecutiveDashboard({ exec, error, controlsOnly, can }: { exec: any; err
 
       <h3 className="font-semibold mb-2">Financial position</h3>
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-4">
-        <Stat label="Cash at bank" value={fmtMoney(f.cash)} /><Stat label="Receivables" value={fmtMoney(f.receivables)} hint={f.daysSalesOutstanding != null ? `${f.daysSalesOutstanding} days sales outstanding` : undefined} />
-        <Stat label="Payables" value={fmtMoney(f.payables)} hint={f.daysPayablesOutstanding != null ? `${f.daysPayablesOutstanding} days payables outstanding` : undefined} />
-        <Stat label="Net working capital" value={fmtMoney(f.netWorkingCapital)} tone={f.netWorkingCapital < 0 ? "bad" : "good"} />
-        <Stat label="VAT payable this month" value={fmtMoney(k.vatOutputThisMonth - k.vatInputThisMonth)} hint={`Withholding tax this month ${fmtMoney(k.withholdingThisMonth)}`} />
+        <Stat label="Operational cash" value={fmtMoney(f.cash, functionalCurrency)} hint="Ledger-derived bank-designated and cash-equivalent accounts; IAS 7 statement eligibility is assessed separately." /><Stat label="Receivables" value={fmtMoney(f.receivables, functionalCurrency)} hint={f.daysSalesOutstanding != null ? `${f.daysSalesOutstanding} days sales outstanding` : undefined} />
+        <Stat label="Payables" value={fmtMoney(f.payables, functionalCurrency)} hint={f.daysPayablesOutstanding != null ? `${f.daysPayablesOutstanding} days payables outstanding` : undefined} />
+        <Stat label="Net working capital" value={fmtMoney(f.netWorkingCapital, functionalCurrency)} tone={f.netWorkingCapital < 0 ? "bad" : "good"} />
+        <Stat label="VAT payable this month" value={fmtMoney(k.vatOutputThisMonth - k.vatInputThisMonth, functionalCurrency)} hint={`Withholding tax this month ${fmtMoney(k.withholdingThisMonth, functionalCurrency)}`} />
       </div>
       <DashboardCharts financial={f} />
 
@@ -212,8 +212,8 @@ function ExecutiveDashboard({ exec, error, controlsOnly, can }: { exec: any; err
         {([...(can("ar.read") ? [["Receivables ageing", f.receivablesAgeing, "/ar"] as const] : []), ...(can("ap.read") ? [["Payables ageing", f.payablesAgeing, "/ap"] as const] : [])]).map(([title, a, href]) => (
           <Section key={title} title={title}>
             <DataTable caption={title} rowKey={(r) => r.label} rows={ageingRows("Outstanding", a as Ageing)} columns={[
-              { header: "Current", align: "right", cell: (r) => fmtMoney(r.current) }, { header: "1-30", align: "right", cell: (r) => fmtMoney(r.days1to30) }, { header: "31-60", align: "right", cell: (r) => fmtMoney(r.days31to60) },
-              { header: "61-90", align: "right", cell: (r) => fmtMoney(r.days61to90) }, { header: "Over 90", align: "right", cell: (r) => fmtMoney(r.over90) }]} />
+              { header: "Current", align: "right", cell: (r) => fmtMoney(r.current, functionalCurrency) }, { header: "1-30", align: "right", cell: (r) => fmtMoney(r.days1to30, functionalCurrency) }, { header: "31-60", align: "right", cell: (r) => fmtMoney(r.days31to60, functionalCurrency) },
+              { header: "61-90", align: "right", cell: (r) => fmtMoney(r.days61to90, functionalCurrency) }, { header: "Over 90", align: "right", cell: (r) => fmtMoney(r.over90, functionalCurrency) }]} />
             <Link className="text-sm text-brand-700 underline" href={href}>Open controls</Link>
           </Section>))}
       </div>

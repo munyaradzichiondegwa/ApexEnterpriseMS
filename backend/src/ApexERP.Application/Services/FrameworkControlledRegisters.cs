@@ -15,6 +15,10 @@ public sealed record CreditLossAllowanceRollForward(
 public sealed record CreditLossRegisterInput(SourceScheduleBasis Basis, string Method, string ApprovalEvidence, IReadOnlyList<CreditLossExposure> Exposures)
 {
     public CreditLossAllowanceRollForward? RollForward { get; init; }
+    /// <summary>Explicitly confirms the entity assessed and found no in-scope receivable exposures.</summary>
+    public bool NoExposurePopulationConfirmed { get; init; }
+    /// <summary>Evidence reference supporting the documented nil-exposure assessment.</summary>
+    public string? NoExposurePopulationEvidenceReference { get; init; }
 }
 public sealed record FrameworkSourceRegister(Guid Id, Guid CompanyId, SourceRegisterDraft Draft,
     string Status, Guid CreatedBy, DateTime CreatedAt, Guid? ReviewedBy, Guid? ApprovedBy,
@@ -68,7 +72,12 @@ public sealed partial class FrameworkAccountingRuleService
             _ => false
         };
         if (!valid) throw new InvalidOperationException("Source schedule does not reconcile.");
-        var closingAmounts = draft.Kind switch
+        var closingAmounts = ResolveClosingAmounts(draft);
+        ScheduleLedgerReconciliation.ValidateMappings(basis.LedgerMappings, closingAmounts);
+    }
+
+    private static (string Caption, decimal Amount)[] ResolveClosingAmounts(SourceRegisterDraft draft) =>
+        draft.Kind switch
         {
             "credit-loss" => new[]
             {
@@ -84,8 +93,6 @@ public sealed partial class FrameworkAccountingRuleService
             "fair-value" => FairValueClosingAmounts(draft),
             _ => throw new InvalidOperationException("Unsupported source schedule.")
         };
-        ScheduleLedgerReconciliation.ValidateMappings(basis.LedgerMappings, closingAmounts);
-    }
 
     private static (string Caption, decimal Amount)[] LeaseClosingAmounts(SourceRegisterDraft draft)
     {
@@ -99,8 +106,13 @@ public sealed partial class FrameworkAccountingRuleService
     {
         var result = FrameworkSourceScheduleEngine.CalculateTaxSchedule(
             draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!);
-        return new[] { ("Current tax payable closing", result.CurrentTaxPayableClosing) }
-            .Concat(result.DeferredTax.SelectMany(t => new[]
+        var balances = new List<(string Caption, decimal Amount)>
+        {
+            ("Current tax payable closing", result.CurrentTaxPayableClosing)
+        };
+        if (result.CurrentTaxReceivableClosing != 0m)
+            balances.Add(("Current tax receivable closing", result.CurrentTaxReceivableClosing));
+        return balances.Concat(result.DeferredTax.SelectMany(t => new[]
             {
                 ($"Deferred tax asset {t.Jurisdiction}/{t.TaxAuthority}", t.NetDeferredTaxAsset),
                 ($"Deferred tax liability {t.Jurisdiction}/{t.TaxAuthority}", t.DeferredTaxLiability)
@@ -159,11 +171,17 @@ public sealed partial class FrameworkAccountingRuleService
     {
         var input = draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)
             ?? throw new InvalidOperationException("Missing credit-loss schedule.");
-        if (input.Exposures == null || input.Exposures.Count == 0 ||
+        if (input.Exposures == null ||
+            (input.Exposures.Count == 0 &&
+                (!input.NoExposurePopulationConfirmed ||
+                 string.IsNullOrWhiteSpace(input.NoExposurePopulationEvidenceReference) ||
+                 !input.Basis.SourceEvidenceReferences.Contains(
+                     input.NoExposurePopulationEvidenceReference, StringComparer.Ordinal))) ||
+            (input.Exposures.Count > 0 && input.NoExposurePopulationConfirmed) ||
             input.Exposures.Any(x => !string.Equals(x.Currency, input.Basis.Currency, StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(x.MeasurementEvidence) ||
                 !input.Basis.SourceEvidenceReferences.Contains(x.MeasurementEvidence, StringComparer.Ordinal)))
-            throw new InvalidOperationException("Every credit-loss exposure must use the register currency and resolve its measurement evidence to the controlled source register.");
+            throw new InvalidOperationException("Every credit-loss exposure must use the register currency and resolve its measurement evidence to the controlled source register; an empty population requires an independently evidenced nil-exposure assessment.");
         var measured = FrameworkCreditLossModel.Calculate(new CreditLossModelPolicy(draft.PolicyId, draft.Framework,
             input.Method, input.ApprovalEvidence), input.Exposures);
         _ = FrameworkCreditLossModel.ReconcileAllowanceRollForward(
@@ -214,6 +232,15 @@ public sealed partial class FrameworkAccountingRuleService
                 throw new InvalidOperationException("Independent actors are required.");
             await RequireRegisterPolicyAsync(company, item.Draft, token);
             ValidateRegisterPayload(item.Draft);
+            var movementBasis = item.Draft.Kind switch
+            {
+                "credit-loss" => item.Draft.Payload.Deserialize<CreditLossRegisterInput>(JsonOptions)!.Basis,
+                "leases" => item.Draft.Payload.Deserialize<LeaseScheduleInput>(JsonOptions)!.Basis,
+                "income-tax" => item.Draft.Payload.Deserialize<TaxScheduleInput>(JsonOptions)!.Basis,
+                "employee-benefits" => item.Draft.Payload.Deserialize<ActuarialScheduleInput>(JsonOptions)!.Basis,
+                "fair-value" => item.Draft.Payload.Deserialize<FairValueScheduleInput>(JsonOptions)!.Basis,
+                _ => throw new InvalidOperationException("Unsupported source register kind.")
+            };
             var updated = (item.Status, next) switch
             {
                 ("Draft", "Reviewed") => item with { Status = next, ReviewedBy = actor },
@@ -221,6 +248,19 @@ public sealed partial class FrameworkAccountingRuleService
                 ("Approved", "Published") => item with { Status = next, PublishedBy = actor, PublishedAt = DateTime.UtcNow },
                 _ => throw new InvalidOperationException("Invalid source register transition.")
             };
+            if (next == "Published")
+            {
+                var closingAmounts = ResolveClosingAmounts(item.Draft);
+                await GroupFinancialStatementPackService.RequireScheduleLedgerBalancesAsync(
+                    _db, company, item.Draft.End, movementBasis, closingAmounts, token);
+                await GroupFinancialStatementPackService.RequireScheduleMovementLedgerBalancesAsync(
+                    _db, company, item.Draft.Start, item.Draft.End, item.Draft.Kind,
+                    item.Draft.Payload, movementBasis, token);
+                if (item.Draft.Kind == "income-tax")
+                    await GroupFinancialStatementPackService.RequireIncomeTaxCashCounterpartEvidenceAsync(
+                        _db, company, item.Draft.Start, item.Draft.End,
+                        item.Draft.Payload, movementBasis, token);
+            }
             if (next == "Published")
             {
                 await _db.AcquireTransactionLockAsync($"source-register-period:{company:N}:{item.Draft.PolicyId:N}:{item.Draft.Kind}", token);

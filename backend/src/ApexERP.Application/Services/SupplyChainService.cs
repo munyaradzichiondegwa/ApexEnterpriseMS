@@ -38,7 +38,21 @@ namespace ApexERP.Application.Services
             _inventory = inventory;
         }
 
-        public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
+        public Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
+            DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null,
+            Guid? grantId = null, CancellationToken ct = default, Guid? projectId = null)
+        {
+            // Purchase orders are currency-bearing source records in the company-configuration guard.
+            // Hold the shared lock before reading vendor currency, company settings or project dimensions.
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreatePurchaseOrderCoreAsync(companyId, vendorId, issueDate, expectedDelivery,
+                    lines, fundCentreId, grantId, token, projectId);
+            }, ct);
+        }
+
+        private async Task<PurchaseOrder> CreatePurchaseOrderCoreAsync(Guid companyId, Guid vendorId, DateTime issueDate,
             DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default, Guid? projectId = null)
         {
             if (lines == null) throw new ArgumentNullException(nameof(lines));
@@ -291,6 +305,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Goods receipt not found in this company.");
                 await _db.AcquireTransactionLockAsync("purchase-order:" + companyId.ToString("N") + ":" + receipt.PurchaseOrderId.ToString("N"), token);
                 await _db.AcquireTransactionLockAsync("supplier-return-number:" + companyId.ToString("N") + ":" + returnDate.ToString("yyyyMMdd"), token);
+                await _db.Entry(receipt).ReloadAsync(token);
+                if (!await HasPostedGoodsReceiptEvidenceAsync(companyId, receipt.Id, token))
+                    throw new InvalidOperationException("Supplier returns require every source GRN line to retain its exact inventory movement and posted journal evidence.");
                 var po = await _db.PurchaseOrders.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == receipt.PurchaseOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The goods receipt purchase order was not found in this company.");
@@ -417,6 +434,8 @@ namespace ApexERP.Application.Services
                 var receipt = await _db.GoodsReceipts.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == header.GoodsReceiptId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The source goods receipt no longer exists.");
+                if (!await HasPostedGoodsReceiptEvidenceAsync(companyId, receipt.Id, token))
+                    throw new InvalidOperationException("A supplier return cannot be posted unless every source GRN line retains its exact inventory movement and posted journal evidence.");
                 var po = await _db.PurchaseOrders.Include(x => x.Lines)
                     .FirstOrDefaultAsync(x => x.Id == header.PurchaseOrderId && x.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The source purchase order no longer exists.");
@@ -693,7 +712,7 @@ namespace ApexERP.Application.Services
                 .Distinct().ToList();
             var journals = journalIds.Count == 0
                 ? new List<JournalEntry>()
-                : await _db.JournalEntries.Include(x => x.Lines)
+                : await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId &&
                         (journalIds.Contains(x.Id) ||
                          (x.ReversalOfId.HasValue && journalIds.Contains(x.ReversalOfId.Value))))
@@ -706,8 +725,10 @@ namespace ApexERP.Application.Services
                 id.HasValue && journalById.TryGetValue(id.Value, out var journal)
                     ? journal.Status.ToString() : null;
             bool HasPostedReversal(Guid? originalId) =>
-                originalId.HasValue && reversalsByOriginal.TryGetValue(originalId.Value, out var reversals) &&
-                reversals.Any(x => x.Status.ToString() == "Posted");
+                originalId.HasValue &&
+                journalById.TryGetValue(originalId.Value, out var original) &&
+                reversalsByOriginal.TryGetValue(originalId.Value, out var reversals) &&
+                ReconciliationService.HasExactJournalReversalLifecycle(original, reversals);
 
             var purchaseOrderLineAmount = po.Lines.Sum(x => x.LineTotal);
             if (Math.Abs(po.Total - purchaseOrderLineAmount) > tolerance)
@@ -844,18 +865,32 @@ namespace ApexERP.Application.Services
             {
                 var status = invoice.Status.ToString();
                 var journalStatus = JournalStatus(invoice.JournalEntryId);
+                var invoiceJournal = invoice.JournalEntryId.HasValue &&
+                    journalById.TryGetValue(invoice.JournalEntryId.Value, out var invoiceSourceJournal)
+                    ? invoiceSourceJournal : null;
+                var invoiceReversalRows = invoice.JournalEntryId.HasValue
+                    ? reversalsByOriginal.GetValueOrDefault(invoice.JournalEntryId.Value) ?? new List<JournalEntry>()
+                    : new List<JournalEntry>();
+                var exactInvoiceReversalLifecycle = invoiceJournal != null &&
+                    ReconciliationService.HasExactJournalReversalLifecycle(
+                        invoiceJournal, invoiceReversalRows, invoice.ReversalJournalEntryId);
                 if (status is "Posted" or "Partial" or "Paid")
                 {
-                    if (journalStatus != "Posted")
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is in a posted state without a posted source journal.");
+                    if (journalStatus != "Posted" || !exactInvoiceReversalLifecycle ||
+                        invoice.ReversedAtUtc.HasValue)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is in a posted state without a clean, unlinked original source-journal lifecycle.");
                     else
                         postedInvoices.Add(invoice);
                 }
                 else if (status == "Reversed" || journalStatus == "Reversed")
                 {
-                    if (journalStatus != "Reversed" || !HasPostedReversal(invoice.JournalEntryId))
-                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed without a posted compensating journal.");
-                    reversedInvoices.Add(invoice);
+                    var exactReversalDate = invoice.ReversedAtUtc.HasValue &&
+                        invoiceReversalRows.Count == 1 &&
+                        invoiceReversalRows[0].EntryDate.Date == invoice.ReversedAtUtc.Value.Date;
+                    if (journalStatus != "Reversed" || !exactInvoiceReversalLifecycle || !exactReversalDate)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed without its exact linked posted compensating journal and effective reversal date; it is excluded from reversed payables totals.");
+                    else
+                        reversedInvoices.Add(invoice);
                 }
                 else if (journalStatus == "Posted")
                     exceptions.Add($"AP invoice {invoice.InvoiceNo} has a posted journal but remains in {status} status.");
@@ -917,22 +952,33 @@ namespace ApexERP.Application.Services
                     exceptions.Add("Supplier credit note " + note.CreditNoteNo +
                         " lacks the explicit same-company AP supplier to purchase-order vendor crosswalk.");
                 var noteJournalStatus = JournalStatus(note.JournalEntryId);
+                var noteJournal = note.JournalEntryId.HasValue &&
+                    journalById.TryGetValue(note.JournalEntryId.Value, out var sourceCreditJournal)
+                    ? sourceCreditJournal : null;
+                var noteReversalRows = note.JournalEntryId.HasValue
+                    ? reversalsByOriginal.GetValueOrDefault(note.JournalEntryId.Value) ?? new List<JournalEntry>()
+                    : new List<JournalEntry>();
+                var exactNoteReversalLifecycle = noteJournal != null &&
+                    ReconciliationService.HasExactJournalReversalLifecycle(
+                        noteJournal, noteReversalRows, note.ReversalJournalEntryId);
                 if (note.Status == ApSupplierCreditNoteStatus.Posted)
                 {
-                    if (noteJournalStatus != "Posted" || !note.JournalEntryId.HasValue ||
-                        !journalById.TryGetValue(note.JournalEntryId.Value, out var creditJournal) ||
-                        Math.Abs(creditJournal.Lines.Sum(x => x.Debit) - creditJournal.Lines.Sum(x => x.Credit)) > tolerance ||
-                        Math.Abs(creditJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).Sum(x => x.Debit) -
+                    if (noteJournalStatus != "Posted" || !exactNoteReversalLifecycle ||
+                        note.ReversedAtUtc.HasValue || noteJournal == null ||
+                        Math.Abs(noteJournal.Lines.Sum(x => x.Debit) - noteJournal.Lines.Sum(x => x.Credit)) > tolerance ||
+                        Math.Abs(noteJournal.Lines.Where(x => x.GlAccountId == note.ApControlAccountId).Sum(x => x.Debit) -
                             note.SupplierCreditAmount) > tolerance)
                         exceptions.Add("Supplier credit note " + note.CreditNoteNo +
-                            " does not have a balanced posted journal with the exact AP control debit.");
+                            " does not have a balanced posted journal with the exact AP control debit and clean reversal lifecycle.");
                 }
                 else if (note.Status == ApSupplierCreditNoteStatus.Reversed)
                 {
-                    if (noteJournalStatus != "Reversed" || !HasPostedReversal(note.JournalEntryId) ||
-                        JournalStatus(note.ReversalJournalEntryId) != "Posted")
+                    var exactReversalDate = note.ReversedAtUtc.HasValue &&
+                        noteReversalRows.Count == 1 &&
+                        noteReversalRows[0].EntryDate.Date == note.ReversedAtUtc.Value.Date;
+                    if (noteJournalStatus != "Reversed" || !exactNoteReversalLifecycle || !exactReversalDate)
                         exceptions.Add("Supplier credit note " + note.CreditNoteNo +
-                            " is reversed without its original and compensating journals in the expected states.");
+                            " is reversed without its exact linked posted compensating journal and effective reversal date.");
                     if (!creditNotes.Any(x => x.Id != note.Id && x.SupplierReturnId == note.SupplierReturnId &&
                         x.ApInvoiceId == note.ApInvoiceId && x.Status == ApSupplierCreditNoteStatus.Posted))
                         exceptions.Add("Supplier credit note " + note.CreditNoteNo +
@@ -958,7 +1004,8 @@ namespace ApexERP.Application.Services
             }
 
             var postedCreditNotes = creditNotes.Where(x => x.Status == ApSupplierCreditNoteStatus.Posted &&
-                JournalStatus(x.JournalEntryId) == "Posted").ToList();
+                JournalStatus(x.JournalEntryId) == "Posted" && x.JournalEntryId.HasValue &&
+                !reversalsByOriginal.ContainsKey(x.JournalEntryId.Value)).ToList();
             var postedInvoiceBaseAmount = postedInvoices.Sum(x => x.Subtotal * x.ExchangeRate) -
                 postedCreditNotes.Sum(x => x.Subtotal * x.ExchangeRate);
             var reversedInvoiceBaseAmount = reversedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
@@ -1034,7 +1081,9 @@ namespace ApexERP.Application.Services
                 var allocationTotal = payment.Allocations.Sum(x => x.AmountApplied);
                 if (Math.Abs(allocationTotal - payment.Amount) > tolerance)
                     exceptions.Add($"AP payment {payment.PaymentNo} allocations do not equal the payment amount.");
-                if (paymentJournalStatus == "Posted")
+                if (paymentJournalStatus == "Posted" &&
+                    (!payment.JournalEntryId.HasValue ||
+                     !reversalsByOriginal.ContainsKey(payment.JournalEntryId.Value)))
                 {
                     foreach (var allocation in payment.Allocations.Where(x => invoiceIds.Contains(x.ApInvoiceId)))
                     {
@@ -1046,10 +1095,13 @@ namespace ApexERP.Application.Services
                 else if (paymentJournalStatus == "Reversed")
                 {
                     if (!HasPostedReversal(payment.JournalEntryId))
-                        exceptions.Add($"AP payment {payment.PaymentNo} is reversed without a posted compensating journal.");
-                    reversedPaymentAppliedAmount += payment.Allocations
-                        .Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AmountApplied);
+                        exceptions.Add($"AP payment {payment.PaymentNo} is reversed without one exact posted compensating journal; its allocations are excluded from reversed settlement totals.");
+                    else
+                        reversedPaymentAppliedAmount += payment.Allocations
+                            .Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AmountApplied);
                 }
+                else if (paymentJournalStatus == "Posted")
+                    exceptions.Add($"AP payment {payment.PaymentNo} remains Posted but has a direct reversal sibling; its allocations are excluded from active settlement evidence.");
                 else
                     exceptions.Add($"AP payment {payment.PaymentNo} has no posted or reversed source journal.");
             }
@@ -1076,13 +1128,22 @@ namespace ApexERP.Application.Services
             foreach (var accrual in accruals)
             {
                 var accrualStatus = accrual.Status.Trim();
+                var accrualJournal = accrual.JournalEntryId.HasValue &&
+                    journalById.TryGetValue(accrual.JournalEntryId.Value, out var sourceAccrualJournal)
+                    ? sourceAccrualJournal : null;
+                var accrualReversalRows = accrual.JournalEntryId.HasValue
+                    ? reversalsByOriginal.GetValueOrDefault(accrual.JournalEntryId.Value) ?? new List<JournalEntry>()
+                    : new List<JournalEntry>();
+                var exactAccrualReversalLifecycle = accrualJournal != null &&
+                    ReconciliationService.HasExactJournalReversalLifecycle(
+                        accrualJournal, accrualReversalRows, accrual.ReversalJournalEntryId);
                 var originalStatus = JournalStatus(accrual.JournalEntryId);
-                var reversalStatus = JournalStatus(accrual.ReversalJournalEntryId);
                 if (accrualStatus == "Posted")
                 {
-                    if (originalStatus != "Posted")
-                        exceptions.Add($"Accrual {accrual.Id} is marked posted without a posted accrual journal.");
-                    openAccrualAmount += accrual.Amount;
+                    if (originalStatus != "Posted" || !exactAccrualReversalLifecycle)
+                        exceptions.Add($"Accrual {accrual.Id} is marked posted without a clean, unlinked original accrual journal lifecycle.");
+                    else
+                        openAccrualAmount += accrual.Amount;
                     if (postedInvoices.Any(x => x.Id == accrual.MatchedApInvoiceId))
                     {
                         accrualDoubleCountAmount += accrual.Amount;
@@ -1091,8 +1152,8 @@ namespace ApexERP.Application.Services
                 }
                 else if (accrualStatus is "Matched" or "Reversed")
                 {
-                    if (reversalStatus != "Posted")
-                        exceptions.Add($"Accrual {accrual.Id} is marked {accrualStatus} without a posted reversal journal.");
+                    if (originalStatus != "Reversed" || !exactAccrualReversalLifecycle)
+                        exceptions.Add($"Accrual {accrual.Id} is marked {accrualStatus} without its exact linked posted compensating journal.");
                     else
                         reversedAccrualAmount += accrual.Amount;
                 }
@@ -1163,6 +1224,33 @@ namespace ApexERP.Application.Services
                 receiptVariance, invoiceReceiptVariance, commitmentAmountVariance,
                 commitmentRealisationVariance, paymentAllocationVariance,
                 exceptions.Count == 0, exceptions.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+        }
+
+        private async Task<bool> HasPostedGoodsReceiptEvidenceAsync(
+            Guid companyId, Guid goodsReceiptId, CancellationToken ct)
+        {
+            // GoodsReceiptLine is a child row and has no independent CompanyId;
+            // scope the count through its owning receipt, just like the evidence query.
+            var sourceLineCount = await (from line in _db.GoodsReceiptLines
+                join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
+                where line.GoodsReceiptId == goodsReceiptId && receipt.CompanyId == companyId
+                select line.Id).CountAsync(ct);
+            if (sourceLineCount == 0) return false;
+            var evidencedLineCount = await (from line in _db.GoodsReceiptLines
+                join receipt in _db.GoodsReceipts on line.GoodsReceiptId equals receipt.Id
+                join movement in _db.InventoryMovements on line.InventoryMovementId equals movement.Id
+                join journal in _db.JournalEntries on movement.JournalEntryId equals journal.Id
+                where line.GoodsReceiptId == goodsReceiptId &&
+                    receipt.CompanyId == companyId && receipt.Id == goodsReceiptId &&
+                    movement.CompanyId == companyId && movement.InventoryItemId == line.InventoryItemId &&
+                    movement.WarehouseId == receipt.WarehouseId && movement.MovementType == MovementType.GRN && movement.Reference == receipt.GrnNo &&
+                    movement.MovementDate.Date == receipt.ReceiptDate.Date &&
+                    movement.Quantity == line.QuantityReceived && movement.UnitCost == line.UnitCost &&
+                    journal.CompanyId == companyId && journal.Source == JournalSource.Procurement &&
+                    journal.Reference == receipt.GrnNo && journal.EntryDate.Date == receipt.ReceiptDate.Date &&
+                    journal.Status == JournalStatus.Posted
+                select line.Id).Distinct().CountAsync(ct);
+            return evidencedLineCount == sourceLineCount;
         }
 
         private async Task<string> GeneratePoNoAsync(Guid companyId, CancellationToken ct)

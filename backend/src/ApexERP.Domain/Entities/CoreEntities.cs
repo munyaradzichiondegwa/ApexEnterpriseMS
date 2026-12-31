@@ -31,7 +31,9 @@ namespace ApexERP.Domain.Entities
         public string? VatNo { get; set; }
         /// <summary>Zimbabwe Revenue Authority taxpayer identification number used for DSWT declarations.</summary>
         public string? ZimbabweTaxpayerTin { get; set; }
+        /// <summary>Company base/display currency retained for organisation settings; entity-level accounting measurements and posted base amounts use FunctionalCurrency.</summary>
         public string BaseCurrency { get; set; } = "USD";
+        /// <summary>IAS 21 functional currency and denomination of entity-level journal base amounts and accounting measurements.</summary>
         public string FunctionalCurrency { get; set; } = "USD";
         public int FiscalYearStartMonth { get; set; } = 1;
         public string? Address { get; set; }

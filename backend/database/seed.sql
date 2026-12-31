@@ -12,7 +12,9 @@
 -- conversion, so EF Core stores every enum as its underlying integer (0-based ordinal position in
 -- the C# enum declaration), not as text. The mapping used below:
 --   GlAccountType:     Asset=0, Liability=1, Equity=2, Income=3, Expense=4
---   CashFlowCategory:  NotApplicable=0, Operating=1, Investing=2, Financing=3, CashAndCashEquivalents=4
+--   CashFlowCategory:  NotApplicable=0, Operating=1, Investing=2, Financing=3, CashAndCashEquivalents=4,
+--                      InterestPaid=5, InterestReceived=6, DividendsPaid=7, DividendsReceived=8,
+--                      CapitalisedInterestPaid=9
 --   OciCategory:       NotApplicable=0, AssetRevaluationSurplus=1, ForeignOperationTranslationReserve=2
 --   TaxType:           VAT=0, WHT=1, DST=2
 --

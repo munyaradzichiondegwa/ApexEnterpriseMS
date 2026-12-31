@@ -24,6 +24,8 @@ export interface AuthUser {
   role: string;
   /** Permission keys granted by the user's role (see the API's permission catalogue). */
   permissions: string[];
+  /** Functional currency of the currently selected legal company. */
+  functionalCurrency?: string;
   /** When the access token expires (ISO 8601), or null if unknown. */
   expiresAt: string | null;
 }
@@ -38,6 +40,7 @@ export interface LoginResponse {
   companyId: string;
   role: string;
   permissions?: string[];
+  functionalCurrency?: string;
 }
 
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -112,6 +115,10 @@ export function readSession(storage: StorageLike | null, now: number = Date.now(
       email: parsed.email ?? "",
       role: parsed.role,
       permissions: parsed.permissions,
+      functionalCurrency: typeof parsed.functionalCurrency === "string" &&
+        /^[A-Z]{3}$/.test(parsed.functionalCurrency.trim().toUpperCase())
+          ? parsed.functionalCurrency.trim().toUpperCase()
+          : undefined,
       expiresAt,
     },
   };
@@ -124,6 +131,10 @@ export function writeSession(storage: StorageLike, tokens: LoginResponse, email:
     email,
     role: tokens.role,
     permissions: Array.isArray(tokens.permissions) ? tokens.permissions : [],
+    functionalCurrency: typeof tokens.functionalCurrency === "string" &&
+      /^[A-Z]{3}$/.test(tokens.functionalCurrency.trim().toUpperCase())
+        ? tokens.functionalCurrency.trim().toUpperCase()
+        : undefined,
     expiresAt: tokens.expiresAt ?? null,
   };
   setAccessToken(tokens.accessToken);

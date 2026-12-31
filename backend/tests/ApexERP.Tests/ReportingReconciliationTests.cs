@@ -80,4 +80,96 @@ public sealed class ReportingReconciliationTests
         Assert.False(result.IsReconciled);
         Assert.Contains(result.Checks, check => check.Code == "CF-006" && !check.Passed);
     }
+
+    [Fact]
+    public void Evaluate_FailsWhenMovementStatementsUseDifferentReportingPeriods()
+    {
+        var pack = BalancedPack();
+        var mismatchedCashFlow = pack.CashFlow with
+        {
+            PeriodStart = new DateTime(2026, 1, 2)
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, pack.BalanceSheet, pack.Income, pack.Equity, mismatchedCashFlow);
+
+        Assert.False(result.IsReconciled);
+        Assert.Contains(result.Checks, check => check.Code == "PER-001" && !check.Passed);
+    }
+
+    [Fact]
+    public void Evaluate_UsesTheEffectiveIfrs18OperatingProfitStartingSubtotal()
+    {
+        var pack = BalancedPack();
+        var cashFlow = pack.CashFlow with
+        {
+            OperatingProfitStartingPoint = 15m,
+            OperatingProfitStartingPointLabel = "IFRS 18 operating profit or loss",
+            OperatingAdjustments = new() { new("Income-tax expense add-back", 10m) }
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, pack.BalanceSheet, pack.Income, pack.Equity, cashFlow);
+
+        var operatingCheck = Assert.Single(result.Checks.Where(check => check.Code == "CF-001"));
+        Assert.True(operatingCheck.Passed);
+        Assert.Equal(0m, operatingCheck.Difference);
+        Assert.Contains("IFRS 18 operating profit or loss", operatingCheck.Evidence);
+    }
+
+    [Fact]
+    public void Evaluate_DoesNotRequireZeroBalanceAccountsOnThePresentedBalanceSheet()
+    {
+        var pack = BalancedPack();
+        pack.TrialBalance.Add(new("1010", "Unused bank account", GlAccountType.Asset, 0m, 0m));
+        pack.BalanceSheet = pack.BalanceSheet with
+        {
+            Assets = pack.BalanceSheet.Assets.Concat(new[]
+            {
+                new TrialBalanceLine("1010", "Unused bank account", GlAccountType.Asset, 0m, 0m)
+            }).ToList()
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, pack.BalanceSheet, pack.Income, pack.Equity, pack.CashFlow);
+
+        Assert.True(result.Checks.Single(check => check.Code == "BS-005").Passed);
+    }
+
+    [Fact]
+    public void Evaluate_Fails_WhenBalanceSheetOmitsAndSubstitutesLedgerAccountsEvenIfTotalsStillMatch()
+    {
+        var pack = BalancedPack();
+        var substitutedAssets = pack.BalanceSheet with
+        {
+            Assets = new()
+            {
+                new TrialBalanceLine("1000", "Cash", GlAccountType.Asset, 99m, 0m),
+                new TrialBalanceLine("9999", "Unmapped asset", GlAccountType.Asset, 1m, 0m)
+            }
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, substitutedAssets, pack.Income, pack.Equity, pack.CashFlow);
+
+        Assert.Equal(100m, substitutedAssets.TotalAssets);
+        Assert.Contains(result.Checks, check => check.Code == "BS-005" && !check.Passed);
+        Assert.False(result.IsReconciled);
+    }
+
+    [Fact]
+    public void Evaluate_Fails_WhenMovementStatementsUseDifferentReportingPeriods()
+    {
+        var pack = BalancedPack();
+        var cashFlow = pack.CashFlow with
+        {
+            PeriodStart = new DateTime(2026, 2, 1)
+        };
+
+        var result = FinancialStatementReconciliationService.Evaluate(
+            pack.TrialBalance, pack.BalanceSheet, pack.Income, pack.Equity, cashFlow);
+
+        Assert.Contains(result.Checks, check => check.Code == "PER-001" && !check.Passed);
+        Assert.False(result.IsReconciled);
+    }
 }

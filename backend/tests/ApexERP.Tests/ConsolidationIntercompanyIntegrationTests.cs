@@ -55,23 +55,23 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             new GlAccount
             {
                 CompanyId = parentId, Code = "BANK-GROUP", Name = "Group cash",
-                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             },
             new GlAccount
             {
                 CompanyId = companyAId, Code = "BANK-SELLER", Name = "Seller cash",
-                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             },
             new GlAccount
             {
                 CompanyId = companyBId, Code = "BANK-BUYER", Name = "Buyer cash",
-                Type = GlAccountType.Asset, Currency = buyerCurrency, IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = buyerCurrency, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             },
             new GlAccount
             {
                 Id = intercompanyAccountId, CompanyId = companyAId, Code = "IC-100",
                 Name = "Due from group company", Type = GlAccountType.Asset, Currency = "USD",
-                IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyBId
+                IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyBId, CashFlowCategory = CashFlowCategory.Operating
             },
             new GlAccount
             {
@@ -82,7 +82,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             {
                 Id = payableAccountId, CompanyId = companyBId, Code = "IC-100",
                 Name = "Due to group company", Type = GlAccountType.Liability, Currency = buyerCurrency,
-                IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyAId
+                IsIntercompanyAccount = true, IntercompanyCounterpartyCompanyId = companyAId, CashFlowCategory = CashFlowCategory.Operating
             },
             new GlAccount
             {
@@ -153,7 +153,8 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             {
                 CompanyId = companyBId, FromCurrency = buyerCurrency, ToCurrency = "USD",
                 RateDate = new DateTime(2026, 1, 1), Rate = buyerToGroupRate.Value,
-                RateSource = "Test treasury rate", SourceReference = "TEST/IC/2026-01-01"
+                RateSource = "Test treasury rate", SourceReference = "TEST/IC/2026-01-01",
+                ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)
             });
         }
         if (addMatchedTransaction)
@@ -171,6 +172,128 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         }
         await seed.SaveChangesAsync();
         return new SeededGroup(tenantId, parentId, companyAId, companyBId, intercompanyAccountId);
+    }
+
+    [PostgresFact]
+    public async Task Consolidation_fails_closed_on_a_reversal_pointer_without_a_reversed_source()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        await using (var seed = db.NewContext(group.ParentId, tenantId: group.TenantId))
+        {
+            var original = await seed.JournalEntries.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyAId && x.EntryNo == "JE-IC-SELL");
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                CompanyId = group.CompanyAId, EntryNo = "JE-IC-SELL-BAD-REVERSAL",
+                Description = "Malformed reversal pointer", EntryDate = new DateTime(2026, 1, 16),
+                PeriodId = original.PeriodId, Source = original.Source, Reference = original.Reference,
+                Status = JournalStatus.Posted, ReversalOfId = original.Id
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var service = new ConsolidationService(context, new ReportingService(context), new GroupScopeService(context));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ConsolidateAsync(group.ParentId, new DateTime(2026, 1, 31)));
+        Assert.Contains("journal reversal", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task Intercompany_netting_uses_the_payers_supplier_ap_and_payeers_sender_ar_controls_atomically()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyAId = Guid.NewGuid();
+        var companyBId = Guid.NewGuid();
+        var periodAId = Guid.NewGuid();
+        var periodBId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var arAId = Guid.NewGuid();
+        var apBId = Guid.NewGuid();
+        var revenueAId = Guid.NewGuid();
+        var expenseBId = Guid.NewGuid();
+        var bankAId = Guid.NewGuid();
+        var bankBId = Guid.NewGuid();
+        var sourceJournalId = Guid.NewGuid();
+        var mirrorJournalId = Guid.NewGuid();
+        var sourceInvoiceId = Guid.NewGuid();
+        var mirrorInvoiceId = Guid.NewGuid();
+        var transactionId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Intercompany netting tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = companyAId, TenantId = tenantId, Name = "Intercompany seller", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = companyBId, TenantId = tenantId, Name = "Intercompany buyer", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod { Id = periodAId, CompanyId = companyAId, Year = 2026, PeriodNo = 3, StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31), Status = PeriodStatus.Open },
+                new AccountingPeriod { Id = periodBId, CompanyId = companyBId, Year = 2026, PeriodNo = 3, StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31), Status = PeriodStatus.Open });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = arAId, CompanyId = companyAId, Code = "AR-IC", Name = "Intercompany AR", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = apBId, CompanyId = companyBId, Code = "AP-IC", Name = "Intercompany AP", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = revenueAId, CompanyId = companyAId, Code = "REV-IC", Name = "Intercompany revenue", Type = GlAccountType.Income, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = expenseBId, CompanyId = companyBId, Code = "EXP-IC", Name = "Intercompany expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
+                new GlAccount { Id = bankAId, CompanyId = companyAId, Code = "BANK-IC-A", Name = "Seller bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = bankBId, CompanyId = companyBId, Code = "BANK-IC-B", Name = "Buyer bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyAId, Code = "IC-BUYER", Name = "Group buyer", Currency = "USD", LinkedCompanyId = companyBId, IsActive = true });
+            seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyBId, Code = "IC-SELLER", Name = "Group seller", Currency = "USD", LinkedCompanyId = companyAId, ApAccountId = apBId, IsActive = true });
+            seed.InterCompanyRules.AddRange(
+                new InterCompanyRule { CompanyId = companyAId, FromCompanyId = companyAId, ToCompanyId = companyBId, DefaultSenderArAccountId = arAId, DefaultReceiverApAccountId = expenseBId, IsActive = true },
+                new InterCompanyRule { CompanyId = companyBId, FromCompanyId = companyBId, ToCompanyId = companyAId, DefaultSenderArAccountId = Guid.NewGuid(), DefaultReceiverApAccountId = Guid.NewGuid(), IsActive = true });
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = sourceJournalId, CompanyId = companyAId, EntryNo = "IC-SOURCE-01", EntryDate = new DateTime(2026, 3, 15), PeriodId = periodAId, Source = JournalSource.AR, Status = JournalStatus.Posted },
+                new JournalEntry { Id = mirrorJournalId, CompanyId = companyBId, EntryNo = "IC-MIRROR-01", EntryDate = new DateTime(2026, 3, 15), PeriodId = periodBId, Source = JournalSource.AP, Status = JournalStatus.Posted });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = sourceJournalId, GlAccountId = arAId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = sourceJournalId, GlAccountId = revenueAId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = mirrorJournalId, GlAccountId = expenseBId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = mirrorJournalId, GlAccountId = apBId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m });
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                Id = sourceInvoiceId, CompanyId = companyAId, CustomerId = customerId, InvoiceNo = "AR-IC-001",
+                InvoiceDate = new DateTime(2026, 3, 15), DueDate = new DateTime(2026, 3, 31), Currency = "USD",
+                ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                JournalEntryId = sourceJournalId
+            });
+            seed.ApInvoices.Add(new ApInvoice
+            {
+                Id = mirrorInvoiceId, CompanyId = companyBId, SupplierId = supplierId, InvoiceNo = "AP-IC-001",
+                InvoiceDate = new DateTime(2026, 3, 15), DueDate = new DateTime(2026, 3, 31), Currency = "USD",
+                ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                JournalEntryId = mirrorJournalId, IsIntercompanyMirror = true
+            });
+            seed.IntercompanyTransactions.Add(new IntercompanyTransaction
+            {
+                Id = transactionId, CompanyId = companyAId, FromCompanyId = companyAId, ToCompanyId = companyBId,
+                TransactionDate = new DateTime(2026, 3, 15), Amount = 100m, Currency = "USD",
+                Status = IntercompanyStatus.Matched, SourceArInvoiceId = sourceInvoiceId,
+                SourceJournalEntryId = sourceJournalId, MirrorApInvoiceId = mirrorInvoiceId,
+                MirrorJournalEntryId = mirrorJournalId
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyAId, tenantId: tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var intercompany = new InterCompanyService(context, gl, null!);
+        var batch = await intercompany.ExecuteNettingAsync(companyAId, companyBId, new DateTime(2026, 3, 31), bankAId, bankBId);
+
+        Assert.Equal(companyBId, batch.PayerCompanyId);
+        Assert.Equal(100m, batch.NetAmount);
+        Assert.NotEqual(batch.SettlementJournalEntryIdPayer, batch.SettlementJournalEntryIdPayee);
+        var settled = await context.IntercompanyTransactions.IgnoreQueryFilters().SingleAsync(x => x.Id == transactionId);
+        Assert.Equal(IntercompanyStatus.Settled, settled.Status);
+        Assert.Equal(batch.Id, settled.NettingBatchId);
+        var payerJournal = await context.JournalEntries.IgnoreQueryFilters().Include(x => x.Lines)
+            .SingleAsync(x => x.Id == batch.SettlementJournalEntryIdPayer);
+        var payeeJournal = await context.JournalEntries.IgnoreQueryFilters().Include(x => x.Lines)
+            .SingleAsync(x => x.Id == batch.SettlementJournalEntryIdPayee);
+        Assert.Contains(payerJournal.Lines, x => x.GlAccountId == apBId && x.Debit == 100m);
+        Assert.Contains(payeeJournal.Lines, x => x.GlAccountId == arAId && x.Credit == 100m);
     }
 
     [PostgresFact]
@@ -611,7 +734,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             seed.GlAccounts.Add(new GlAccount
             {
                 CompanyId = group.CompanyAId, Code = "BANK-AGEING", Name = "Bank",
-                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             });
             var customer = new Customer { CompanyId = group.CompanyAId, Code = "AGEING-CUST", Name = "Ageing customer", Currency = "USD", IsActive = true };
             seed.Customers.Add(customer);
@@ -634,20 +757,102 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.False(pack.Reconciliation.IsComplete);
     }
     [PostgresFact]
+    public async Task Group_AR_ageing_retains_invoice_cancelled_after_the_reporting_date()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        Guid invoiceJournalId;
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var period = await seed.AccountingPeriods.SingleAsync(x => x.CompanyId == group.CompanyAId);
+            var receivable = new GlAccount { CompanyId = group.CompanyAId, Code = "AR-HIST-CONTROL",
+                Name = "Trade receivables", Type = GlAccountType.Asset, Currency = "USD" };
+            var revenue = new GlAccount { CompanyId = group.CompanyAId, Code = "AR-HIST-REVENUE",
+                Name = "Revenue", Type = GlAccountType.Income, Currency = "USD" };
+            var customer = new Customer { CompanyId = group.CompanyAId, Code = "AR-HIST-CUSTOMER",
+                Name = "Historical customer", Currency = "USD", IsActive = true };
+            var invoiceJournal = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, EntryNo = "AR-HIST-INVOICE-JE",
+                Description = "Historical AR invoice", EntryDate = new DateTime(2026, 1, 10),
+                PeriodId = period.Id, Source = JournalSource.AR, Reference = "AR-HIST-INVOICE",
+                Status = JournalStatus.Reversed,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = receivable.Id, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = revenue.Id, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                }
+            };
+            invoiceJournalId = invoiceJournal.Id;
+            var reversal = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, EntryNo = "AR-HIST-INVOICE-REV",
+                Description = "Subsequent invoice cancellation", EntryDate = new DateTime(2026, 2, 5),
+                PeriodId = period.Id, Source = JournalSource.AR, Reference = "AR-HIST-INVOICE",
+                ReversalOfId = invoiceJournal.Id, Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = receivable.Id, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = revenue.Id, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m }
+                }
+            };
+            seed.GlAccounts.AddRange(receivable, revenue);
+            seed.Customers.Add(customer);
+            seed.JournalEntries.AddRange(invoiceJournal, reversal);
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "AR-HIST-INVOICE",
+                InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
+                Currency = "USD", Status = InvoiceStatus.Cancelled, Subtotal = 100m,
+                Total = 100m, Outstanding = 0m, JournalEntryId = invoiceJournal.Id
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using var ctx = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(ctx, new ReportingService(ctx), new GroupScopeService(ctx));
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(ctx, new ArService(ctx, gl), new ApService(ctx, gl));
+        var service = new GroupFinancialStatementPackService(
+            ctx, consolidation, new GroupCashFlowStatementService(ctx, consolidation), notes);
+        var pack = await service.GetStatementPackAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        var translated = Assert.Single(pack.Notes.TranslatedAmounts,
+            x => x.CompanyId == group.CompanyAId &&
+                 x.Schedule == "Trade receivables ageing - Current" &&
+                 x.Description == "Historical customer");
+        Assert.Equal(100m, translated.FunctionalAmount);
+        Assert.Equal(100m, translated.PresentationAmount);
+        Assert.Equal(invoiceJournalId, (await ctx.ArInvoices.IgnoreQueryFilters()
+            .SingleAsync(x => x.InvoiceNo == "AR-HIST-INVOICE")).JournalEntryId);
+    }
+
+    [PostgresFact]
     public async Task Group_notes_reject_allocations_without_posted_receipt_evidence()
     {
         await using var db = await TestDb.CreateAsync();
         var group = await SeedGroupAsync(db, 100m);
         await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
         {
-            var journal = await seed.JournalEntries.SingleAsync(j => j.EntryNo == "JE-IC-SELL");
+            var journal = await seed.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(j => j.EntryNo == "JE-IC-SELL");
+            var invoiceJournal = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, EntryNo = "ALLOC-INVOICE-JE",
+                EntryDate = new DateTime(2026, 1, 10), PeriodId = journal.PeriodId,
+                Source = JournalSource.AR, Reference = "ALLOC-INVOICE", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new() { GlAccountId = journal.Lines.First().GlAccountId, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                    new() { GlAccountId = journal.Lines.Last().GlAccountId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m }
+                }
+            };
             var customer = new Customer { CompanyId = group.CompanyAId, Code = "ALLOC-CUST", Name = "Allocation customer", Currency = "USD" };
             var invoice = new ArInvoice
             {
                 CompanyId = group.CompanyAId, CustomerId = customer.Id, InvoiceNo = "ALLOC-INVOICE",
                 InvoiceDate = new DateTime(2026, 1, 10), DueDate = new DateTime(2026, 1, 31),
                 Currency = "USD", Status = InvoiceStatus.Posted, Subtotal = 100m, Total = 100m,
-                Outstanding = 100m, JournalEntryId = journal.Id
+                Outstanding = 100m, JournalEntryId = invoiceJournal.Id
             };
             var receipt = new ArReceipt
             {
@@ -655,6 +860,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
                 ReceiptDate = new DateTime(2026, 1, 20), Currency = "USD", Amount = 10m
             };
             seed.Customers.Add(customer);
+            seed.JournalEntries.Add(invoiceJournal);
             seed.ArInvoices.Add(invoice);
             seed.ArReceipts.Add(receipt);
             seed.ArReceiptAllocations.Add(new ArReceiptAllocation
@@ -664,7 +870,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             seed.GlAccounts.Add(new GlAccount
             {
                 CompanyId = group.CompanyAId, Code = "BANK-ALLOC", Name = "Bank",
-                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true
+                Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
             });
             await seed.SaveChangesAsync();
         }
@@ -739,6 +945,240 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal("Missing link", disclosure.MirrorJournalEvidenceStatus);
         Assert.Contains(pack.Notes.TranslationExceptions,
             x => x.Contains("same-company posted source/mirror journal pair"));
+    }
+
+    [PostgresFact]
+    public async Task Group_cash_flow_statement_applies_IAS7_interest_and_dividend_natures_across_members()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        var cashId = Guid.NewGuid();
+        var interestPaidId = Guid.NewGuid();
+        var interestReceivedId = Guid.NewGuid();
+        var dividendsPaidId = Guid.NewGuid();
+        var dividendsReceivedId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var period = await seed.AccountingPeriods.SingleAsync(x => x.CompanyId == group.CompanyAId);
+            var priorPeriod = new AccountingPeriod
+            {
+                CompanyId = group.CompanyAId, Year = 2025, PeriodNo = 12,
+                StartDate = new DateTime(2025, 12, 1), EndDate = new DateTime(2025, 12, 31)
+            };
+            seed.AccountingPeriods.Add(priorPeriod);
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-BANK", Name = "Group bank", Type = GlAccountType.Asset, Currency = "USD", IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = interestPaidId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-INT-P", Name = "Interest paid", Type = GlAccountType.Expense, Currency = "USD", CashFlowCategory = CashFlowCategory.InterestPaid },
+                new GlAccount { Id = interestReceivedId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-INT-R", Name = "Interest received", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.InterestReceived },
+                new GlAccount { Id = dividendsPaidId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-DIV-P", Name = "Dividends paid", Type = GlAccountType.Equity, Currency = "USD", CashFlowCategory = CashFlowCategory.DividendsPaid },
+                new GlAccount { Id = dividendsReceivedId, CompanyId = group.CompanyAId, Code = "IAS7-GROUP-DIV-R", Name = "Dividends received", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.DividendsReceived });
+            seed.TenantJurisdictions.Add(new TenantJurisdiction
+            {
+                TenantId = group.TenantId, CompanyId = group.ParentId, CountryCode = "ZW",
+                FunctionalCurrency = "USD", ReportingFramework = "IFRS", IsPrimary = true,
+                ConfigurationStatus = "Verified"
+            });
+            seed.BankAccounts.Add(new BankAccount
+            {
+                CompanyId = group.CompanyAId, Name = "Group test bank", AccountNo = "IAS7-GROUP-001",
+                BankName = "Test Bank", Currency = "USD", GlAccountId = cashId, CurrentBalance = 1010m
+            });
+
+            var entries = new[]
+            {
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = priorPeriod.Id, EntryNo = "IAS7-GROUP-OPEN", EntryDate = new DateTime(2025, 12, 31), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = period.Id, EntryNo = "IAS7-GROUP-INT-P", EntryDate = new DateTime(2026, 1, 5), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = period.Id, EntryNo = "IAS7-GROUP-INT-R", EntryDate = new DateTime(2026, 1, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = period.Id, EntryNo = "IAS7-GROUP-DIV-P", EntryDate = new DateTime(2026, 1, 15), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = group.CompanyAId, PeriodId = period.Id, EntryNo = "IAS7-GROUP-DIV-R", EntryDate = new DateTime(2026, 1, 20), Source = JournalSource.Manual, Status = JournalStatus.Posted }
+            };
+            seed.JournalEntries.AddRange(entries);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = entries[0].Id, GlAccountId = cashId, Debit = 1000m, BaseDebit = 1000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[0].Id, GlAccountId = dividendsPaidId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[1].Id, GlAccountId = interestPaidId, Debit = 10m, BaseDebit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[1].Id, GlAccountId = cashId, Credit = 10m, BaseCredit = 10m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[2].Id, GlAccountId = cashId, Debit = 15m, BaseDebit = 15m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[2].Id, GlAccountId = interestReceivedId, Credit = 15m, BaseCredit = 15m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[3].Id, GlAccountId = dividendsPaidId, Debit = 20m, BaseDebit = 20m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[3].Id, GlAccountId = cashId, Credit = 20m, BaseCredit = 20m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[4].Id, GlAccountId = cashId, Debit = 25m, BaseDebit = 25m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = entries[4].Id, GlAccountId = dividendsReceivedId, Credit = 25m, BaseCredit = 25m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var policyContext = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var policyService = new Ifrs18PresentationService(policyContext, new AuditService(policyContext));
+            var preparer = Guid.NewGuid();
+            var approver = Guid.NewGuid();
+            var draft = await policyService.CreateIas7CashFlowPolicyDraftAsync(
+                group.CompanyAId, preparer, "Financing", "Investing", "Investing", "Financing",
+                new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+                "Classify interest and dividend cash flows consistently by their elected IAS 7 activity.",
+                new[] { "IAS7-GROUP-POLICY-APPROVAL", "IAS7-GROUP-POLICY-SUPPORT" });
+            await policyService.ApproveIas7CashFlowPolicyDraftAsync(group.CompanyAId, draft.Id, approver);
+        }
+
+        await using var reporting = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(reporting, new ReportingService(reporting), new GroupScopeService(reporting));
+        var ifrs18Presentation = new Ifrs18PresentationService(reporting, new AuditService(reporting));
+        var frameworkRules = new FrameworkAccountingRuleService(reporting, new AuditService(reporting));
+        var service = new GroupCashFlowStatementService(reporting, consolidation,
+            ifrs18Presentation: ifrs18Presentation, frameworkRules: frameworkRules);
+        var result = await service.GetStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+
+        Assert.Equal(0m, result.NetCashFromOperating);
+        Assert.Equal(40m, result.NetCashFromInvesting);
+        Assert.Equal(-30m, result.NetCashFromFinancing);
+        Assert.Equal(10m, result.NetIncreaseInCash);
+        Assert.Equal(1000m, result.CashAtStart);
+        Assert.Equal(1010m, result.CashAtEnd);
+        Assert.Equal(0m, result.ReconciliationDifference);
+        // This fixture exercises interest/dividend classification, not tax-register publication.
+        // Missing independently published tax evidence must remain visible, not silently bypassed.
+        Assert.NotEmpty(result.ClassificationExceptions);
+        Assert.All(result.ClassificationExceptions, exception =>
+            Assert.Contains("One independently published income-tax source register for the exact reporting period is required.", exception));
+    }
+
+    [PostgresFact]
+    public async Task Intercompany_mirror_uses_its_own_ap_journal_identity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        Guid invoiceId;
+        await using (var seed = db.NewContext(null))
+        {
+            var period = await seed.AccountingPeriods.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyBId);
+            period.Status = PeriodStatus.Open;
+            var payable = await seed.GlAccounts.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyBId && x.Code == "IC-100");
+            var expense = await seed.GlAccounts.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyBId && x.Code == "5000");
+            var customer = new Customer { CompanyId = group.CompanyAId, Code = "MIRROR-C",
+                Name = "Mirror customer", Currency = "USD", LinkedCompanyId = group.CompanyBId, IsActive = true };
+            seed.Customers.Add(customer);
+            seed.Suppliers.Add(new Supplier { CompanyId = group.CompanyBId, Code = "MIRROR-S",
+                Name = "Mirror supplier", Currency = "USD", LinkedCompanyId = group.CompanyAId,
+                ApAccountId = payable.Id, IsActive = true });
+            seed.InterCompanyRules.Add(new InterCompanyRule { CompanyId = group.CompanyAId,
+                FromCompanyId = group.CompanyAId, ToCompanyId = group.CompanyBId,
+                DefaultSenderArAccountId = group.IntercompanyAccountId, DefaultReceiverApAccountId = expense.Id,
+                IsActive = true });
+            var journal = await seed.JournalEntries.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyAId && x.EntryNo == "JE-IC-SELL");
+            var invoice = new ArInvoice { CompanyId = group.CompanyAId, CustomerId = customer.Id,
+                InvoiceNo = "AR-MIRROR-TEST", InvoiceDate = new DateTime(2026, 1, 15),
+                DueDate = new DateTime(2026, 1, 31), Currency = "USD", ExchangeRate = 1m,
+                Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                JournalEntryId = journal.Id };
+            var income = await seed.GlAccounts.IgnoreQueryFilters()
+                .SingleAsync(x => x.CompanyId == group.CompanyAId && x.Code == "4000");
+            invoice.Lines.Add(new ArInvoiceLine { Description = "Service", Quantity = 1m,
+                UnitPrice = 100m, LineSubtotal = 100m, LineTotal = 100m, GlAccountId = income.Id });
+            seed.ArInvoices.Add(invoice);
+            await seed.SaveChangesAsync();
+            invoiceId = invoice.Id;
+        }
+        await using var context = db.NewContext(group.CompanyAId, tenantId: group.TenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var service = new InterCompanyService(context, gl, null!);
+        var link = await service.CreateMirrorPostingAsync(group.CompanyAId, invoiceId);
+        var mirror = await context.ApInvoices.IgnoreQueryFilters().SingleAsync(x => x.Id == link.MirrorApInvoiceId);
+        var journalEntry = await context.JournalEntries.IgnoreQueryFilters().Include(x => x.Lines)
+            .SingleAsync(x => x.Id == mirror.JournalEntryId);
+        Assert.Equal(mirror.InvoiceNo, journalEntry.Reference);
+        Assert.Contains(journalEntry.Lines, x => x.Narrative == "AP: " + mirror.InvoiceNo && x.Credit == 100m);
+        Assert.Equal(link.Id, (await service.CreateMirrorPostingAsync(group.CompanyAId, invoiceId)).Id);
+    }
+
+    [PostgresFact]
+    public async Task Group_cash_flow_rejects_historical_cash_journal_with_a_draft_reversal_sibling()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var group = await SeedGroupAsync(db, 100m);
+        var cashId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(group.CompanyAId, tenantId: group.TenantId))
+        {
+            var currentPeriod = await seed.AccountingPeriods.SingleAsync(x => x.CompanyId == group.CompanyAId);
+            var priorPeriod = new AccountingPeriod
+            {
+                CompanyId = group.CompanyAId, Year = 2025, PeriodNo = 12,
+                StartDate = new DateTime(2025, 12, 1), EndDate = new DateTime(2025, 12, 31)
+            };
+            seed.AccountingPeriods.Add(priorPeriod);
+            seed.GlAccounts.Add(new GlAccount
+            {
+                Id = cashId, CompanyId = group.CompanyAId, Code = "IAS7-REVERSAL-BANK",
+                Name = "Group bank", Type = GlAccountType.Asset, Currency = "USD",
+                IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents
+            });
+            seed.TenantJurisdictions.Add(new TenantJurisdiction
+            {
+                TenantId = group.TenantId, CompanyId = group.ParentId, CountryCode = "ZW",
+                FunctionalCurrency = "USD", ReportingFramework = "IFRS", IsPrimary = true,
+                ConfigurationStatus = "Verified"
+            });
+
+            var opening = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, PeriodId = priorPeriod.Id,
+                EntryNo = "IAS7-REVERSAL-OPEN", EntryDate = new DateTime(2025, 12, 31),
+                Source = JournalSource.Manual, Reference = "IAS7-REVERSAL-OPEN",
+                Status = JournalStatus.Posted
+            };
+            var draftReversal = new JournalEntry
+            {
+                CompanyId = group.CompanyAId, PeriodId = currentPeriod.Id,
+                EntryNo = "IAS7-REVERSAL-DRAFT", EntryDate = new DateTime(2026, 1, 5),
+                Source = JournalSource.Manual, Reference = "IAS7-REVERSAL-OPEN",
+                Status = JournalStatus.Draft, ReversalOfId = opening.Id
+            };
+            seed.JournalEntries.AddRange(opening, draftReversal);
+            seed.JournalLines.Add(new JournalLine
+            {
+                JournalEntryId = opening.Id, GlAccountId = cashId,
+                Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m
+            });
+            // The cash account's opening counterpart is deliberately non-cash and remains in
+            // the same legal entity; the reversal sibling itself is the malformed evidence.
+            var equity = await seed.GlAccounts.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.CompanyId == group.CompanyAId && x.Type == GlAccountType.Equity);
+            if (equity == null)
+            {
+                equity = new GlAccount
+                {
+                    CompanyId = group.CompanyAId, Code = "IAS7-REVERSAL-EQUITY",
+                    Name = "Opening equity", Type = GlAccountType.Equity,
+                    Currency = "USD", CashFlowCategory = CashFlowCategory.Financing
+                };
+                seed.GlAccounts.Add(equity);
+            }
+            seed.JournalLines.Add(new JournalLine
+            {
+                JournalEntryId = opening.Id, GlAccountId = equity.Id,
+                Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(group.ParentId, tenantId: group.TenantId);
+        var consolidation = new ConsolidationService(
+            context, new ReportingService(context), new GroupScopeService(context));
+        var frameworkRules = new FrameworkAccountingRuleService(context, new AuditService(context));
+        var service = new GroupCashFlowStatementService(
+            context, consolidation, frameworkRules: frameworkRules);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetStatementAsync(group.ParentId,
+                new DateTime(2026, 1, 1), new DateTime(2026, 1, 31)));
+
+        Assert.Contains("blocked", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
 }

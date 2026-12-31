@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
-    public record NettingProposal(Guid CompanyAId, Guid CompanyBId, decimal GrossAToB, decimal GrossBToA, decimal NetAmount, Guid PayerCompanyId, List<Guid> TransactionIds);
+    public record NettingProposal(Guid CompanyAId, Guid CompanyBId, decimal GrossAToB, decimal GrossBToA,
+        decimal NetAmount, Guid PayerCompanyId, List<Guid> TransactionIds, string Currency);
 
     /// <summary>
     /// PRD Module 2 (GL including Inter-Company): when Company A invoices Company B (a fellow
@@ -46,40 +47,57 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 using var crossTenant = _db.CrossTenantScope();
-                // One mirror per invoice: serialise concurrent attempts, and make a repeat a harmless no-op.
-                await _db.TryAcquireTransactionLockAsync($"icmirror:{arInvoiceId:N}", token);
-                var already = await _db.IntercompanyTransactions.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(t => t.FromCompanyId == fromCompanyId && t.SourceArInvoiceId == arInvoiceId, token);
-                if (already != null) return already;
-
                 var invoice = await _db.ArInvoices.IgnoreQueryFilters().Include(i => i.Lines).Include(i => i.Customer)
                     .FirstOrDefaultAsync(i => i.Id == arInvoiceId && i.CompanyId == fromCompanyId, token)
                     ?? throw new InvalidOperationException("Source AR invoice not found.");
-
                 var toCompanyId = invoice.Customer?.LinkedCompanyId
                     ?? throw new InvalidOperationException("Customer is not linked to a group company -- not an inter-company transaction.");
                 if (toCompanyId == fromCompanyId)
                     throw new InvalidOperationException("An inter-company mirror must target a different legal company.");
 
-                // Bilateral customer/supplier links are the consent boundary for this deliberate
-                // cross-tenant workflow. Both legal entities and their owning tenants must still be active.
-                var activePairCount = await _db.Companies.IgnoreQueryFilters()
-                    .Where(c => (c.Id == fromCompanyId || c.Id == toCompanyId) &&
-                                c.IsActive && c.Tenant != null && c.Tenant.IsActive)
-                    .Select(c => c.Id)
-                    .Distinct()
-                    .CountAsync(token);
-                if (activePairCount != 2)
-                    throw new InvalidOperationException("The source or target company, or its customer organisation, is inactive or unassigned.");
+                // Lock both legal entities in deterministic order before reading target currency or posting.
+                foreach (var companyId in new[] { fromCompanyId, toCompanyId }.OrderBy(x => x))
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.TryAcquireTransactionLockAsync($"icmirror:{arInvoiceId:N}", token);
+                var already = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(t => t.FromCompanyId == fromCompanyId && t.SourceArInvoiceId == arInvoiceId, token);
+                if (already != null) return already;
+
+                await _db.Entry(invoice).ReloadAsync(token);
+                await _db.Entry(invoice).Reference(x => x.Customer).LoadAsync(token);
+                if (invoice.Status != InvoiceStatus.Posted || !invoice.JournalEntryId.HasValue ||
+                    invoice.Customer?.LinkedCompanyId != toCompanyId)
+                    throw new InvalidOperationException("Only the exact posted source AR invoice and unchanged linked customer may be mirrored.");
+
+                await EnsureSameActiveTenantPairAsync(fromCompanyId, toCompanyId, token);
 
                 var rule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                    .FirstOrDefaultAsync(r => r.CompanyId == fromCompanyId && r.FromCompanyId == fromCompanyId && r.ToCompanyId == toCompanyId && r.IsActive, token)
+                    .FirstOrDefaultAsync(r => r.CompanyId == fromCompanyId &&
+                        r.FromCompanyId == fromCompanyId && r.ToCompanyId == toCompanyId && r.IsActive, token)
                     ?? throw new InvalidOperationException("No active inter-company rule configured for this entity pair. Configure one under Group > Inter-Company Rules first.");
 
-                // Find (or require) a Supplier record in the target company representing the sending entity.
                 var mirrorSupplier = await _db.Suppliers.IgnoreQueryFilters()
                     .FirstOrDefaultAsync(s => s.CompanyId == toCompanyId && s.LinkedCompanyId == fromCompanyId, token)
-                    ?? throw new InvalidOperationException("Target company has no Supplier record linked back to the sending company. Create one first (Supplier.LinkedCompanyId = sending company).");
+                    ?? throw new InvalidOperationException("Target company has no Supplier record linked back to the sending company. Create one first.");
+                if (!mirrorSupplier.IsActive)
+                    throw new InvalidOperationException("The linked inter-company supplier is inactive.");
+                if (!mirrorSupplier.ApAccountId.HasValue)
+                    throw new InvalidOperationException("The linked inter-company supplier must have an explicit AP control account; the expense account cannot be reused as the payable control.");
+
+                var targetCompany = await _db.Companies.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(x => x.Id == toCompanyId && x.IsActive, token)
+                    ?? throw new InvalidOperationException("Target company is not active.");
+                var targetFunctionalCurrency = targetCompany.FunctionalCurrency.Trim().ToUpperInvariant();
+                var mirrorExchangeRate = await FxSettlementPosting.RateAsync(
+                    _db, toCompanyId, invoice.Currency, targetFunctionalCurrency, invoice.InvoiceDate, token);
+                var supplierApAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == (mirrorSupplier.ApAccountId ?? Guid.Empty) && x.CompanyId == toCompanyId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability && x.Currency == targetFunctionalCurrency, token)
+                    ?? throw new InvalidOperationException("The linked inter-company supplier AP account must be an active, postable same-company liability.");
+                var receiverExpenseAccount = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == rule.DefaultReceiverApAccountId && x.CompanyId == toCompanyId &&
+                    x.IsActive && x.IsPostable && (x.Type == GlAccountType.Expense || x.Type == GlAccountType.Asset), token)
+                    ?? throw new InvalidOperationException("The receiver's inter-company debit account must be an active, postable same-company expense or asset account.");
 
                 var mirrorLines = invoice.Lines.Select(l => new ApInvoiceLine
                 {
@@ -87,59 +105,45 @@ namespace ApexERP.Application.Services
                     Quantity = l.Quantity,
                     UnitCost = l.UnitPrice,
                     LineSubtotal = l.LineSubtotal,
-                    LineVat = 0, // VAT is not re-charged on inter-company mirror postings
+                    LineVat = 0m,
                     LineTotal = l.LineSubtotal,
-                    GlAccountId = rule.DefaultReceiverApAccountId
+                    GlAccountId = receiverExpenseAccount.Id
                 }).ToList();
 
                 var prefix = $"ICO-{DateTime.UtcNow:yyyy}-";
                 await _db.TryAcquireTransactionLockAsync($"docno:{toCompanyId:N}:{prefix}", token);
-                var count = await _db.ApInvoices.IgnoreQueryFilters().CountAsync(i => i.CompanyId == toCompanyId && i.InvoiceNo.StartsWith(prefix), token);
-
+                var count = await _db.ApInvoices.IgnoreQueryFilters()
+                    .CountAsync(i => i.CompanyId == toCompanyId && i.InvoiceNo.StartsWith(prefix), token);
                 var mirrorInvoice = new ApInvoice
                 {
-                    CompanyId = toCompanyId,
-                    InvoiceNo = $"{prefix}{(count + 1):D5}",
-                    SupplierId = mirrorSupplier.Id,
-                    InvoiceDate = invoice.InvoiceDate,
-                    DueDate = invoice.DueDate,
-                    Currency = invoice.Currency,
-                    ExchangeRate = invoice.ExchangeRate,
-                    Subtotal = invoice.Subtotal,
-                    VatAmount = 0,
-                    Total = invoice.Subtotal,
-                    Outstanding = invoice.Subtotal,
-                    Status = InvoiceStatus.Draft,
-                    IsIntercompanyMirror = true,
-                    Lines = mirrorLines
+                    CompanyId = toCompanyId, InvoiceNo = $"{prefix}{(count + 1):D5}",
+                    SupplierId = mirrorSupplier.Id, InvoiceDate = invoice.InvoiceDate, DueDate = invoice.DueDate,
+                    Currency = invoice.Currency, ExchangeRate = mirrorExchangeRate,
+                    Subtotal = invoice.Subtotal, VatAmount = 0m, Total = invoice.Subtotal,
+                    Outstanding = invoice.Subtotal, Status = InvoiceStatus.Draft,
+                    IsIntercompanyMirror = true, Lines = mirrorLines
                 };
                 _db.ApInvoices.Add(mirrorInvoice);
 
-                // Post the mirror invoice to Company B's GL: Dr expense/clearing, Cr Trade Creditors.
                 var glLines = new List<GlLineRequest>
                 {
-                    new(rule.DefaultReceiverApAccountId, mirrorInvoice.Subtotal, 0, mirrorInvoice.Currency, mirrorInvoice.ExchangeRate, null, "Inter-company mirror expense/clearing"),
-                    new(mirrorSupplier.ApAccountId ?? rule.DefaultReceiverApAccountId, 0, mirrorInvoice.Subtotal, mirrorInvoice.Currency, mirrorInvoice.ExchangeRate, null, $"Inter-company: {mirrorInvoice.InvoiceNo}")
+                    new(receiverExpenseAccount.Id, mirrorInvoice.Subtotal, 0m, mirrorInvoice.Currency,
+                        mirrorExchangeRate, null, "Inter-company mirror expense/clearing"),
+                    new(supplierApAccount.Id, 0m, mirrorInvoice.Subtotal, mirrorInvoice.Currency,
+                        mirrorExchangeRate, null, $"AP: {mirrorInvoice.InvoiceNo}")
                 };
                 var je = await _gl.PostAsync(toCompanyId, invoice.InvoiceDate, JournalSource.AP,
-                    $"Inter-company mirror of {invoice.InvoiceNo}", invoice.InvoiceNo, glLines, token);
+                    $"Inter-company mirror of {invoice.InvoiceNo}", mirrorInvoice.InvoiceNo, glLines, token);
                 mirrorInvoice.JournalEntryId = je.Id;
                 mirrorInvoice.Status = InvoiceStatus.Posted;
 
                 var transaction = new IntercompanyTransaction
                 {
-                    CompanyId = fromCompanyId,
-                    FromCompanyId = fromCompanyId,
-                    ToCompanyId = toCompanyId,
-                    TransactionDate = invoice.InvoiceDate,
-                    Description = $"Mirror of {invoice.InvoiceNo}",
-                    Amount = invoice.Subtotal,
-                    Currency = invoice.Currency,
-                    Status = IntercompanyStatus.Matched,
-                    SourceArInvoiceId = invoice.Id,
-                    SourceJournalEntryId = invoice.JournalEntryId,
-                    MirrorApInvoiceId = mirrorInvoice.Id,
-                    MirrorJournalEntryId = je.Id
+                    CompanyId = fromCompanyId, FromCompanyId = fromCompanyId, ToCompanyId = toCompanyId,
+                    TransactionDate = invoice.InvoiceDate, Description = $"Mirror of {invoice.InvoiceNo}",
+                    Amount = invoice.Subtotal, Currency = invoice.Currency, Status = IntercompanyStatus.Matched,
+                    SourceArInvoiceId = invoice.Id, SourceJournalEntryId = invoice.JournalEntryId,
+                    MirrorApInvoiceId = mirrorInvoice.Id, MirrorJournalEntryId = je.Id
                 };
                 _db.IntercompanyTransactions.Add(transaction);
                 await _db.SaveChangesAsync(token);
@@ -237,19 +241,59 @@ namespace ApexERP.Application.Services
         /// review this before calling ExecuteNettingAsync.</summary>
         public async Task<NettingProposal> ProposeNettingAsync(Guid companyAId, Guid companyBId, CancellationToken ct = default)
         {
+            if (companyAId == Guid.Empty || companyBId == Guid.Empty || companyAId == companyBId)
+                throw new InvalidOperationException("Netting requires two distinct companies.");
             using var crossTenant = _db.CrossTenantScope();   // reads other companies on purpose (row-level security allows it only here)
+            await EnsureSameActiveTenantPairAsync(companyAId, companyBId, ct);
             var open = await _db.IntercompanyTransactions.IgnoreQueryFilters()
                 .Where(t => t.Status == IntercompanyStatus.Matched &&
                             ((t.FromCompanyId == companyAId && t.ToCompanyId == companyBId) ||
                              (t.FromCompanyId == companyBId && t.ToCompanyId == companyAId)))
                 .ToListAsync(ct);
-
+            if (open.Any(t => t.Amount <= 0m || !t.SourceArInvoiceId.HasValue ||
+                !t.SourceJournalEntryId.HasValue || !t.MirrorApInvoiceId.HasValue ||
+                !t.MirrorJournalEntryId.HasValue))
+                throw new InvalidOperationException("Only fully source-linked inter-company transactions with posted source and mirror evidence can be netted.");
+            var sourceInvoiceIds = open.Select(t => t.SourceArInvoiceId!.Value).Distinct().ToArray();
+            var mirrorInvoiceIds = open.Select(t => t.MirrorApInvoiceId!.Value).Distinct().ToArray();
+            if (sourceInvoiceIds.Length != open.Count || mirrorInvoiceIds.Length != open.Count)
+                throw new InvalidOperationException("An invoice can participate in only one matched inter-company netting item.");
+            var sourceEvidence = await _db.ArInvoices.IgnoreQueryFilters().Where(x =>
+                sourceInvoiceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id,
+                    x => new { x.CompanyId, x.JournalEntryId, x.Status }, ct);
+            var mirrorEvidence = await _db.ApInvoices.IgnoreQueryFilters().Where(x =>
+                mirrorInvoiceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id,
+                    x => new { x.CompanyId, x.JournalEntryId, x.Status }, ct);
+            if (sourceEvidence.Count != open.Count || mirrorEvidence.Count != open.Count)
+                throw new InvalidOperationException("An inter-company source or mirror invoice is missing from the matched population.");
+            foreach (var transaction in open)
+            {
+                var source = sourceEvidence[transaction.SourceArInvoiceId!.Value];
+                var mirror = mirrorEvidence[transaction.MirrorApInvoiceId!.Value];
+                if (source.CompanyId != transaction.FromCompanyId || source.Status != InvoiceStatus.Posted ||
+                    source.JournalEntryId != transaction.SourceJournalEntryId ||
+                    mirror.CompanyId != transaction.ToCompanyId || mirror.Status != InvoiceStatus.Posted ||
+                    mirror.JournalEntryId != transaction.MirrorJournalEntryId)
+                    throw new InvalidOperationException("Inter-company netting source and mirror invoices must remain posted and retain their exact linked journal identities.");
+            }
+            var journalIds = open.SelectMany(t => new[] { t.SourceJournalEntryId!.Value, t.MirrorJournalEntryId!.Value }).Distinct().ToArray();
+            var postedJournalCount = await _db.JournalEntries.IgnoreQueryFilters().CountAsync(x =>
+                journalIds.Contains(x.Id) && x.Status == JournalStatus.Posted, ct);
+            if (postedJournalCount != journalIds.Length)
+                throw new InvalidOperationException("Both source and mirror journals must remain posted before inter-company netting.");
+            var currencies = open.Select(t => (t.Currency ?? string.Empty).Trim().ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (currencies.Length > 1)
+                throw new InvalidOperationException("Inter-company netting cannot aggregate different transaction currencies; settle each currency separately.");
+            var currency = currencies.SingleOrDefault() ?? string.Empty;
+            if (currency.Length > 0 && (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z')))
+                throw new InvalidOperationException("Inter-company netting contains an invalid transaction currency.");
             var aToB = open.Where(t => t.FromCompanyId == companyAId).Sum(t => t.Amount);
             var bToA = open.Where(t => t.FromCompanyId == companyBId).Sum(t => t.Amount);
             var net = Math.Abs(aToB - bToA);
-            var payer = aToB > bToA ? companyBId : companyAId; // whoever owes more, pays the net
-
-            return new NettingProposal(companyAId, companyBId, aToB, bToA, net, payer, open.Select(t => t.Id).ToList());
+            var payer = aToB > bToA ? companyBId : companyAId;
+            return new NettingProposal(companyAId, companyBId, aToB, bToA, net, payer,
+                open.Select(t => t.Id).ToList(), currency);
         }
 
         /// <summary>Posts a single settlement journal in each entity for the net amount, atomically,
@@ -257,66 +301,122 @@ namespace ApexERP.Application.Services
         /// control account (clearing the payable), Cr the bank/clearing account (cash out). In the
         /// payee entity: Dr the bank/clearing account (cash in), Cr the inter-company control
         /// account (clearing the receivable).</summary>
-        public async Task<NettingBatch> ExecuteNettingAsync(Guid companyAId, Guid companyBId, DateTime settlementDate,
+        public Task<NettingBatch> ExecuteNettingAsync(Guid companyAId, Guid companyBId, DateTime settlementDate,
             Guid companyABankAccountId, Guid companyBBankAccountId, CancellationToken ct = default)
         {
-            using var crossTenant = _db.CrossTenantScope();   // reads other companies on purpose (row-level security allows it only here)
-            var proposal = await ProposeNettingAsync(companyAId, companyBId, ct);
-            if (proposal.NetAmount <= 0) throw new InvalidOperationException("No open inter-company balance to net between these entities.");
+            if (companyAId == Guid.Empty || companyBId == Guid.Empty || companyAId == companyBId ||
+                settlementDate == default || companyABankAccountId == Guid.Empty || companyBBankAccountId == Guid.Empty)
+                throw new InvalidOperationException("Two distinct companies, a settlement date and both bank accounts are required.");
 
-            var payerCompanyId = proposal.PayerCompanyId;
-            var payeeCompanyId = payerCompanyId == companyAId ? companyBId : companyAId;
-            var payerBankAccountId = payerCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
-            var payeeBankAccountId = payeeCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
-
-            // The inter-company control account on each side comes from whichever rule governs that
-            // direction; rules are configured both ways when mirror-posting is bidirectional.
-            var payerRule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(r => r.CompanyId == payerCompanyId && r.IsActive, ct)
-                ?? throw new InvalidOperationException($"No inter-company rule configured for company {payerCompanyId}.");
-            var payeeRule = await _db.InterCompanyRules.IgnoreQueryFilters()
-                .FirstOrDefaultAsync(r => r.CompanyId == payeeCompanyId && r.IsActive, ct)
-                ?? throw new InvalidOperationException($"No inter-company rule configured for company {payeeCompanyId}.");
-
-            var payerJe = await _gl.PostAsync(payerCompanyId, settlementDate, JournalSource.AP,
-                $"Inter-company netting settlement (payer)", $"NET-{settlementDate:yyyyMMdd}",
-                new[]
-                {
-                    new GlLineRequest(payerRule.DefaultReceiverApAccountId, proposal.NetAmount, 0, "USD", 1m, null, "Clear inter-company payable"),
-                    new GlLineRequest(payerBankAccountId, 0, proposal.NetAmount, "USD", 1m, null, "Cash paid in settlement")
-                }, ct);
-
-            var payeeJe = await _gl.PostAsync(payeeCompanyId, settlementDate, JournalSource.AR,
-                $"Inter-company netting settlement (payee)", $"NET-{settlementDate:yyyyMMdd}",
-                new[]
-                {
-                    new GlLineRequest(payeeBankAccountId, proposal.NetAmount, 0, "USD", 1m, null, "Cash received in settlement"),
-                    new GlLineRequest(payeeRule.DefaultSenderArAccountId, 0, proposal.NetAmount, "USD", 1m, null, "Clear inter-company receivable")
-                }, ct);
-
-            var batch = new NettingBatch
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyAId,
-                CompanyAId = companyAId,
-                CompanyBId = companyBId,
-                BatchDate = settlementDate,
-                NetAmount = proposal.NetAmount,
-                PayerCompanyId = payerCompanyId,
-                SettlementJournalEntryIdPayer = payerJe.Id,
-                SettlementJournalEntryIdPayee = payeeJe.Id
-            };
-            _db.NettingBatches.Add(batch);
+                using var crossTenant = _db.CrossTenantScope();
+                var companyIds = new[] { companyAId, companyBId }.OrderBy(x => x).ToArray();
+                // Deterministic lock ordering prevents reciprocal A-to-B / B-to-A netting deadlocks.
+                foreach (var companyId in companyIds)
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"intercompany-netting:{companyIds[0]:N}:{companyIds[1]:N}", token);
 
-            var transactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
-                .Where(t => proposal.TransactionIds.Contains(t.Id)).ToListAsync(ct);
-            foreach (var t in transactions)
-            {
-                t.Status = IntercompanyStatus.Settled;
-                t.NettingBatchId = batch.Id;
-            }
+                var proposal = await ProposeNettingAsync(companyAId, companyBId, token);
+                if (proposal.NetAmount <= 0m || string.IsNullOrWhiteSpace(proposal.Currency))
+                    throw new InvalidOperationException("No open inter-company balance to net between these entities.");
+                var companies = await _db.Companies.IgnoreQueryFilters().Where(x =>
+                    x.Id == companyAId || x.Id == companyBId).ToDictionaryAsync(x => x.Id, token);
+                if (companies.Count != 2)
+                    throw new InvalidOperationException("Both inter-company entities must exist and be accessible.");
+                var currencyA = companies[companyAId].FunctionalCurrency.Trim().ToUpperInvariant();
+                var currencyB = companies[companyBId].FunctionalCurrency.Trim().ToUpperInvariant();
+                if (!string.Equals(currencyA, currencyB, StringComparison.Ordinal) ||
+                    !string.Equals(currencyA, proposal.Currency, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Netting currently requires both entities and all included inter-company transactions to use the same functional currency. Cross-currency netting requires an approved settlement FX workflow.");
 
-            await _db.SaveChangesAsync(ct);
-            return batch;
+                var payerCompanyId = proposal.PayerCompanyId;
+                var payeeCompanyId = payerCompanyId == companyAId ? companyBId : companyAId;
+                var payerBankAccountId = payerCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
+                var payeeBankAccountId = payeeCompanyId == companyAId ? companyABankAccountId : companyBBankAccountId;
+
+                // The payer's AP control comes from the rule where the payee is sender and
+                // payer is receiver; the payee's AR control comes from the reverse direction.
+                var payeeReceivableRule = await _db.InterCompanyRules.IgnoreQueryFilters()
+                    .FirstOrDefaultAsync(r => r.CompanyId == payeeCompanyId &&
+                        r.FromCompanyId == payeeCompanyId && r.ToCompanyId == payerCompanyId && r.IsActive, token)
+                    ?? throw new InvalidOperationException($"No active inter-company rule configured for {payeeCompanyId} -> {payerCompanyId}.");
+                var payerReciprocalRuleExists = await _db.InterCompanyRules.IgnoreQueryFilters().AnyAsync(r =>
+                    r.CompanyId == payerCompanyId && r.FromCompanyId == payerCompanyId &&
+                    r.ToCompanyId == payeeCompanyId && r.IsActive, token);
+                if (!payerReciprocalRuleExists)
+                    throw new InvalidOperationException($"No active inter-company rule configured for {payerCompanyId} -> {payeeCompanyId}.");
+
+                var payerBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == payerBankAccountId && x.CompanyId == payerCompanyId && x.IsActive && x.IsPostable &&
+                    x.Type == GlAccountType.Asset && x.IsBankAccount && x.Currency == proposal.Currency, token)
+                    ?? throw new InvalidOperationException("The payer settlement account must be an active, postable bank asset in the payer company.");
+                var payeeBank = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == payeeBankAccountId && x.CompanyId == payeeCompanyId && x.IsActive && x.IsPostable &&
+                    x.Type == GlAccountType.Asset && x.IsBankAccount && x.Currency == proposal.Currency, token)
+                    ?? throw new InvalidOperationException("The payee settlement account must be an active, postable bank asset in the payee company.");
+                var payerSupplier = await _db.Suppliers.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.CompanyId == payerCompanyId && x.LinkedCompanyId == payeeCompanyId, token)
+                    ?? throw new InvalidOperationException("The payer company must have a linked supplier record for the payee before netting.");
+                if (!payerSupplier.ApAccountId.HasValue)
+                    throw new InvalidOperationException("The payer's linked supplier must have an explicit AP control account before netting.");
+                var payerControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == (payerSupplier.ApAccountId ?? Guid.Empty) && x.CompanyId == payerCompanyId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Liability && x.Currency == proposal.Currency, token)
+                    ?? throw new InvalidOperationException("The payer linked-supplier AP control must be an active, postable same-company liability account.");
+                var payeeControl = await _db.GlAccounts.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == payeeReceivableRule.DefaultSenderArAccountId && x.CompanyId == payeeCompanyId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset && x.Currency == proposal.Currency, token)
+                    ?? throw new InvalidOperationException("The payee inter-company AR control must be an active, postable same-company asset account.");
+
+                var payerJe = await _gl.PostAsync(payerCompanyId, settlementDate, JournalSource.AP,
+                    "Inter-company netting settlement (payer)", $"NET-{settlementDate:yyyyMMdd}",
+                    new[]
+                    {
+                        new GlLineRequest(payerControl.Id, proposal.NetAmount, 0m, proposal.Currency, 1m, null, "Clear inter-company payable"),
+                        new GlLineRequest(payerBank.Id, 0m, proposal.NetAmount, proposal.Currency, 1m, null, "Cash paid in settlement")
+                    }, token);
+
+                var payeeJe = await _gl.PostAsync(payeeCompanyId, settlementDate, JournalSource.AR,
+                    "Inter-company netting settlement (payee)", $"NET-{settlementDate:yyyyMMdd}",
+                    new[]
+                    {
+                        new GlLineRequest(payeeBank.Id, proposal.NetAmount, 0m, proposal.Currency, 1m, null, "Cash received in settlement"),
+                        new GlLineRequest(payeeControl.Id, 0m, proposal.NetAmount, proposal.Currency, 1m, null, "Clear inter-company receivable")
+                    }, token);
+
+                var batch = new NettingBatch
+                {
+                    CompanyId = companyAId, CompanyAId = companyAId, CompanyBId = companyBId,
+                    BatchDate = settlementDate, NetAmount = proposal.NetAmount, PayerCompanyId = payerCompanyId,
+                    SettlementJournalEntryIdPayer = payerJe.Id, SettlementJournalEntryIdPayee = payeeJe.Id
+                };
+                _db.NettingBatches.Add(batch);
+                var transactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+                    .Where(t => proposal.TransactionIds.Contains(t.Id) && t.Status == IntercompanyStatus.Matched)
+                    .ToListAsync(token);
+                if (transactions.Count != proposal.TransactionIds.Count)
+                    throw new InvalidOperationException("The open inter-company population changed during netting; retry from a fresh proposal.");
+                foreach (var transaction in transactions)
+                {
+                    transaction.Status = IntercompanyStatus.Settled;
+                    transaction.NettingBatchId = batch.Id;
+                }
+                await _db.SaveChangesAsync(token);
+                return batch;
+            }, ct);
         }
+        private async Task EnsureSameActiveTenantPairAsync(Guid companyAId, Guid companyBId, CancellationToken ct)
+        {
+            var companies = await _db.Companies.IgnoreQueryFilters().Where(c =>
+                c.Id == companyAId || c.Id == companyBId)
+                .Select(c => new { c.Id, c.TenantId, c.IsActive, TenantActive = c.Tenant != null && c.Tenant.IsActive })
+                .ToListAsync(ct);
+            if (companies.Count != 2 || companies.Any(c => !c.IsActive || !c.TenantActive || !c.TenantId.HasValue) ||
+                companies.Select(c => c.TenantId).Distinct().Count() != 1)
+                throw new InvalidOperationException("Inter-company operations require two active legal entities belonging to the same active customer organisation.");
+        }
+
     }
 }

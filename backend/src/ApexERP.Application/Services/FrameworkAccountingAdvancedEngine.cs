@@ -1854,6 +1854,24 @@ public static class FrameworkAccountingAdvancedEngine
         RequireLine(statementCode, "CASH_PAYMENTS", x.CashPayments);
         RequireLine(statementCode, "NET_CASH_MOVEMENT", x.CashReceipts - x.CashPayments);
         RequireLine(statementCode, "CLOSING_CASH_BALANCE", x.ClosingCash);
+
+        // Cash Basis IPSAS requires gross receipts and payments with appropriate
+        // operational sub-classifications. Aggregate totals alone can conceal netting.
+        var receiptSubclasses = lines.Where(line => line.StatementCode == statementCode &&
+            line.LineCode.StartsWith("RECEIPT_", StringComparison.Ordinal)).ToArray();
+        var paymentSubclasses = lines.Where(line => line.StatementCode == statementCode &&
+            line.LineCode.StartsWith("PAYMENT_", StringComparison.Ordinal)).ToArray();
+        if (receiptSubclasses.Length == 0 || receiptSubclasses.Any(line =>
+                line.LineCode.Length <= "RECEIPT_".Length || line.Amount < 0m) ||
+            Math.Round(receiptSubclasses.Sum(line => line.Amount), 2, MidpointRounding.AwayFromZero) !=
+                Math.Round(x.CashReceipts, 2, MidpointRounding.AwayFromZero))
+            exceptions.Add("Gross cash receipt subclasses (RECEIPT_*) must be separately classified and reconcile to total cash receipts.");
+        if (paymentSubclasses.Length == 0 || paymentSubclasses.Any(line =>
+                line.LineCode.Length <= "PAYMENT_".Length || line.Amount < 0m) ||
+            Math.Round(paymentSubclasses.Sum(line => line.Amount), 2, MidpointRounding.AwayFromZero) !=
+                Math.Round(x.CashPayments, 2, MidpointRounding.AwayFromZero))
+            exceptions.Add("Gross cash payment subclasses (PAYMENT_*) must be separately classified and reconcile to total cash payments.");
+
         var comparativeLines = x.ComparativeLines ?? Array.Empty<ComparativeStatementLineInput>();
         if (x.ComparativePeriodStart.Date != x.PeriodStart.Date.AddYears(-1) ||
             x.ComparativePeriodEnd.Date != x.PeriodEnd.Date.AddYears(-1) ||
@@ -1885,6 +1903,20 @@ public static class FrameworkAccountingAdvancedEngine
             Math.Round(comparativeReceipts.Value - comparativePayments.Value, 2, MidpointRounding.AwayFromZero) !=
                 Math.Round(comparativeMovement.Value, 2, MidpointRounding.AwayFromZero))
             exceptions.Add("Comparative cash receipts and payments do not reconcile to the comparative opening and closing cash balances.");
+        var comparativeReceiptSubclasses = comparativeLines.Where(line =>
+            line.StatementCode == statementCode && line.LineCode.StartsWith("RECEIPT_", StringComparison.Ordinal)).ToArray();
+        var comparativePaymentSubclasses = comparativeLines.Where(line =>
+            line.StatementCode == statementCode && line.LineCode.StartsWith("PAYMENT_", StringComparison.Ordinal)).ToArray();
+        if (!comparativeReceipts.HasValue || comparativeReceiptSubclasses.Length == 0 ||
+            comparativeReceiptSubclasses.Any(line => line.LineCode.Length <= "RECEIPT_".Length || line.Amount < 0m) ||
+            Math.Round(comparativeReceiptSubclasses.Sum(line => line.Amount), 2, MidpointRounding.AwayFromZero) !=
+                Math.Round(comparativeReceipts.Value, 2, MidpointRounding.AwayFromZero))
+            exceptions.Add("Comparative gross cash receipt subclasses must reconcile to comparative total cash receipts.");
+        if (!comparativePayments.HasValue || comparativePaymentSubclasses.Length == 0 ||
+            comparativePaymentSubclasses.Any(line => line.LineCode.Length <= "PAYMENT_".Length || line.Amount < 0m) ||
+            Math.Round(comparativePaymentSubclasses.Sum(line => line.Amount), 2, MidpointRounding.AwayFromZero) !=
+                Math.Round(comparativePayments.Value, 2, MidpointRounding.AwayFromZero))
+            exceptions.Add("Comparative gross cash payment subclasses must reconcile to comparative total cash payments.");
 
         var thirdParty = x.ThirdPartyPayments ?? Array.Empty<IpsasCashBasisThirdPartyPaymentLine>();
         if (!x.ThirdPartyPaymentDisclosureComplete ||

@@ -9,15 +9,42 @@ namespace ApexERP.Tests;
 public sealed class PayrollStatutoryReconciliationIntegrationTests
 {
     [PostgresFact]
+    public async Task Currency_configuration_guard_detects_draft_payroll_source_before_any_gl_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Draft payroll currency guard company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.PayrollRuns.Add(new PayrollRun
+            {
+                CompanyId = companyId, PeriodMonth = 3, PeriodYear = 2026,
+                Currency = "USD", Status = PayrollRunStatus.Draft
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var verify = db.NewContext(companyId);
+        Assert.True(await CompanyAccountingConfigurationGuard.HasCurrencySensitiveActivityAsync(
+            verify, companyId));
+        Assert.Empty(await verify.JournalEntries.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Payroll_posting_preserves_department_fund_and_cost_centre_dimensions()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
-        var payrollRunId = Guid.NewGuid();
         var employeeOneId = Guid.NewGuid();
         var employeeTwoId = Guid.NewGuid();
+        var departmentOneId = Guid.NewGuid();
+        var departmentTwoId = Guid.NewGuid();
         var fundOneId = Guid.NewGuid();
         var fundTwoId = Guid.NewGuid();
         var costOneId = Guid.NewGuid();
@@ -51,14 +78,18 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 StartDate = new DateTime(2026, 4, 1), EndDate = new DateTime(2026, 4, 30)
             });
             seed.Employees.AddRange(
-                new Employee { Id = employeeOneId, CompanyId = companyId, EmployeeNo = "PAY-DIM-01", FirstName = "One", LastName = "Employee", StartDate = new DateTime(2025, 1, 1), BasicSalary = 1000m, Currency = "USD", IsActive = true },
-                new Employee { Id = employeeTwoId, CompanyId = companyId, EmployeeNo = "PAY-DIM-02", FirstName = "Two", LastName = "Employee", StartDate = new DateTime(2025, 1, 1), BasicSalary = 500m, Currency = "USD", IsActive = true });
+                new Employee { Id = employeeOneId, CompanyId = companyId, EmployeeNo = "PAY-DIM-01", FirstName = "One", LastName = "Employee", DepartmentId = departmentOneId, StartDate = new DateTime(2025, 1, 1), BasicSalary = 1000m, Currency = "USD", IsActive = true },
+                new Employee { Id = employeeTwoId, CompanyId = companyId, EmployeeNo = "PAY-DIM-02", FirstName = "Two", LastName = "Employee", DepartmentId = departmentTwoId, StartDate = new DateTime(2025, 1, 1), BasicSalary = 500m, Currency = "USD", IsActive = true });
             seed.FundCentres.AddRange(
                 new FundCentre { Id = fundOneId, CompanyId = companyId, Code = "VOTE-01", Name = "Vote one", Level = FundCentreLevel.Vote, FinancialYear = 2026, AppropriationAmount = 10000m },
                 new FundCentre { Id = fundTwoId, CompanyId = companyId, Code = "VOTE-02", Name = "Vote two", Level = FundCentreLevel.Vote, FinancialYear = 2026, AppropriationAmount = 10000m });
             seed.CostCentres.AddRange(
                 new CostCentre { Id = costOneId, CompanyId = companyId, Code = "CC-01", Name = "Department one", IsActive = true },
                 new CostCentre { Id = costTwoId, CompanyId = companyId, Code = "CC-02", Name = "Department two", IsActive = true });
+            seed.Departments.AddRange(
+                new Department { Id = departmentOneId, CompanyId = companyId, Name = "Department one", IsActive = true, CostCentreId = costOneId, FundCentreId = fundOneId },
+                new Department { Id = departmentTwoId, CompanyId = companyId, Name = "Department two", IsActive = true, CostCentreId = costTwoId, FundCentreId = fundTwoId });
+            AddPayrollStatutoryConfiguration(seed, companyId);
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = salaryId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
                 new GlAccount { Id = employerNssaId, CompanyId = companyId, Code = "5010", Name = "Employer NSSA", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
@@ -66,16 +97,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 new GlAccount { Id = nssaId, CompanyId = companyId, Code = "2110", Name = "NSSA", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
                 new GlAccount { Id = aidsId, CompanyId = companyId, Code = "2120", Name = "AIDS levy", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
                 new GlAccount { Id = netPayId, CompanyId = companyId, Code = "2130", Name = "Net pay", Type = GlAccountType.Liability, Currency = "USD", IsActive = true });
-            seed.PayrollRuns.Add(new PayrollRun
-            {
-                Id = payrollRunId, CompanyId = companyId, PeriodMonth = 3, PeriodYear = 2026,
-                Currency = "USD", Status = PayrollRunStatus.Draft,
-                Lines = new List<PayrollLine>
-                {
-                    new() { EmployeeId = employeeOneId, BasicPay = 1000m, GrossPay = 1000m, Paye = 100m, NssaEmployee = 45m, NssaEmployer = 45m, AidsLevy = 3m, NetPay = 852m, CostCentreId = costOneId, FundCentreId = fundOneId },
-                    new() { EmployeeId = employeeTwoId, BasicPay = 500m, GrossPay = 500m, Paye = 50m, NssaEmployee = 22.5m, NssaEmployer = 22.5m, AidsLevy = 1.5m, NetPay = 426m, CostCentreId = costTwoId, FundCentreId = fundTwoId }
-                }
-            });
+
             await seed.SaveChangesAsync();
         }
 
@@ -83,6 +105,22 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var audit = new AuditService(ctx);
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var payroll = new PayrollService(ctx, gl);
+        var draft = await payroll.RunAsync(companyId, 3, 2026);
+        var payrollRunId = draft.Run.Id;
+
+        // Change a statutory input after draft calculation. Posting must fail until the
+        // draft is recalculated, then preserve the original employee department dimensions.
+        var employeeRate = await ctx.StatutoryRates.SingleAsync(x =>
+            x.CompanyId == companyId && x.Code == "NSSA_EMPLOYEE" && x.Currency == "USD");
+        employeeRate.RatePct = 5m;
+        await ctx.SaveChangesAsync();
+        var staleDraftError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.ApproveAndPostAsync(companyId, payrollRunId, Guid.NewGuid(),
+                salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId));
+        Assert.Contains("changed after this draft was calculated", staleDraftError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await ctx.JournalEntries.Where(x => x.CompanyId == companyId).ToListAsync());
+
+        await payroll.RecalculateDraftAsync(companyId, payrollRunId, null, Guid.NewGuid());
         var posted = await payroll.ApproveAndPostAsync(companyId, payrollRunId, Guid.NewGuid(),
             salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId);
 
@@ -93,6 +131,99 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Contains(salaries, x => x.FundCentreId == fundOneId && x.CostCentreId == costOneId && x.BaseDebit == 1000m);
         Assert.Contains(salaries, x => x.FundCentreId == fundTwoId && x.CostCentreId == costTwoId && x.BaseDebit == 500m);
         Assert.All(journal.Lines, line => Assert.True(line.FundCentreId.HasValue));
+    }
+
+    [PostgresFact]
+    public async Task Concurrent_payroll_approval_posts_exactly_one_gl_journal_and_one_payroll_transition()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var salaryId = Guid.NewGuid();
+        var employerNssaId = Guid.NewGuid();
+        var payeId = Guid.NewGuid();
+        var nssaId = Guid.NewGuid();
+        var aidsId = Guid.NewGuid();
+        var netPayId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Payroll tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Concurrent payroll posting company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 3,
+                StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "PAY-CONCURRENT-01",
+                FirstName = "Concurrent", LastName = "Payroll", StartDate = new DateTime(2025, 1, 1),
+                BasicSalary = 1000m, Currency = "USD", IsActive = true
+            });
+            AddPayrollStatutoryConfiguration(seed, companyId);
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = salaryId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = employerNssaId, CompanyId = companyId, Code = "5010", Name = "Employer NSSA", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = payeId, CompanyId = companyId, Code = "2100", Name = "PAYE", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = nssaId, CompanyId = companyId, Code = "2110", Name = "NSSA", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = aidsId, CompanyId = companyId, Code = "2120", Name = "AIDS levy", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = netPayId, CompanyId = companyId, Code = "2130", Name = "Net pay", Type = GlAccountType.Liability, Currency = "USD", IsActive = true });
+
+            await seed.SaveChangesAsync();
+        }
+
+        Guid payrollRunId;
+        await using (var runContext = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var runPayroll = new PayrollService(runContext,
+                new GlPostingService(runContext, new AuditService(runContext), new JournalControlOptions()));
+            payrollRunId = (await runPayroll.RunAsync(companyId, 3, 2026)).Run.Id;
+        }
+
+        async Task<(bool Succeeded, string? Error, Guid ActorId)> ApproveAsync()
+        {
+            var actorId = Guid.NewGuid();
+            await using var context = db.NewContext(companyId, tenantId: tenantId);
+            var payroll = new PayrollService(context,
+                new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+            try
+            {
+                await payroll.ApproveAndPostAsync(companyId, payrollRunId, actorId,
+                    salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId);
+                return (true, null, actorId);
+            }
+            catch (InvalidOperationException exception)
+            {
+                return (false, exception.Message, actorId);
+            }
+        }
+
+        var results = await Task.WhenAll(ApproveAsync(), ApproveAsync());
+        Assert.True(results.Count(x => x.Succeeded) == 1,
+            "Exactly one concurrent approval must post. Outcomes: " +
+            string.Join(" | ", results.Select(x => x.Succeeded ? "posted" : x.Error)));
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        var postedRun = await verify.PayrollRuns.SingleAsync(x => x.Id == payrollRunId);
+        Assert.Equal(PayrollRunStatus.Posted, postedRun.Status);
+        Assert.NotNull(postedRun.JournalEntryId);
+        var postedJournal = await verify.JournalEntries.SingleAsync(x =>
+            x.CompanyId == companyId && x.Source == JournalSource.Payroll &&
+            x.Reference == "PAYROLL-202603-USD");
+        Assert.Equal(postedRun.ApprovedBy, postedJournal.CreatedBy);
+        var postingAudit = await verify.AuditLogs.SingleAsync(x =>
+            x.CompanyId == companyId && x.EntityType == nameof(JournalEntry) &&
+            x.EntityId == postedJournal.Id && x.Action == "Journal.Posted");
+        Assert.Equal(postedRun.ApprovedBy, postingAudit.UserId);
+        Assert.Contains(results.Where(x => x.Succeeded), x => x.ActorId == postedRun.ApprovedBy);
     }
 
     [PostgresFact]
@@ -454,6 +585,143 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Contains("statutory", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
+    [PostgresFact]
+    public async Task Payroll_calculation_fails_closed_when_approved_statutory_rate_ranges_overlap()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Payroll test tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Overlapping statutory rate company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.Employees.Add(new Employee
+            {
+                CompanyId = companyId, EmployeeNo = "PAY-OVERLAP-01",
+                FirstName = "Rate", LastName = "Overlap",
+                StartDate = new DateTime(2025, 1, 1), BasicSalary = 1000m,
+                Currency = "USD", IsActive = true
+            });
+            AddPayrollStatutoryConfiguration(seed, companyId);
+            seed.StatutoryRates.Add(new StatutoryRate
+            {
+                CompanyId = companyId, Code = "NSSA_EMPLOYEE", RatePct = 5m,
+                Ceiling = 1000m, Currency = "USD", EffectiveFrom = new DateTime(2026, 2, 1),
+                CreatedBy = Guid.NewGuid(), ApprovedBy = Guid.NewGuid()
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: companyId);
+        var payroll = new PayrollService(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.RunAsync(companyId, 3, 2026));
+
+        Assert.Contains("multiple approved USD statutory rates overlap", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await context.PayrollRuns.Where(x => x.CompanyId == companyId).ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task PAYE_calculation_fails_closed_when_multiple_effective_schedules_overlap()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Overlapping PAYE schedule company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.PayeTaxBands.AddRange(
+                new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = "USD", LowerBound = 0m, UpperBound = null,
+                    Rate = 0.10m, Deduct = 0m, EffectiveFrom = new DateTime(2026, 1, 1)
+                },
+                new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = "USD", LowerBound = 0m, UpperBound = null,
+                    Rate = 0.12m, Deduct = 0m, EffectiveFrom = new DateTime(2026, 2, 1)
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var payroll = new PayrollService(context, null!);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.CalculatePayeAsync(companyId, 1000m, new DateTime(2026, 3, 31), "USD"));
+        Assert.Contains("Multiple approved PAYE band schedules overlap", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task PAYE_calculation_rejects_a_gross_amount_that_falls_between_tax_brackets()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "PAYE bracket gap company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.PayeTaxBands.AddRange(
+                new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = "USD", LowerBound = 0m, UpperBound = 100m,
+                    Rate = 0.10m, Deduct = 0m, EffectiveFrom = new DateTime(2026, 1, 1)
+                },
+                new PayeTaxBand
+                {
+                    CompanyId = companyId, Currency = "USD", LowerBound = 100.02m, UpperBound = null,
+                    Rate = 0.20m, Deduct = 10m, EffectiveFrom = new DateTime(2026, 1, 1)
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var payroll = new PayrollService(context, null!);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.CalculatePayeAsync(companyId, 100.01m, new DateTime(2026, 3, 31), "USD"));
+        Assert.Contains("no bracket covering gross pay", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void AddPayrollStatutoryConfiguration(
+        ApexERP.Infrastructure.Data.ApexErpDbContext context, Guid companyId)
+    {
+        var sourceId = Guid.NewGuid();
+        context.PayeTaxBands.Add(new PayeTaxBand
+        {
+            CompanyId = companyId, LowerBound = 0m, UpperBound = null,
+            Rate = 0.10m, Deduct = 0m, Currency = "USD",
+            EffectiveFrom = new DateTime(2026, 1, 1)
+        });
+        context.StatutoryRates.AddRange(
+            new StatutoryRate
+            {
+                CompanyId = companyId, Code = "NSSA_EMPLOYEE", RatePct = 4.5m,
+                Ceiling = 1000m, Currency = "USD", EffectiveFrom = new DateTime(2026, 1, 1),
+                CreatedBy = sourceId, ApprovedBy = Guid.NewGuid()
+            },
+            new StatutoryRate
+            {
+                CompanyId = companyId, Code = "NSSA_EMPLOYER", RatePct = 4.5m,
+                Ceiling = 1000m, Currency = "USD", EffectiveFrom = new DateTime(2026, 1, 1),
+                CreatedBy = sourceId, ApprovedBy = Guid.NewGuid()
+            },
+            new StatutoryRate
+            {
+                CompanyId = companyId, Code = "AIDS_LEVY", RatePct = 3m,
+                Currency = "USD", EffectiveFrom = new DateTime(2026, 1, 1),
+                CreatedBy = sourceId, ApprovedBy = Guid.NewGuid()
+            });
+    }
+
     private static async Task AddAcceptedFilingEvidenceAsync(
         ApexERP.Infrastructure.Data.ApexErpDbContext context, Guid companyId, Guid payrollRunId,
         int year, int month, decimal gross, decimal paye, decimal nssaEmployee,
@@ -511,6 +779,32 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
                 });
         }
         await context.SaveChangesAsync();
+    }
+
+    [PostgresFact]
+    public async Task Payroll_currency_defaults_to_company_functional_currency_not_usd()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = companyId, Name = "Payroll test tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Functional-currency payroll default company",
+                BaseCurrency = "USD", FunctionalCurrency = "ZWG", IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: companyId);
+        var payroll = new PayrollService(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            payroll.RunAsync(companyId, 3, 2026));
+
+        Assert.Contains("ZWG", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(await context.PayrollRuns.Where(x => x.CompanyId == companyId).ToListAsync());
     }
 
 }

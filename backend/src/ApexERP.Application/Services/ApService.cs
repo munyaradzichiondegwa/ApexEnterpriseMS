@@ -24,10 +24,25 @@ namespace ApexERP.Application.Services
             _publicSector = publicSector;
         }
 
-        public async Task<ApInvoice> CreateInvoiceAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
+        public Task<ApInvoice> CreateInvoiceAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
             string currency, decimal exchangeRate, IEnumerable<ApInvoiceLineRequest> lineRequests,
             Guid? fundCentreId = null, Guid? grantId = null, Guid? commitmentId = null, CancellationToken ct = default,
             string? supplierInvoiceNo = null, Guid? purchaseOrderId = null)
+        {
+            // Hold the shared accounting-configuration lock before reading any source document.
+            // Currency/fiscal-year changes use this same lock and recheck the full source inventory.
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await CreateInvoiceCoreAsync(companyId, supplierId, invoiceDate, currency, exchangeRate,
+                    lineRequests, fundCentreId, grantId, commitmentId, token, supplierInvoiceNo, purchaseOrderId);
+            }, ct);
+        }
+
+        private async Task<ApInvoice> CreateInvoiceCoreAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
+            string currency, decimal exchangeRate, IEnumerable<ApInvoiceLineRequest> lineRequests,
+            Guid? fundCentreId, Guid? grantId, Guid? commitmentId, CancellationToken ct,
+            string? supplierInvoiceNo, Guid? purchaseOrderId) 
         {
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
@@ -116,14 +131,12 @@ namespace ApexERP.Application.Services
                 (line.GlAccountId == Guid.Empty)))
                 throw new InvalidOperationException("AP invoice lines require a description, positive quantity, non-negative unit cost and valid account references.");
 
+            string? normalizedSupplierInvoiceNo = null;
             if (!string.IsNullOrWhiteSpace(supplierInvoiceNo))
             {
-                // Duplicate control (spec 16): same supplier + same invoice number (ignoring case/punctuation/leading zeros), or same amount and date.
-                var existing = await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.SupplierId == supplierId && i.Status != InvoiceStatus.Cancelled).ToListAsync(ct);
-                var normalised = ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(supplierInvoiceNo);
-                var clash = existing.FirstOrDefault(i => ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(i.SupplierInvoiceNo) == normalised);
-                if (clash != null)
-                    throw new InvalidOperationException($"Supplier invoice {supplierInvoiceNo} has already been captured as {clash.InvoiceNo}.");
+                normalizedSupplierInvoiceNo = ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(supplierInvoiceNo);
+                if (string.IsNullOrWhiteSpace(normalizedSupplierInvoiceNo))
+                    throw new InvalidOperationException("The supplier invoice number must contain at least one letter or digit.");
             }
 
             var taxCodeIds = requestedLines.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
@@ -164,9 +177,9 @@ namespace ApexERP.Application.Services
                 else if (purchaseOrderLineId.HasValue)
                     throw new InvalidOperationException("A purchase-order line reference requires a linked purchase order.");
 
-                var lineSubtotal = Math.Round(lr.Quantity * lr.UnitCost, 6);
+                var lineSubtotal = JournalValidator.Round(lr.Quantity * lr.UnitCost);
                 var rate = lr.TaxCodeId.HasValue && taxCodes.TryGetValue(lr.TaxCodeId.Value, out var tc) ? tc.Rate : 0m;
-                var lineVat = Math.Round(lineSubtotal * rate, 6);
+                var lineVat = JournalValidator.Round(lineSubtotal * rate);
                 subtotal += lineSubtotal;
                 vatTotal += lineVat;
 
@@ -187,14 +200,13 @@ namespace ApexERP.Application.Services
             }
 
             // WHT is applied on the VAT-exclusive amount for qualifying suppliers per ZIMRA rules.
-            var whtAmount = supplier.WhtApplicable ? Math.Round(subtotal * supplier.WhtRate, 6) : 0m;
+            var whtAmount = supplier.WhtApplicable ? JournalValidator.Round(subtotal * supplier.WhtRate) : 0m;
             var total = subtotal + vatTotal;
 
-            var invoiceNo = await GenerateNoAsync(companyId, "PINV", ct);
             var invoice = new ApInvoice
             {
                 CompanyId = companyId,
-                InvoiceNo = invoiceNo,
+                InvoiceNo = string.Empty,
                 SupplierId = supplierId,
                 InvoiceDate = invoiceDate,
                 DueDate = invoiceDate.AddDays(supplier.PaymentTermsDays),
@@ -215,8 +227,42 @@ namespace ApexERP.Application.Services
                 MatchStatus = purchaseOrderId.HasValue ? "Pending" : "NotRequired",
                 Lines = lines
             };
-            _db.ApInvoices.Add(invoice);
-            await _db.SaveChangesAsync(ct);
+            await _db.InTransactionAsync(async token =>
+            {
+                // Generate the document number inside the same transaction as its insert;
+                // GenerateNoAsync uses a transaction-scoped company/prefix lock.
+                invoice.InvoiceNo = await GenerateNoAsync(companyId, "PINV", token);
+                // Acquire duplicate-detection locks in a stable order. Invoice-number
+                // identity and same-supplier/same-date/same-amount heuristics are separate
+                // keys because either condition can identify a likely duplicate.
+                if (normalizedSupplierInvoiceNo != null)
+                    await _db.AcquireTransactionLockAsync(
+                        $"ap-supplier-invoice-no:{companyId:N}:{supplierId:N}:{normalizedSupplierInvoiceNo}", token);
+                var amountDateKey = invoiceDate.Date.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture)
+                    + ":" + currency + ":" + total.ToString("G29", System.Globalization.CultureInfo.InvariantCulture);
+                await _db.AcquireTransactionLockAsync(
+                    $"ap-supplier-invoice-amount-date:{companyId:N}:{supplierId:N}:{amountDateKey}", token);
+
+                var supplierInvoices = await _db.ApInvoices.Where(i =>
+                    i.CompanyId == companyId && i.SupplierId == supplierId &&
+                    i.Status != InvoiceStatus.Cancelled).ToListAsync(token);
+                var concurrentDuplicate = supplierInvoices.FirstOrDefault(i =>
+                    ApexERP.Domain.Controls.ValuationRules.LikelyDuplicate(
+                        i.SupplierInvoiceNo, i.Total, i.Currency, i.InvoiceDate,
+                        supplierInvoiceNo, total, currency, invoiceDate));
+                if (concurrentDuplicate != null)
+                {
+                    var duplicateNumber = normalizedSupplierInvoiceNo != null &&
+                        ApexERP.Domain.Controls.ValuationRules.NormaliseInvoiceNo(concurrentDuplicate.SupplierInvoiceNo) ==
+                        normalizedSupplierInvoiceNo;
+                    throw new InvalidOperationException(duplicateNumber
+                        ? $"Supplier invoice {supplierInvoiceNo} has already been captured as {concurrentDuplicate.InvoiceNo}."
+                        : $"Supplier invoice for {supplier.Name} with amount {total} on {invoiceDate:yyyy-MM-dd} appears to duplicate existing invoice {concurrentDuplicate.InvoiceNo}.");
+                }
+
+                _db.ApInvoices.Add(invoice);
+                await _db.SaveChangesAsync(token);
+            }, ct);
             return invoice;
         }
 
@@ -229,6 +275,7 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var invoice = await _db.ApInvoices.Include(i => i.Lines)
                     .FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Invoice not found.");
@@ -244,6 +291,11 @@ namespace ApexERP.Application.Services
                 await _db.Entry(invoice).Collection(x => x.Lines).LoadAsync(token);
                 if (invoice.Status != InvoiceStatus.Draft)
                     throw new InvalidOperationException("Only draft invoices can be posted.");
+                var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == invoice.SupplierId, token)
+                    ?? throw new InvalidOperationException("The AP invoice supplier no longer belongs to this company.");
+                if (!supplier.IsActive)
+                    throw new InvalidOperationException("An AP invoice cannot be posted while its supplier is inactive.");
                 var approvedVatMappings = new List<TaxAccountMapping>();
                 var approvedVatRates = new Dictionary<Guid, decimal>();
                 TaxAccountMapping? approvedWhtMapping = null;
@@ -447,7 +499,11 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
-                    foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId }))
+                    foreach (var group in invoice.Lines.GroupBy(l => new
+                    {
+                        l.GlAccountId,
+                        CostCentreId = l.CostCentreId ?? projectCostCentreId
+                    }))
                         glLines.Add(new GlLineRequest(group.Key.GlAccountId, group.Sum(l => l.LineSubtotal), 0, invoice.Currency,
                             invoice.ExchangeRate, group.Key.CostCentreId, "Purchase expense/asset", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
                 }
@@ -457,13 +513,15 @@ namespace ApexERP.Application.Services
                     {
                         var taxAmount = invoice.Lines.Where(x => x.TaxCodeId == taxCodeId).Sum(x => x.LineVat);
                         glLines.Add(new GlLineRequest(vatInputAccountId, taxAmount, 0, invoice.Currency,
-                            invoice.ExchangeRate, null, "VAT input", invoice.FundCentreId, invoice.GrantId, taxCodeId));
+                            invoice.ExchangeRate, projectCostCentreId, "VAT input", invoice.FundCentreId, invoice.GrantId,
+                            taxCodeId, invoice.ProjectId));
                     }
                 }
                 if (invoice.WhtAmount > 0)
                     glLines.Add(new GlLineRequest(whtPayableAccountId, 0, invoice.WhtAmount, invoice.Currency,
-                        invoice.ExchangeRate, null, "WHT withheld, payable to ZIMRA", invoice.FundCentreId, invoice.GrantId));
-                glLines.Add(new GlLineRequest(apControlAccountId, 0, invoice.Total - invoice.WhtAmount, invoice.Currency, invoice.ExchangeRate, null, $"AP: {invoice.InvoiceNo}"));
+                        invoice.ExchangeRate, projectCostCentreId, "WHT withheld, payable to ZIMRA",
+                        invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
+                glLines.Add(new GlLineRequest(apControlAccountId, 0, invoice.Total - invoice.WhtAmount, invoice.Currency, invoice.ExchangeRate, projectCostCentreId, $"AP: {invoice.InvoiceNo}", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
 
                 var journal = await _gl.PostAsync(companyId, invoice.InvoiceDate, JournalSource.AP,
                     $"AP Invoice {invoice.InvoiceNo}", invoice.InvoiceNo, glLines, token);
@@ -496,7 +554,11 @@ namespace ApexERP.Application.Services
                     var whtMapping = approvedWhtMapping ?? throw new InvalidOperationException("The approved WHT mapping changed before posting.");
                     var journalLine = journal.Lines.Single(x => x.GlAccountId == whtMapping.GlAccountId &&
                         x.Credit == invoice.WhtAmount && x.TaxCodeId == null);
-                    var rate = await _db.Suppliers.Where(x => x.Id == invoice.SupplierId && x.CompanyId == companyId).Select(x => x.WhtRate).SingleAsync(token);
+                    // The draft's WHT amount is the captured tax basis. Do not silently
+                    // substitute a supplier rate edited after invoice capture.
+                    var rate = invoice.Subtotal > 0m
+                        ? JournalValidator.Round(invoice.WhtAmount / invoice.Subtotal)
+                        : 0m;
                     _db.InvoiceTaxComponents.Add(new InvoiceTaxComponent
                     {
                         CompanyId = companyId, InvoiceKind = "AP", InvoiceId = invoice.Id,
@@ -525,8 +587,9 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A reversal reason between 1 and 1000 characters is required.");
             return _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 await _db.AcquireTransactionLockAsync($"ap-invoice-reversal:{companyId:N}:{invoiceId:N}", token);
-                await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", token);
+                await _db.AcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", token);
                 var invoice = await _db.ApInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == invoiceId, token)
                     ?? throw new InvalidOperationException("AP invoice not found.");
                 if (invoice.Status == InvoiceStatus.Cancelled || invoice.ReversalJournalEntryId.HasValue)
@@ -557,6 +620,34 @@ namespace ApexERP.Application.Services
                 if (hasActiveSupplierCreditNotes)
                     throw new InvalidOperationException(
                         "An AP invoice with an active supplier credit note cannot be reversed. Reverse or cancel the supplier credit note first.");
+                // Reversed credit notes still form part of the invoice's dated source history.
+                // Do not allow the invoice reversal to be backdated before a credit-note reversal,
+                // otherwise the later credit-note reversal would recreate AP against a cancelled invoice.
+                var latestSupplierCreditReversalDate = await _db.ApSupplierCreditNotes
+                    .Where(x => x.CompanyId == companyId && x.ApInvoiceId == invoice.Id && x.ReversedAtUtc.HasValue)
+                    .Select(x => x.ReversedAtUtc)
+                    .MaxAsync(token);
+                if (latestSupplierCreditReversalDate.HasValue &&
+                    reversalDate.Date < latestSupplierCreditReversalDate.Value.Date)
+                    throw new InvalidOperationException(
+                        "An AP invoice reversal cannot precede the reversal date of a linked supplier credit note.");
+                var hasActiveSupplierCreditApplications = await _db.ApSupplierCreditApplications.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ApInvoiceId == invoice.Id &&
+                    !x.ReversedAtUtc.HasValue, token);
+                if (hasActiveSupplierCreditApplications)
+                    throw new InvalidOperationException(
+                        "An AP invoice with active supplier credit applications cannot be reversed. Reverse the credit applications first.");
+                // A reversed credit application still has a dated source effect on its target
+                // invoice. Do not backdate the target invoice reversal before that application
+                // reversal, or the later application reversal would restore AP on a cancelled invoice.
+                var latestCreditApplicationReversalDate = await _db.ApSupplierCreditApplications
+                    .Where(x => x.CompanyId == companyId && x.ApInvoiceId == invoice.Id && x.ReversedAtUtc.HasValue)
+                    .Select(x => x.ReversedAtUtc)
+                    .MaxAsync(token);
+                if (latestCreditApplicationReversalDate.HasValue &&
+                    reversalDate.Date < latestCreditApplicationReversalDate.Value.Date)
+                    throw new InvalidOperationException(
+                        "An AP invoice reversal cannot precede the reversal date of a linked supplier credit application.");
                 var reversal = await _gl.ReverseAsync(companyId, invoice.JournalEntryId.Value, reversalDate,
                     $"AP invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
                 if (invoice.CommitmentId.HasValue)
@@ -566,13 +657,246 @@ namespace ApexERP.Application.Services
                         $"AP:{invoice.InvoiceNo}:{invoice.Id:D}", $"Reversal of AP invoice {invoice.InvoiceNo}: {reason.Trim()}", actorId, token);
                 }
                 invoice.ReversalJournalEntryId = reversal.Id;
-                invoice.ReversedAtUtc = DateTime.UtcNow;
+                invoice.ReversedAtUtc = DateTime.SpecifyKind(reversalDate.Date, DateTimeKind.Utc);
                 invoice.ReversedBy = actorId;
                 invoice.ReversalReason = reason.Trim();
                 invoice.Status = InvoiceStatus.Cancelled;
                 invoice.Outstanding = 0m;
                 await _db.SaveChangesAsync(token);
                 return invoice;
+            }, ct);
+        }
+
+        public Task<JournalEntry> ReversePaymentAsync(Guid companyId, Guid paymentId,
+            DateTime reversalDate, string reason, Guid reversedBy, CancellationToken ct = default,
+            string? reversalBankReference = null)
+        {
+            if (reversalDate == default || reversalDate.Date > DateTime.UtcNow.Date || string.IsNullOrWhiteSpace(reason) ||
+                reason.Trim().Length > 1000 || reversedBy == Guid.Empty ||
+                (!string.IsNullOrWhiteSpace(reversalBankReference) && reversalBankReference.Trim().Length > 160))
+                throw new InvalidOperationException("A valid reversal date, reason, authenticated actor and bank reference (up to 160 characters) are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                // Preserve the global lock order used by AP/AR settlement and FX revaluation:
+                // company accounting configuration -> FX settlement -> source-document locks.
+                // Acquiring FX first here can deadlock against a concurrent settlement that
+                // already holds the company lock and is waiting for the FX lock.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), token);
+                await _db.AcquireTransactionLockAsync($"ap-payment-reversal:{companyId:N}:{paymentId:N}", token);
+                var payment = await _db.ApPayments.Include(x => x.Allocations).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == paymentId, token)
+                    ?? throw new InvalidOperationException("AP payment not found in this company.");
+                await _db.AcquireTransactionLockAsync($"ap-supplier-bank:{companyId:N}:{payment.SupplierId:N}", token);
+                var allocationInvoiceIds = payment.Allocations.Select(x => x.ApInvoiceId).Distinct().OrderBy(x => x).ToArray();
+                if (allocationInvoiceIds.Length == 0 ||
+                    payment.Allocations.Sum(x => x.AmountApplied) != payment.Amount ||
+                    payment.Allocations.Any(x => x.AmountApplied <= 0m))
+                    throw new InvalidOperationException("The AP payment has missing, duplicate or inconsistent invoice allocations and cannot be reversed.");
+                foreach (var invoiceId in allocationInvoiceIds)
+                    await _db.AcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", token);
+
+                await EnsureSupplierCreditPeriodOpenAsync(companyId, reversalDate, token);
+                if (!payment.JournalEntryId.HasValue || reversalDate.Date < payment.PaymentDate.Date)
+                    throw new InvalidOperationException("An AP payment reversal requires its original journal and cannot precede the payment date.");
+                var journal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == payment.JournalEntryId.Value, token)
+                    ?? throw new InvalidOperationException("The AP payment's original journal is missing.");
+                if (journal.Source != JournalSource.AP || journal.Reference != payment.PaymentNo ||
+                    journal.EntryDate.Date != payment.PaymentDate.Date || journal.Status != JournalStatus.Posted ||
+                    journal.ReversalOfId.HasValue ||
+                    await _db.JournalEntries.AnyAsync(x => x.CompanyId == companyId &&
+                        x.ReversalOfId == journal.Id, token))
+                    throw new InvalidOperationException("Only the exact, unreversed posted AP payment journal can be reversed.");
+
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters()
+                    .Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
+                    .Select(x => x.FunctionalCurrency ?? x.BaseCurrency)
+                    .SingleOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("The company's functional currency is not configured.");
+                functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+                if (Math.Abs(journal.Lines.Sum(x => x.BaseDebit) - journal.Lines.Sum(x => x.BaseCredit)) > 0.01m ||
+                    journal.Lines.Count < 2 || journal.Lines.Any(x => x.Debit < 0m || x.Credit < 0m ||
+                        x.BaseDebit < 0m || x.BaseCredit < 0m ||
+                        (x.Debit > 0m && x.Credit > 0m) ||
+                        (x.BaseDebit > 0m && x.BaseCredit > 0m) || x.ExchangeRate <= 0m ||
+                        Math.Abs(x.BaseDebit - JournalValidator.Round(x.Debit * x.ExchangeRate)) > 0.01m ||
+                        Math.Abs(x.BaseCredit - JournalValidator.Round(x.Credit * x.ExchangeRate)) > 0.01m))
+                    throw new InvalidOperationException("The AP payment journal is unbalanced or contains invalid functional-currency carrying values.");
+
+                var bankLines = journal.Lines.Where(x => x.Narrative == "Cash/bank paid out" &&
+                    x.Debit == 0m && x.Credit == payment.Amount &&
+                    string.Equals(x.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (bankLines.Count != 1)
+                    throw new InvalidOperationException("The AP payment journal does not contain its exact single bank/cash disbursement line.");
+
+                var invoices = await _db.ApInvoices.Where(x => x.CompanyId == companyId &&
+                    allocationInvoiceIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, token);
+                if (invoices.Count != allocationInvoiceIds.Length)
+                    throw new InvalidOperationException("An AP payment allocation references an invoice outside this company.");
+                var expectedJournalLineIds = new HashSet<Guid>(bankLines.Select(x => x.Id));
+                var legacyFxLines = journal.Lines.Where(x => x.Narrative == "Realised FX gain/loss").ToList();
+                var expectedLegacyDifference = 0m;
+                var hasProjectDimensions = false;
+                var hasPerInvoiceFx = false;
+                foreach (var allocation in payment.Allocations)
+                {
+                    var invoice = invoices[allocation.ApInvoiceId];
+                    if (invoice.SupplierId != payment.SupplierId ||
+                        !string.Equals(invoice.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        reversalDate.Date < payment.PaymentDate.Date ||
+                        !invoice.JournalEntryId.HasValue)
+                        throw new InvalidOperationException("An AP payment allocation no longer resolves to its original supplier invoice and currency.");
+                    var source = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == invoice.JournalEntryId.Value, token);
+                    if (source == null || source.Source != JournalSource.AP ||
+                        source.Reference != invoice.InvoiceNo || source.EntryDate.Date != invoice.InvoiceDate.Date ||
+                        source.Status != JournalStatus.Posted ||
+                        source.ReversalOfId.HasValue)
+                        throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} no longer has its exact source journal.");
+                    var sourceControl = source.Lines.Where(x => x.Narrative == "AP: " + invoice.InvoiceNo &&
+                        x.Credit == invoice.Total - invoice.WhtAmount && x.Debit == 0m).ToList();
+                    if (sourceControl.Count != 1 || sourceControl[0].Debit != 0m ||
+                        Math.Abs(sourceControl[0].BaseCredit -
+                            JournalValidator.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate)) > 0.01m ||
+                        !string.Equals(sourceControl[0].Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        sourceControl[0].ExchangeRate != invoice.ExchangeRate ||
+                        sourceControl[0].ProjectId != invoice.ProjectId ||
+                        sourceControl[0].FundCentreId != invoice.FundCentreId ||
+                        sourceControl[0].GrantId != invoice.GrantId)
+                        throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} has ambiguous or unattributed AP control-account evidence.");
+                    var settlement = journal.Lines.Where(x =>
+                        x.GlAccountId == sourceControl[0].GlAccountId &&
+                        x.Narrative == $"AP settlement invoice {invoice.Id:N}").ToList();
+                    if (settlement.Count != 1 || settlement[0].Debit != allocation.AmountApplied ||
+                        settlement[0].Credit != 0m ||
+                        Math.Abs(settlement[0].BaseDebit -
+                            JournalValidator.Round(allocation.AmountApplied * invoice.ExchangeRate)) > 0.01m ||
+                        settlement[0].BaseCredit != 0m ||
+                        !string.Equals(settlement[0].Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        settlement[0].ExchangeRate != invoice.ExchangeRate ||
+                        settlement[0].ProjectId != invoice.ProjectId ||
+                        settlement[0].FundCentreId != invoice.FundCentreId ||
+                        settlement[0].GrantId != invoice.GrantId)
+                        throw new InvalidOperationException($"AP payment allocation for invoice {invoice.InvoiceNo} has missing or mismatched project/source attribution.");
+                    expectedJournalLineIds.Add(settlement[0].Id);
+
+                    var revalued = journal.Lines.Where(x =>
+                        x.Narrative == $"Revalued AP settlement invoice {invoice.Id:N}").ToList();
+                    if (revalued.Count > 1 || revalued.Any(x =>
+                        x.GlAccountId != sourceControl[0].GlAccountId ||
+                        !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                        x.ExchangeRate != 1m || x.ProjectId != invoice.ProjectId ||
+                        x.FundCentreId != invoice.FundCentreId || x.GrantId != invoice.GrantId))
+                        throw new InvalidOperationException($"AP payment FX carrying adjustment for invoice {invoice.InvoiceNo} is invalid.");
+                    foreach (var line in revalued) expectedJournalLineIds.Add(line.Id);
+
+                    var carryingReleased = settlement[0].BaseDebit +
+                        revalued.Sum(x => x.BaseDebit) - revalued.Sum(x => x.BaseCredit);
+                    var cashBase = JournalValidator.Round(allocation.AmountApplied * bankLines[0].ExchangeRate);
+                    var realisedDifference = JournalValidator.Round(carryingReleased - cashBase);
+                    var realisedFx = journal.Lines.Where(x =>
+                        x.Narrative == $"Realised FX gain/loss AP settlement invoice {invoice.Id:N}").ToList();
+                    if (realisedDifference == 0m && realisedFx.Count != 0 ||
+                        realisedDifference != 0m && realisedFx.Count > 1 ||
+                        realisedFx.Any(x =>
+                            !string.Equals(x.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                            x.ExchangeRate != 1m || x.ProjectId != invoice.ProjectId ||
+                            x.FundCentreId != invoice.FundCentreId || x.GrantId != invoice.GrantId ||
+                            x.Debit != (realisedDifference < 0m ? -realisedDifference : 0m) ||
+                            x.Credit != (realisedDifference > 0m ? realisedDifference : 0m)))
+                        throw new InvalidOperationException($"AP payment realised FX amount or project attribution for invoice {invoice.InvoiceNo} is invalid.");
+                    if (realisedFx.Count == 1)
+                    {
+                        hasPerInvoiceFx = true;
+                        var expectedFxType = realisedDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
+                        if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == realisedFx[0].GlAccountId && x.Type == expectedFxType, token))
+                            throw new InvalidOperationException($"AP payment realised FX account for invoice {invoice.InvoiceNo} is invalid.");
+                        expectedJournalLineIds.Add(realisedFx[0].Id);
+                    }
+                    else if (realisedDifference != 0m)
+                    {
+                        if (invoice.ProjectId.HasValue || invoice.FundCentreId.HasValue || invoice.GrantId.HasValue)
+                            throw new InvalidOperationException($"Historical AP payment FX for invoice {invoice.InvoiceNo} lacks project/fund attribution.");
+                        expectedLegacyDifference += carryingReleased - allocation.AmountApplied * bankLines[0].ExchangeRate;
+                    }
+
+                    hasProjectDimensions = hasProjectDimensions || invoice.ProjectId.HasValue ||
+                        invoice.FundCentreId.HasValue || invoice.GrantId.HasValue;
+                    var payable = invoice.Total - invoice.WhtAmount;
+                    if (invoice.Outstanding < 0m || invoice.Outstanding + allocation.AmountApplied > payable + 0.01m)
+                        throw new InvalidOperationException($"Reversing payment {payment.PaymentNo} would overstate AP invoice {invoice.InvoiceNo} beyond its original payable amount.");
+                }
+                expectedLegacyDifference = JournalValidator.Round(expectedLegacyDifference);
+                if (legacyFxLines.Count > 0)
+                {
+                    if (hasPerInvoiceFx || hasProjectDimensions || legacyFxLines.Count != 1 ||
+                        expectedLegacyDifference == 0m)
+                        throw new InvalidOperationException("A legacy aggregate AP FX journal cannot be reversed when project attribution is required or its FX lines are ambiguous.");
+                    var legacy = legacyFxLines[0];
+                    var legacyFxType = expectedLegacyDifference > 0m ? GlAccountType.Income : GlAccountType.Expense;
+                    if (!string.Equals(legacy.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                        legacy.ExchangeRate != 1m || legacy.ProjectId.HasValue ||
+                        legacy.FundCentreId.HasValue || legacy.GrantId.HasValue ||
+                        legacy.Debit != (expectedLegacyDifference < 0m ? -expectedLegacyDifference : 0m) ||
+                        legacy.Credit != (expectedLegacyDifference > 0m ? expectedLegacyDifference : 0m) ||
+                        !await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId &&
+                            x.Id == legacy.GlAccountId && x.Type == legacyFxType, token))
+                        throw new InvalidOperationException("The legacy aggregate AP FX line does not reconcile to the invoice carrying releases.");
+                    expectedJournalLineIds.Add(legacy.Id);
+                }
+                else if (expectedLegacyDifference != 0m)
+                    throw new InvalidOperationException("The AP payment journal is missing its realised FX line.");
+                if (expectedJournalLineIds.Count != journal.Lines.Count ||
+                    journal.Lines.Any(x => !expectedJournalLineIds.Contains(x.Id)))
+                    throw new InvalidOperationException("The AP payment journal contains unsupported or unattributed lines and cannot be reversed.");
+
+                if (payment.BankAccountId.HasValue)
+                {
+                    var bankAccount = await _db.BankAccounts.FirstOrDefaultAsync(x =>
+                        x.CompanyId == companyId && x.Id == payment.BankAccountId.Value, token)
+                        ?? throw new InvalidOperationException("The AP payment's originating bank account is no longer available.");
+                    if (!string.Equals(bankAccount.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The AP payment's originating bank account currency has changed.");
+                    var cashbookRows = await _db.BankTransactions.Where(x => x.CompanyId == companyId &&
+                        x.JournalEntryId == journal.Id).ToListAsync(token);
+                    if (cashbookRows.Count != 1 || cashbookRows[0].BankAccountId != bankAccount.Id ||
+                        cashbookRows[0].Debit != payment.Amount || cashbookRows[0].Credit != 0m ||
+                        cashbookRows[0].TransactionDate.Date != payment.PaymentDate.Date ||
+                        cashbookRows[0].Reference != (payment.BankReference ?? payment.PaymentNo))
+                        throw new InvalidOperationException("The AP payment has missing or mismatched originating cashbook evidence.");
+                }
+                else if (await _db.BankTransactions.AnyAsync(x => x.CompanyId == companyId &&
+                    x.JournalEntryId == journal.Id, token))
+                    throw new InvalidOperationException("The AP payment has an unlinked bank account identity and cannot be safely reversed.");
+
+                var reversal = await _gl.ReverseAsync(companyId, journal.Id, reversalDate,
+                    $"AP payment {payment.PaymentNo} reversal: {reason.Trim()}", token, reversedBy);
+                foreach (var allocation in payment.Allocations)
+                {
+                    var invoice = invoices[allocation.ApInvoiceId];
+                    invoice.Outstanding += allocation.AmountApplied;
+                    var payable = invoice.Total - invoice.WhtAmount;
+                    invoice.Status = invoice.Outstanding == 0m ? InvoiceStatus.Paid :
+                        Math.Abs(invoice.Outstanding - payable) <= 0.01m ? InvoiceStatus.Posted : InvoiceStatus.Partial;
+                }
+                if (payment.BankAccountId.HasValue)
+                {
+                    _db.BankTransactions.Add(new BankTransaction
+                    {
+                        CompanyId = companyId, BankAccountId = payment.BankAccountId.Value,
+                        TransactionDate = reversalDate, Description = $"Reversal of AP payment {payment.PaymentNo}",
+                        Debit = 0m, Credit = payment.Amount,
+                        Reference = string.IsNullOrWhiteSpace(reversalBankReference)
+                            ? "REV-" + (payment.BankReference ?? payment.PaymentNo)
+                            : reversalBankReference.Trim(),
+                        IsReconciled = false, JournalEntryId = reversal.Id
+                    });
+                }
+                await _db.SaveChangesAsync(token);
+                return reversal;
             }, ct);
         }
 
@@ -584,9 +908,12 @@ namespace ApexERP.Application.Services
         {
             if (!string.IsNullOrWhiteSpace(bankReference) && bankReference.Trim().Length > 160)
                 throw new InvalidOperationException("The external bank reference cannot exceed 160 characters.");
-            return _db.InTransactionAsync(token => PayAndAllocateCoreAsync(
-                    companyId, supplierId, paymentDate, currency, amount, method, bankGlAccountId,
-                    apControlAccountId, allocations, token, componentAllocations, bankReference), ct);
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                return await PayAndAllocateCoreAsync(companyId, supplierId, paymentDate, currency, amount,
+                    method, bankGlAccountId, apControlAccountId, allocations, token, componentAllocations, bankReference);
+            }, ct);
         }
 
         private async Task<ApPayment> PayAndAllocateCoreAsync(Guid companyId, Guid supplierId, DateTime paymentDate,
@@ -595,9 +922,22 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null,
             string? bankReference = null)
         {
-            if (amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
-                allocations.Count == 0 || allocations.Any(x => x.Value <= 0m))
-                throw new InvalidOperationException("An AP payment requires a positive amount, currency and positive allocation for at least one invoice.");
+            var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (amount <= 0m || paymentDate == default || normalisedCurrency.Length != 3 ||
+                normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z') ||
+                allocations == null || allocations.Count == 0 ||
+                allocations.Any(x => x.Key == Guid.Empty || x.Value <= 0m))
+                throw new InvalidOperationException("An AP payment requires a valid date, positive amount, ISO currency and positive allocation for at least one invoice.");
+            currency = normalisedCurrency;
+            var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId && _db.CurrentCompanyId == companyId)
+                .Select(x => x.FunctionalCurrency).SingleOrDefaultAsync(ct)
+                ?? throw new InvalidOperationException("Company functional currency is not configured.");
+            functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
+            var foreignSettlement = currency != functionalCurrency;
+            await _db.AcquireTransactionLockAsync(FxSettlementPosting.LockKey + companyId.ToString("N"), ct);
+            decimal settlementRate = 0m;
+            var settlementLines = new List<GlLineRequest>();
+            var invoiceSettlementEvidence = new List<(Guid InvoiceId, Guid? ProjectId, Guid? FundCentreId, Guid? GrantId, Guid? CostCentreId, decimal Amount, decimal Carrying)>();
             if (allocations.Values.Sum() != amount)
                 throw new InvalidOperationException("AP payment amount must equal the total invoice allocations; unapplied supplier cash is not supported.");
 
@@ -617,7 +957,7 @@ namespace ApexERP.Application.Services
             // settlements and serialises payment release against procurement PO/commitment changes.
             var allocationInvoiceIds = allocations.Keys.ToArray();
             foreach (var invoiceId in allocationInvoiceIds.OrderBy(x => x))
-                await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", ct);
+                await _db.AcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", ct);
 
             var paymentPurchaseOrderIds = await _db.ApInvoices
                 .Where(x => x.CompanyId == companyId && allocationInvoiceIds.Contains(x.Id) && x.PurchaseOrderId.HasValue)
@@ -664,8 +1004,19 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} belongs to a different supplier.");
                 if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} is not in a payable posted state.");
+                if (!invoice.JournalEntryId.HasValue)
+                    throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} has no posted source journal and cannot receive settlement.");
+                var sourceJournal = await _db.JournalEntries.FirstOrDefaultAsync(j =>
+                    j.Id == invoice.JournalEntryId.Value && j.CompanyId == companyId, ct);
+                if (sourceJournal == null || sourceJournal.Source != JournalSource.AP ||
+                    sourceJournal.Status != JournalStatus.Posted || sourceJournal.ReversalOfId.HasValue ||
+                    sourceJournal.Reference != invoice.InvoiceNo ||
+                    sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException($"AP invoice {invoice.InvoiceNo} no longer has its exact posted, unreversed source journal.");
                 if (!string.Equals(invoice.Currency, currency, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AP payment currency.");
+                if (paymentDate.Date < invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException($"AP payment date {paymentDate:yyyy-MM-dd} cannot precede invoice {invoice.InvoiceNo} dated {invoice.InvoiceDate:yyyy-MM-dd}.");
                 if (invoice.MatchStatus == "Discrepancy")
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} has an unresolved matching discrepancy: {invoice.MatchNotes}");
                 if (invoice.PurchaseOrderId.HasValue)
@@ -674,6 +1025,58 @@ namespace ApexERP.Application.Services
                 if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
                     throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo} or is not positive.");
 
+                var projectCostCentreId = await GetProjectCostCentreIdAsync(companyId, invoice.ProjectId, ct);
+                var controlLines = await _db.JournalLines.Where(l => l.JournalEntryId == sourceJournal.Id &&
+                    l.GlAccountId == apControlAccountId && l.Narrative == "AP: " + invoice.InvoiceNo &&
+                    l.Credit == invoice.Total - invoice.WhtAmount && l.Debit == 0m).ToListAsync(ct);
+                if (controlLines.Count != 1 ||
+                    !string.Equals(controlLines[0].Currency, currency, StringComparison.OrdinalIgnoreCase) ||
+                    controlLines[0].ExchangeRate != invoice.ExchangeRate ||
+                    controlLines[0].ProjectId != invoice.ProjectId ||
+                    controlLines[0].FundCentreId != invoice.FundCentreId ||
+                    controlLines[0].GrantId != invoice.GrantId ||
+                    controlLines[0].CostCentreId != projectCostCentreId ||
+                    Math.Abs(controlLines[0].BaseCredit -
+                        JournalValidator.Round((invoice.Total - invoice.WhtAmount) * invoice.ExchangeRate)) > 0.01m ||
+                    controlLines[0].BaseDebit != 0m)
+                    throw new InvalidOperationException("AP settlement requires the exact invoice control-account posting, including its original carrying value and project/fund/grant attribution.");
+                // Verify the functional carrying amount on the immutable invoice source journal
+                // before either original-rate or revalued settlement releases it. AP control excludes WHT.
+                FxSettlementPosting.ValidateOriginalSourceCarrying(
+                    invoice.Total - invoice.WhtAmount, invoice.ExchangeRate, controlLines[0].BaseCredit, invoice.InvoiceNo);
+                // Outstanding already reflects approved credit-note applications. The FX
+                // carrying calculation below uses this residual balance and its own
+                // posted invoice-level revaluation allocations.
+                var originalCarrying = JournalValidator.Round(appliedAmount * invoice.ExchangeRate);
+                decimal carrying = originalCarrying;
+                if (foreignSettlement)
+                {
+                    var revalued = await FxSettlementPosting.RevaluedCarryingAsync(_db, companyId, apControlAccountId,
+                        invoice.Id, false, currency, functionalCurrency, paymentDate,
+                        invoice.Outstanding, appliedAmount, ct);
+                    if (revalued.HasValue)
+                    {
+    carrying = revalued.Value;
+                    }
+                    else
+                        carrying = await FxSettlementPosting.OriginalCarryingAsync(_db, companyId,
+                            apControlAccountId, invoice.Id, false, invoice.Outstanding,
+                            appliedAmount, controlLines[0].BaseCredit, paymentDate, ct);
+                }
+                invoiceSettlementEvidence.Add((invoice.Id, invoice.ProjectId, invoice.FundCentreId, invoice.GrantId,
+                    projectCostCentreId, appliedAmount, carrying));
+                settlementLines.Add(new GlLineRequest(apControlAccountId, appliedAmount, 0m, currency, invoice.ExchangeRate,
+                    projectCostCentreId, Narrative: $"AP settlement invoice {invoice.Id:N}",
+                    FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
+                var adjustment = carrying - originalCarrying;
+                if (adjustment != 0m)
+                {
+                    var debit = adjustment > 0m;
+                    settlementLines.Add(new GlLineRequest(apControlAccountId, debit ? Math.Abs(adjustment) : 0m,
+                        debit ? 0m : Math.Abs(adjustment), functionalCurrency, 1m, projectCostCentreId,
+                        Narrative: $"Revalued AP settlement invoice {invoice.Id:N}",
+                        FundCentreId: invoice.FundCentreId, GrantId: invoice.GrantId, ProjectId: invoice.ProjectId));
+                }
                 invoice.Outstanding -= appliedAmount;
                 invoice.Status = invoice.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;
                 var parentAllocation = new ApPaymentAllocation { ApInvoiceId = invoiceId, AmountApplied = appliedAmount };
@@ -681,12 +1084,27 @@ namespace ApexERP.Application.Services
                 await AddSettlementComponentsAsync(companyId, invoice, parentAllocation.Id, appliedAmount, componentAllocations, ct);
             }
 
-            var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.AP, $"Payment {paymentNo}", paymentNo,
-                new[]
-                {
-                    new GlLineRequest(apControlAccountId, amount, 0, currency, 1m, null, "Trade creditors settled"),
-                    new GlLineRequest(bankGlAccountId, 0, amount, currency, 1m, null, "Cash/bank paid out")
-                }, ct);
+            // Validate every invoice's ownership, source journal and currency before requiring
+            // an FX quote, so missing market data cannot mask invalid settlement provenance.
+            settlementRate = await FxSettlementPosting.RateAsync(
+                _db, companyId, currency, functionalCurrency, paymentDate, ct);
+            settlementLines.Add(new GlLineRequest(bankGlAccountId, 0m, amount, currency, settlementRate,
+                Narrative: "Cash/bank paid out"));
+            // Keep realised FX differences at invoice/project grain. Aggregating a multi-project
+            // payment into one unattributed FX line makes project cost and margin reports incomplete.
+            foreach (var allocation in invoiceSettlementEvidence)
+            {
+                var cashBase = JournalValidator.Round(allocation.Amount * settlementRate);
+                var gain = allocation.Carrying - cashBase;
+                if (gain == 0m) continue;
+                var fxAccount = await FxSettlementPosting.AccountAsync(_db, companyId, gain > 0m, ct);
+                settlementLines.Add(new GlLineRequest(fxAccount, gain < 0m ? -gain : 0m,
+                    gain > 0m ? gain : 0m, functionalCurrency, 1m, allocation.CostCentreId,
+                    Narrative: $"Realised FX gain/loss AP settlement invoice {allocation.InvoiceId:N}",
+                    FundCentreId: allocation.FundCentreId, GrantId: allocation.GrantId,
+                    ProjectId: allocation.ProjectId));
+            }
+            var je = await _gl.PostAsync(companyId, paymentDate, JournalSource.AP, $"Payment {paymentNo}", paymentNo, settlementLines, ct);
 
             payment.JournalEntryId = je.Id;
             _db.ApPayments.Add(payment);
@@ -774,6 +1192,7 @@ namespace ApexERP.Application.Services
                 Guid? supplierFilter = null, Action<string, string?, decimal>? onDocument = null)
         {
             var endExclusive = ReportingDates.EndExclusive(asOfDate);
+            await ValidateSupplierCreditApplicationEvidenceAsync(companyId, asOfDate, supplierFilter, ct);
             var invoiceCandidates = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
                 .Where(x => x.CompanyId == companyId && (!supplierFilter.HasValue || x.SupplierId == supplierFilter.Value) && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
@@ -782,36 +1201,44 @@ namespace ApexERP.Application.Services
                 .ToListAsync(ct);
             var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && candidateJournalIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Status, x.EntryDate })
                 .ToListAsync(ct);
             var invoiceJournalById = invoiceJournals.ToDictionary(x => x.Id);
-            var invoiceReversalIds = invoiceCandidates.Where(x => x.Status == InvoiceStatus.Cancelled &&
-                x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value).Distinct().ToArray();
             var invoiceReversalJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && invoiceReversalIds.Contains(x.Id))
-                .Select(x => new { x.Id, x.Status, x.EntryDate })
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
+                    candidateJournalIds.Contains(x.ReversalOfId.Value))
                 .ToListAsync(ct);
-            var invoiceReversalById = invoiceReversalJournals.ToDictionary(x => x.Id);
+            var invoiceReversalsByOriginal = invoiceReversalJournals
+                .GroupBy(x => x.ReversalOfId!.Value).ToDictionary(x => x.Key, x => x.ToList());
             var invoices = new List<ApInvoice>();
             foreach (var invoice in invoiceCandidates)
             {
                 if (!invoiceJournalById.TryGetValue(invoice.JournalEntryId!.Value, out var sourceJournal))
                     throw new InvalidOperationException("AP ageing requires every invoice to have a same-company source journal.");
+                if (sourceJournal.Source != JournalSource.AP || sourceJournal.Reference != invoice.InvoiceNo ||
+                    sourceJournal.ReversalOfId.HasValue || sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
+                    throw new InvalidOperationException("AP ageing requires the exact same-company AP source journal, invoice reference and invoice date.");
                 if (sourceJournal.EntryDate >= endExclusive)
                     continue; // The invoice had not yet posted at the requested reporting date.
+                var directInvoiceReversals = invoiceReversalsByOriginal.GetValueOrDefault(sourceJournal.Id) ??
+                    new List<JournalEntry>();
+                var exactInvoiceReversalLifecycle = ReconciliationService.HasExactJournalReversalLifecycle(
+                    sourceJournal, directInvoiceReversals, invoice.ReversalJournalEntryId);
                 if (invoice.Status == InvoiceStatus.Cancelled)
                 {
-                    if (!invoice.ReversalJournalEntryId.HasValue ||
-                        !invoiceReversalById.TryGetValue(invoice.ReversalJournalEntryId.Value, out var reversalJournal) ||
-                        sourceJournal.Status != JournalStatus.Reversed || reversalJournal.Status != JournalStatus.Posted)
-                        throw new InvalidOperationException("A cancelled AP invoice requires its original reversed journal and same-company posted reversal journal.");
-                    if (reversalJournal.EntryDate < endExclusive)
+                    if (!exactInvoiceReversalLifecycle || !invoice.ReversedAtUtc.HasValue ||
+                        directInvoiceReversals.Count != 1 ||
+                        directInvoiceReversals[0].EntryDate.Date != invoice.ReversedAtUtc.Value.Date)
+                        throw new InvalidOperationException("A cancelled AP invoice requires its original reversed journal, exact linked same-company posted reversal journal and matching effective reversal date.");
+                    if (directInvoiceReversals[0].EntryDate < endExclusive)
                         continue; // Its liability had already been reversed at the reporting date.
                 }
-                else if (sourceJournal.Status != JournalStatus.Posted)
+                else if (sourceJournal.Status != JournalStatus.Posted ||
+                    !exactInvoiceReversalLifecycle || invoice.ReversedAtUtc.HasValue)
                 {
-                    throw new InvalidOperationException("AP ageing requires an unreversed source invoice journal at the reporting date.");
+                    throw new InvalidOperationException("AP ageing requires a posted invoice journal with no reversal sibling, stale reversal pointer or reversal timestamp.");
                 }
                 invoices.Add(invoice);
             }
@@ -826,8 +1253,9 @@ namespace ApexERP.Application.Services
                     journal.CompanyId == companyId && invoiceIds.Contains(allocation.ApInvoiceId)
                 select new
                 {
-                    allocation.ApInvoiceId, payment.PaymentDate, journal.Id, journal.EntryDate,
-                    JournalStatus = journal.Status, allocation.AmountApplied
+                    allocation.ApInvoiceId, payment.PaymentDate, payment.PaymentNo, journal.Id, journal.EntryDate,
+                    JournalStatus = journal.Status, JournalSource = journal.Source, JournalReference = journal.Reference,
+                    JournalReversalOfId = journal.ReversalOfId, allocation.AmountApplied
                 }
             ).ToListAsync(ct);
             var allocationCounts = await _db.ApPaymentAllocations.IgnoreQueryFilters()
@@ -836,19 +1264,33 @@ namespace ApexERP.Application.Services
             if (allocationCounts.Any(x => rawAllocationRows.Count(row => row.ApInvoiceId == x.InvoiceId) != x.Count))
                 throw new InvalidOperationException("AP ageing is blocked by payment allocations without valid same-company payment journals.");
             var paymentJournalIds = rawAllocationRows.Select(x => x.Id).Distinct().ToArray();
+            var reversedPaymentJournalIds = rawAllocationRows
+                .Where(x => x.JournalStatus == JournalStatus.Reversed).Select(x => x.Id).Distinct().ToArray();
+            var reversedPaymentJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && reversedPaymentJournalIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
             var paymentReversals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Lines)
                 .Where(x => x.CompanyId == companyId && x.ReversalOfId.HasValue &&
                     paymentJournalIds.Contains(x.ReversalOfId.Value))
-                .Select(x => new { OriginalId = x.ReversalOfId!.Value, x.Status, x.EntryDate })
                 .ToListAsync(ct);
-            var paymentReversalsByOriginal = paymentReversals.GroupBy(x => x.OriginalId)
+            var paymentReversalsByOriginal = paymentReversals.GroupBy(x => x.ReversalOfId!.Value)
                 .ToDictionary(x => x.Key, x => x.ToList());
             if (paymentReversalsByOriginal.Any(x => x.Value.Count != 1) ||
                 rawAllocationRows.Any(x =>
+                    x.JournalSource != JournalSource.AP || x.JournalReference != x.PaymentNo ||
+                    x.JournalReversalOfId.HasValue || x.EntryDate.Date != x.PaymentDate.Date ||
                     (x.JournalStatus != JournalStatus.Posted && x.JournalStatus != JournalStatus.Reversed) ||
                     (x.JournalStatus == JournalStatus.Reversed &&
                         (!paymentReversalsByOriginal.TryGetValue(x.Id, out var reversal) ||
-                         reversal[0].Status != JournalStatus.Posted)) ||
+                         reversal[0].Status != JournalStatus.Posted ||
+                         reversal[0].Source != JournalSource.AP ||
+                         reversal[0].ReversalOfId != x.Id ||
+                         reversal[0].Reference != x.PaymentNo ||
+                         reversal[0].EntryDate < x.EntryDate ||
+                          !reversedPaymentJournals.TryGetValue(x.Id, out var reversedPaymentJournal) ||
+                          !ReconciliationService.JournalReversesExactly(reversedPaymentJournal, reversal[0]))) ||
                     (x.JournalStatus == JournalStatus.Posted && paymentReversalsByOriginal.ContainsKey(x.Id))))
                 throw new InvalidOperationException("AP ageing is blocked by payment allocations with an invalid or incomplete payment-reversal journal history.");
             var allocationRows = rawAllocationRows.Select(x => new
@@ -870,9 +1312,16 @@ namespace ApexERP.Application.Services
                 {
                     application.ApInvoiceId, application.AppliedAmount, application.ApplicationDate,
                     application.ReversedAtUtc, NoteReversedAt = note.ReversedAtUtc,
-                    NoteStatus = note.Status, JournalStatus = journal.Status, JournalDate = journal.EntryDate
+                    NoteStatus = note.Status, JournalStatus = journal.Status, JournalDate = journal.EntryDate,
+                    CreditNoteNo = note.CreditNoteNo, CreditNoteDate = note.CreditNoteDate,
+                    JournalSource = journal.Source, JournalReference = journal.Reference,
+                    JournalReversalOfId = journal.ReversalOfId
                 }
             ).ToListAsync(ct);
+            if (creditApplicationRows.Any(x => x.JournalSource != JournalSource.AP ||
+                x.JournalReference != x.CreditNoteNo || x.JournalReversalOfId.HasValue ||
+                x.JournalDate.Date != x.CreditNoteDate.Date))
+                throw new InvalidOperationException("AP ageing is blocked by supplier-credit applications without exact same-company AP source-journal evidence.");
             var activeCreditApplications = creditApplicationRows.Where(x =>
                 !x.ReversedAtUtc.HasValue && !x.NoteReversedAt.HasValue &&
                 x.NoteStatus == ApSupplierCreditNoteStatus.Posted && x.JournalStatus == JournalStatus.Posted).ToList();
@@ -890,8 +1339,14 @@ namespace ApexERP.Application.Services
                 .ToDictionary(x => x.Key, x => x.ToList());
             var creditJournalIds = creditNotes.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var creditJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && creditJournalIds.Contains(x.Id) && x.EntryDate < endExclusive)
-                .Select(x => new { x.Id, x.Status, x.EntryDate }).ToListAsync(ct);
+                .Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId &&
+                    (creditJournalIds.Contains(x.Id) ||
+                     (x.ReversalOfId.HasValue && creditJournalIds.Contains(x.ReversalOfId.Value))))
+                .ToListAsync(ct);
+            var creditReversalsByOriginal = creditJournals.Where(x => x.ReversalOfId.HasValue)
+                .GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => (IReadOnlyCollection<JournalEntry>)x.ToList());
             var supplierIds = invoices.Select(x => x.SupplierId).Concat(creditNotes.Select(x => x.SupplierId)).Distinct().ToArray();
             var suppliers = await _db.Suppliers.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId && supplierIds.Contains(x.Id))
@@ -969,10 +1424,35 @@ namespace ApexERP.Application.Services
             foreach (var note in creditNotes)
             {
                 var journal = creditJournals.FirstOrDefault(x => x.Id == note.JournalEntryId);
-                var wasPostedAtDate = journal != null && journal.EntryDate < endExclusive &&
+                if (journal == null || journal.Source != JournalSource.AP ||
+                    journal.Reference != note.CreditNoteNo ||
+                    journal.EntryDate.Date != note.CreditNoteDate.Date)
+                    throw new InvalidOperationException("AP ageing requires the exact same-company AP supplier-credit journal, credit-note reference and credit-note date.");
+
+                var directReversals = creditReversalsByOriginal.GetValueOrDefault(journal.Id) ??
+                    Array.Empty<JournalEntry>();
+                var exactReversalLifecycle = ReconciliationService.HasExactJournalReversalLifecycle(
+                    journal, directReversals, note.ReversalJournalEntryId);
+                var noteLifecycleValid = note.Status switch
+                {
+                    ApSupplierCreditNoteStatus.Posted =>
+                        journal.Status == JournalStatus.Posted &&
+                        !note.ReversedAtUtc.HasValue && !note.ReversalJournalEntryId.HasValue,
+                    ApSupplierCreditNoteStatus.Reversed =>
+                        journal.Status == JournalStatus.Reversed &&
+                        note.ReversedAtUtc.HasValue && directReversals.Count == 1 &&
+                        directReversals.Single().EntryDate.Date == note.ReversedAtUtc.Value.Date,
+                    _ => false
+                };
+                if (!exactReversalLifecycle || !noteLifecycleValid)
+                    throw new InvalidOperationException("AP ageing is blocked by an incomplete, mismatched or non-exact supplier-credit reversal journal lifecycle.");
+
+                var reversalDate = note.Status == ApSupplierCreditNoteStatus.Reversed
+                    ? directReversals.Single().EntryDate : (DateTime?)null;
+                var wasPostedAtDate = journal.EntryDate < endExclusive &&
                     (journal.Status == JournalStatus.Posted ||
-                     (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value >= endExclusive));
-                if (!wasPostedAtDate || (note.ReversedAtUtc.HasValue && note.ReversedAtUtc.Value < endExclusive))
+                     (journal.Status == JournalStatus.Reversed && reversalDate >= endExclusive));
+                if (!wasPostedAtDate)
                     continue;
                 var noteApplications = creditApplicationsByNote.GetValueOrDefault(note.Id) ?? new List<ApSupplierCreditApplication>();
                 var activeAppliedNow = noteApplications.Where(x => !x.ReversedAtUtc.HasValue).Sum(x => x.AppliedAmount);

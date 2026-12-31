@@ -64,7 +64,7 @@ public sealed class ApSupplierResponseSecurityIntegrationTests
 
         var createResult = Assert.IsType<OkObjectResult>(await controller.CreateSupplier(
             new CreateSupplierRequest("SEC-002", "New supplier", null, null, "USD", null, null,
-                30, false, 0m, "Confidential New Bank", newAccount, "Confidential New Branch")));
+                30, false, 0m, "Confidential New Bank", newAccount, "Confidential New Branch"), CancellationToken.None));
         var createJson = JsonSerializer.Serialize(createResult.Value);
         Assert.Contains("New supplier", createJson);
         Assert.DoesNotContain(newAccount, createJson);

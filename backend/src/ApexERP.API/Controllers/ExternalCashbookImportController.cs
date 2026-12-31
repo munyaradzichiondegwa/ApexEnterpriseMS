@@ -94,6 +94,9 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
 
             var batch = await _db.InTransactionAsync(async token =>
             {
+                // Imported external cashbook rows are currency-bearing source evidence and
+                // participate in the same company configuration guard as bank statements.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
                 var sourceCode = req.SourceSystemCode.Trim().ToUpperInvariant();
                 var accountCode = req.SourceAccountCode.Trim();
                 await _db.AcquireTransactionLockAsync(
@@ -380,6 +383,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         {
             var excluded = await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await AcquireCashbookRowLocksAsync(transactionId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
                     x.Id == id && x.CompanyId == CompanyId &&
@@ -423,6 +428,11 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         {
             var matched = await _db.InTransactionAsync(async token =>
             {
+                // Match and reversal must share the same company-configuration serialization point.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{CompanyId:N}:{PublicSectorBudgetActualSourceKind.BankTransaction}:{req.BankTransactionId:N}", token);
+                await AcquireCashbookRowLocksAsync(transactionId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"bank-transaction:{CompanyId:N}:{req.BankTransactionId:N}", token);
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
@@ -442,10 +452,43 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var bankAccount = await _db.BankAccounts.SingleOrDefaultAsync(x =>
                     x.Id == bankTransaction.BankAccountId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("Bank account for the selected transaction was not found.");
-                if (!bankTransaction.JournalEntryId.HasValue ||
-                    !await _db.JournalEntries.AnyAsync(x => x.Id == bankTransaction.JournalEntryId.Value &&
-                        x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token))
-                    throw new InvalidOperationException("Only a bank transaction linked to a posted journal can be matched.");
+                await EnsureSourceRecordNotCapturedAsBudgetActualAsync(
+                    PublicSectorBudgetActualSourceKind.BankTransaction, bankTransaction.Id, token);
+                if (bankTransaction.IsReconciled || bankTransaction.MatchedStatementLineHash.HasValue ||
+                    await _db.BankStatementImportedTransactions.AnyAsync(x =>
+                        x.CompanyId == CompanyId &&
+                        x.MatchedBankTransactionId == bankTransaction.Id &&
+                        x.Status == BankStatementImportedTransactionStatus.Matched, token))
+                    throw new InvalidOperationException("The bank transaction is already reconciled to an imported bank statement and cannot be allocated to a second cashbook source.");
+                var journal = bankTransaction.JournalEntryId.HasValue
+                    ? await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
+                        x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId, token)
+                    : null;
+                if (journal == null || journal.Status != JournalStatus.Posted ||
+                    journal.EntryDate.Date != bankTransaction.TransactionDate.Date)
+                    throw new InvalidOperationException("Only a bank transaction linked to its posted source journal on the exact transaction date can be matched.");
+                if (journal.ReversalOfId.HasValue)
+                {
+                    var original = await _db.JournalEntries.Include(x => x.Lines).SingleOrDefaultAsync(x =>
+                        x.Id == journal.ReversalOfId.Value && x.CompanyId == CompanyId, token);
+                    if (original == null || original.Status != JournalStatus.Reversed ||
+                        !JournalReversesExactly(original, journal) ||
+                        await _db.JournalEntries.CountAsync(x =>
+                            x.CompanyId == CompanyId && x.ReversalOfId == original.Id, token) != 1)
+                        throw new InvalidOperationException("A bank reversal transaction must retain one unique, exact reversed original journal.");
+                }
+                var bankJournalLines = journal.Lines.Where(x =>
+                    x.GlAccountId == bankAccount.GlAccountId).ToList();
+                if (bankJournalLines.Count != 1 ||
+                    bankJournalLines[0].Debit != bankTransaction.Credit ||
+                    bankJournalLines[0].Credit != bankTransaction.Debit ||
+                    !string.Equals(bankJournalLines[0].Currency, bankAccount.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    bankJournalLines[0].ExchangeRate <= 0m ||
+                    Math.Abs(bankJournalLines[0].BaseDebit -
+                        bankJournalLines[0].Debit * bankJournalLines[0].ExchangeRate) > 0.005m ||
+                    Math.Abs(bankJournalLines[0].BaseCredit -
+                        bankJournalLines[0].Credit * bankJournalLines[0].ExchangeRate) > 0.005m)
+                    throw new InvalidOperationException("The bank transaction must retain exactly one correctly signed bank-control journal leg in the registered bank-account currency.");
                 if (!string.Equals(bankAccount.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
                     bankTransaction.TransactionDate != line.TransactionDate ||
                     bankTransaction.Debit != line.Debit || bankTransaction.Credit != line.Credit ||
@@ -484,6 +527,11 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         {
             var matched = await _db.InTransactionAsync(async token =>
             {
+                // Match and reversal must share the same company-configuration serialization point.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{CompanyId:N}:{PublicSectorBudgetActualSourceKind.ArReceipt}:{req.SourceRecordId:N}", token);
+                await AcquireCashbookRowLocksAsync(transactionId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"ipsas24-ar-receipt:{CompanyId:N}:{req.SourceRecordId:N}", token);
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
@@ -499,11 +547,15 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var receipt = await _db.ArReceipts.SingleOrDefaultAsync(x =>
                     x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("AR receipt not found in this company.");
+                await EnsureSourceRecordNotCapturedAsBudgetActualAsync(
+                    PublicSectorBudgetActualSourceKind.ArReceipt, receipt.Id, token);
                 var isReceiptDirection = batch.CreditsIncreaseBalance ? line.Credit > 0m : line.Debit > 0m;
                 var receiptReference = receipt.Reference;
-                if (!isReceiptDirection || !receipt.JournalEntryId.HasValue ||
-                    !await _db.JournalEntries.AnyAsync(x => x.Id == receipt.JournalEntryId.Value &&
-                        x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token) ||
+                var receiptJournal = receipt.JournalEntryId.HasValue
+                    ? await GetActiveSourceJournalAsync(receipt.JournalEntryId.Value, JournalSource.AR,
+                        receipt.ReceiptNo, receipt.ReceiptDate, token)
+                    : null;
+                if (!isReceiptDirection || receiptJournal == null ||
                     receipt.ReceiptDate != line.TransactionDate ||
                     receipt.Amount != (line.Debit + line.Credit) ||
                     !string.Equals(receipt.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
@@ -539,6 +591,11 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         {
             var matched = await _db.InTransactionAsync(async token =>
             {
+                // Match and reversal must share the same company-configuration serialization point.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-actual-source:{CompanyId:N}:{PublicSectorBudgetActualSourceKind.ApPayment}:{req.SourceRecordId:N}", token);
+                await AcquireCashbookRowLocksAsync(transactionId, token);
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
                 await _db.AcquireTransactionLockAsync($"ipsas24-ap-payment:{CompanyId:N}:{req.SourceRecordId:N}", token);
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
@@ -554,11 +611,15 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var payment = await _db.ApPayments.SingleOrDefaultAsync(x =>
                     x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("AP payment not found in this company.");
+                await EnsureSourceRecordNotCapturedAsBudgetActualAsync(
+                    PublicSectorBudgetActualSourceKind.ApPayment, payment.Id, token);
                 var isPaymentDirection = batch.CreditsIncreaseBalance ? line.Debit > 0m : line.Credit > 0m;
                 var paymentReference = payment.BankReference;
-                if (!isPaymentDirection || !payment.JournalEntryId.HasValue ||
-                    !await _db.JournalEntries.AnyAsync(x => x.Id == payment.JournalEntryId.Value &&
-                        x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token) ||
+                var paymentJournal = payment.JournalEntryId.HasValue
+                    ? await GetActiveSourceJournalAsync(payment.JournalEntryId.Value, JournalSource.AP,
+                        payment.PaymentNo, payment.PaymentDate, token)
+                    : null;
+                if (!isPaymentDirection || paymentJournal == null ||
                     payment.PaymentDate != line.TransactionDate ||
                     payment.Amount != (line.Debit + line.Credit) ||
                     !string.Equals(payment.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
@@ -609,12 +670,71 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             batch.IndependentEvidenceReference, batch.IndependentlyReviewedBy,
             batch.IndependentlyReviewedAt, IncludedInBudgetActuals = false, Transactions = transactions });
     }
+    private static bool JournalReversesExactly(JournalEntry original, JournalEntry reversal) =>
+        ReconciliationService.JournalReversesExactly(original, reversal);
+
+    private Task AcquireCashbookRowLocksAsync(Guid transactionId, CancellationToken ct)
+    {
+        // Shared with PublicSectorService actual creation/certification and the transfer-pair
+        // controller. This closes races between matching/exclusion, IPSAS actual capture and
+        // internal-transfer reservation for the same imported cashbook row.
+        return AcquireCashbookRowLocksCoreAsync(transactionId, ct);
+    }
+
+    private async Task AcquireCashbookRowLocksCoreAsync(Guid transactionId, CancellationToken ct)
+    {
+        await _db.AcquireTransactionLockAsync(
+            $"public-sector-budget-actual-source:{CompanyId:N}:{PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction}:{transactionId:N}", ct);
+        await _db.AcquireTransactionLockAsync(
+            $"ipsas24-cashbook-transfer-row:{CompanyId:N}:{transactionId:N}", ct);
+    }
+
+    private async Task<JournalEntry?> GetActiveSourceJournalAsync(
+        Guid journalId, JournalSource expectedSource, string expectedReference,
+        DateTime expectedDate, CancellationToken ct)
+    {
+        var journal = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+            .SingleOrDefaultAsync(x => x.Id == journalId && x.CompanyId == CompanyId, ct);
+        if (journal == null || journal.Source != expectedSource ||
+            journal.Status != JournalStatus.Posted || journal.ReversalOfId.HasValue ||
+            !string.Equals(journal.Reference, expectedReference, StringComparison.Ordinal) ||
+            journal.EntryDate.Date != expectedDate.Date ||
+            journal.Lines.Count < 2 ||
+            Math.Abs(journal.Lines.Sum(x => x.BaseDebit) -
+                journal.Lines.Sum(x => x.BaseCredit)) > 0.01m ||
+            journal.Lines.Any(x => x.Debit < 0m || x.Credit < 0m ||
+                x.BaseDebit < 0m || x.BaseCredit < 0m ||
+                (x.Debit > 0m && x.Credit > 0m) ||
+                (x.BaseDebit > 0m && x.BaseCredit > 0m) || x.ExchangeRate <= 0m ||
+                Math.Abs(x.BaseDebit - Math.Round(x.Debit * x.ExchangeRate, 6,
+                    MidpointRounding.AwayFromZero)) > 0.01m ||
+                Math.Abs(x.BaseCredit - Math.Round(x.Credit * x.ExchangeRate, 6,
+                    MidpointRounding.AwayFromZero)) > 0.01m))
+            return null;
+
+        if (await _db.JournalEntries.AsNoTracking().AnyAsync(x =>
+            x.CompanyId == CompanyId && x.ReversalOfId == journal.Id, ct))
+            return null;
+        return journal;
+    }
+
+    private async Task EnsureSourceRecordNotCapturedAsBudgetActualAsync(
+        PublicSectorBudgetActualSourceKind sourceKind, Guid sourceRecordId, CancellationToken ct)
+    {
+        if (await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
+            x.CompanyId == CompanyId && x.SourceKind == sourceKind &&
+            x.SourceRecordId == sourceRecordId &&
+            x.Status != PublicSectorBudgetActualStatus.Rejected &&
+            x.Status != PublicSectorBudgetActualStatus.Reversed, ct))
+            throw new InvalidOperationException("The source record is already used by a public-sector budget actual and cannot be matched to a second cashbook source.");
+    }
+
     private async Task EnsureTransactionNotCapturedAsBudgetActualAsync(Guid transactionId, CancellationToken ct)
     {
         var alreadyCaptured = await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
             x.CompanyId == CompanyId &&
             x.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
-            x.SourceRecordId == transactionId &&
+            (x.SourceRecordId == transactionId || x.ReversalSourceRecordId == transactionId) &&
             x.Status != PublicSectorBudgetActualStatus.Rejected &&
             x.Status != PublicSectorBudgetActualStatus.Reversed, ct);
         if (alreadyCaptured)

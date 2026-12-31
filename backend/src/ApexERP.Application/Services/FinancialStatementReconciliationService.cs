@@ -1,3 +1,4 @@
+using ApexERP.Domain.Common;
 using ApexERP.Application.Services;
 
 namespace ApexERP.Application.Services;
@@ -33,6 +34,17 @@ public static class FinancialStatementReconciliationService
             Sum(trialBalance.Sum(x => x.Debit) - trialBalance.Sum(x => x.Credit)),
             "Posted and reversed journal-line balances at the reporting date.");
 
+        var statementPeriodsMatch = equity.PeriodStart.Date == cashFlow.PeriodStart.Date &&
+            equity.PeriodEnd.Date == cashFlow.PeriodEnd.Date &&
+            equity.PeriodStart.Date <= equity.PeriodEnd.Date &&
+            cashFlow.PeriodStart.Date <= cashFlow.PeriodEnd.Date;
+        checks.Add(new ReportingReconciliationCheck(
+            "PER-001", "Cash-flow and changes-in-equity reporting periods agree",
+            statementPeriodsMatch ? 0m : 1m, statementPeriodsMatch,
+            statementPeriodsMatch
+                ? "Both movement statements cover the same valid reporting period."
+                : "The cash-flow and changes-in-equity statements have different or invalid reporting-period boundaries."));
+
         Add("BS-001", "Statement of financial position assets cross-cast",
             Sum(balanceSheet.TotalAssets - balanceSheet.Assets.Sum(x => x.Debit - x.Credit)),
             "Presented asset lines equal the statement total.");
@@ -45,6 +57,40 @@ public static class FinancialStatementReconciliationService
         Add("BS-004", "Accounting equation",
             Sum(balanceSheet.TotalAssets - balanceSheet.TotalLiabilities - balanceSheet.TotalEquity),
             "Assets equal liabilities plus equity.");
+
+        var expectedBalanceSheetLines = trialBalance
+            .Where(x => x.Type is GlAccountType.Asset or GlAccountType.Liability or GlAccountType.Equity)
+            .Where(x => x.Debit != 0m || x.Credit != 0m)
+            .GroupBy(x => x.Code, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
+        var presentedBalanceSheetLines = balanceSheet.Assets.Where(x => x.Debit != 0m || x.Credit != 0m)
+            .Select(x => (Line: x, Section: GlAccountType.Asset))
+            .Concat(balanceSheet.Liabilities.Where(x => x.Debit != 0m || x.Credit != 0m)
+                .Select(x => (Line: x, Section: GlAccountType.Liability)))
+            .Concat(balanceSheet.Equity.Where(x => x.Debit != 0m || x.Credit != 0m)
+                .Select(x => (Line: x, Section: GlAccountType.Equity)))
+            .GroupBy(x => x.Line.Code, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.ToList(), StringComparer.Ordinal);
+        var balanceSheetCodes = expectedBalanceSheetLines.Keys.Union(
+            presentedBalanceSheetLines.Keys, StringComparer.Ordinal);
+        var accountLineMismatches = balanceSheetCodes.Count(code =>
+        {
+            if (!expectedBalanceSheetLines.TryGetValue(code, out var expected) ||
+                !presentedBalanceSheetLines.TryGetValue(code, out var presented) ||
+                expected.Count != 1 || presented.Count != 1)
+                return true;
+            var source = expected[0];
+            var output = presented[0];
+            return source.Type != output.Section || source.Type != output.Line.Type ||
+                Math.Abs(source.Debit - output.Line.Debit) > 0.000001m ||
+                Math.Abs(source.Credit - output.Line.Credit) > 0.000001m;
+        });
+        checks.Add(new ReportingReconciliationCheck(
+            "BS-005", "Balance-sheet account lines agree to the trial balance",
+            accountLineMismatches, accountLineMismatches == 0,
+            accountLineMismatches == 0
+                ? "Every non-zero asset, liability and equity GL account appears exactly once in its correct statement section with its ledger balance."
+                : $"{accountLineMismatches} GL account line(s) are missing, duplicated, misclassified or differ from their trial-balance balances."));
 
         Add("PL-001", "Income statement income lines cross-cast",
             Sum(incomeStatement.TotalIncome - incomeStatement.IncomeLines.Sum(x => x.Credit - x.Debit)),
@@ -70,8 +116,8 @@ public static class FinancialStatementReconciliationService
             "Statement of changes in equity closing balance equals balance-sheet equity.");
 
         Add("CF-001", "Operating cash-flow detail cross-cast",
-            Sum(cashFlow.NetCashFromOperating - cashFlow.NetProfit - cashFlow.OperatingAdjustments.Sum(x => x.Amount)),
-            "Profit plus disclosed operating adjustments equals net operating cash flow.");
+            Sum(cashFlow.NetCashFromOperating - cashFlow.OperatingProfitStartingPoint - cashFlow.OperatingAdjustments.Sum(x => x.Amount)),
+            $"{cashFlow.OperatingProfitStartingPointLabel} plus disclosed operating adjustments equals net operating cash flow.");
         Add("CF-002", "Investing cash-flow detail cross-cast",
             Sum(cashFlow.NetCashFromInvesting - cashFlow.InvestingActivities.Sum(x => x.Amount)),
             "Investing cash-flow lines equal the investing subtotal.");

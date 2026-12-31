@@ -15,10 +15,11 @@ export default function PayrollPage() {
   const [statutoryEvidence, setStatutoryEvidence] = useState<any[]>([]);
   const [selectedEvidenceFile, setSelectedEvidenceFile] = useState<File | null>(null);
   const [evidenceDescription, setEvidenceDescription] = useState("");
-  const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "USD" });
+  const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "" });
   const [submissionForm, setSubmissionForm] = useState({ agency: "ZIMRA", submissionReference: "", evidenceReference: "" });
   const [ackForm, setAckForm] = useState({ agency: "ZIMRA", accepted: true, acknowledgementReference: "", evidenceReference: "" });
-  const [paymentForm, setPaymentForm] = useState({ agency: "ZIMRA", amount: 0, paymentReference: "", evidenceReference: "" });
+  const [paymentForm, setPaymentForm] = useState({ agency: "ZIMRA", bankTransactionId: "", paidAt: "", amount: 0, paymentReference: "", evidenceReference: "" });
+  const [eligibleStatutoryPayments, setEligibleStatutoryPayments] = useState<any[]>([]);
   const [leaveForm, setLeaveForm] = useState({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });
   const [departments, setDepartments] = useState<any[]>([]);
   const [departmentName, setDepartmentName] = useState("");
@@ -27,7 +28,7 @@ export default function PayrollPage() {
   const [employeeHistory, setEmployeeHistory] = useState<any[]>([]);
   const [historyEmployee, setHistoryEmployee] = useState<any>(null);
   const [employeeEditForm, setEmployeeEditForm] = useState<any>({});
-  const [lifecycleForm, setLifecycleForm] = useState({ eventType: "Transfer", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: "USD" });
+  const [lifecycleForm, setLifecycleForm] = useState({ eventType: "Transfer", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: "" });
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedRun, setSelectedRun] = useState<any>(null);
   const [payslip, setPayslip] = useState<any>(null);
@@ -35,8 +36,8 @@ export default function PayrollPage() {
   const [postingAccounts, setPostingAccounts] = useState({ salariesExpenseAccountId: "", nssaEmployerExpenseAccountId: "", payeControlAccountId: "", nssaControlAccountId: "", aidsLevyControlAccountId: "", netPayControlAccountId: "" });
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [newEmployee, setNewEmployee] = useState({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "USD", departmentId: "" });
-  const [runForm, setRunForm] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear(), currency: "USD" });
+  const [newEmployee, setNewEmployee] = useState({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "", departmentId: "" });
+  const [runForm, setRunForm] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear(), currency: "" });
 
   function load() {
     api.get("/payroll/employees").then((r) => setEmployees(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -47,6 +48,18 @@ export default function PayrollPage() {
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
   }
   useEffect(load, []);
+
+  useEffect(() => {
+    if (!selectedFilingId) {
+      setEligibleStatutoryPayments([]);
+      return;
+    }
+    let active = true;
+    api.get(`/payroll/statutory-returns/${selectedFilingId}/eligible-bank-transactions?agency=${paymentForm.agency}`)
+      .then((r) => { if (active) setEligibleStatutoryPayments(r.data); })
+      .catch((e) => { if (active) { setEligibleStatutoryPayments([]); setError(extractErrorMessage(e)); } });
+    return () => { active = false; };
+  }, [selectedFilingId, paymentForm.agency, filingEvents]);
 
   async function createDepartment(e: React.FormEvent) {
     e.preventDefault();
@@ -85,7 +98,7 @@ export default function PayrollPage() {
   }
 
   async function startEmployeeRehire(employee: any) {
-    setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: employee.currency || "USD" });
+    setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: employee.currency || "" });
     await openEmployeeHistory(employee);
   }
 
@@ -114,7 +127,7 @@ export default function PayrollPage() {
 
   async function setEmployeeActive(employee: any) {
     if (!employee.isActive) {
-      setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: employee.departmentId || "", position: "", basicSalary: "", currency: employee.currency || "USD" });
+      setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: employee.departmentId || "", position: "", basicSalary: "", currency: employee.currency || "" });
       await openEmployeeHistory(employee);
       setMsg("Record a dated rehire event with its reason before restoring this employee to active status.");
       return;
@@ -140,7 +153,7 @@ export default function PayrollPage() {
     e.preventDefault();
     try {
       await api.post("/payroll/employees", { ...newEmployee, departmentId: newEmployee.departmentId || null });
-      setNewEmployee({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "USD", departmentId: "" });
+      setNewEmployee({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "", departmentId: "" });
       setMsg("Employee created.");
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
@@ -255,10 +268,14 @@ export default function PayrollPage() {
     e.preventDefault();
     if (!selectedFilingId) return;
     try {
+      if (!paymentForm.bankTransactionId || paymentForm.amount <= 0 || !paymentForm.paymentReference.trim()) {
+        throw new Error("Select an eligible reconciled bank transaction before recording payment evidence.");
+      }
       const { data } = await api.post(`/payroll/statutory-returns/${selectedFilingId}/payment`, {
-        paidAt: new Date().toISOString(), ...paymentForm,
+        ...paymentForm,
       });
-      setMsg(`Payment evidence recorded. Outstanding liability: ${Number(data.outstanding).toFixed(2)}`);
+      setMsg(`Payment evidence recorded against bank transaction ${data.bankTransactionId}. Outstanding liability: ${Number(data.outstanding).toFixed(2)}`);
+      setPaymentForm({ ...paymentForm, bankTransactionId: "", paidAt: "", amount: 0, paymentReference: "" });
       await openStatutoryFiling(selectedFilingId);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -376,7 +393,7 @@ export default function PayrollPage() {
           </div>
           <div><label className="label">Position</label><input className="input" value={newEmployee.position} onChange={(e) => setNewEmployee({ ...newEmployee, position: e.target.value })} /></div>
           <div><label className="label">Department</label><select className="input" value={newEmployee.departmentId} onChange={e=>setNewEmployee({...newEmployee,departmentId:e.target.value})}><option value="">No department</option>{departments.filter(d=>d.isActive).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
-          <div><label className="label">Payroll currency</label><select className="input" value={newEmployee.currency} onChange={e=>setNewEmployee({...newEmployee,currency:e.target.value})}><option>USD</option><option>ZWL</option><option>ZWG</option></select></div>
+          <div><label className="label">Payroll currency</label><select className="input" value={newEmployee.currency} onChange={e=>setNewEmployee({...newEmployee,currency:e.target.value})}><option value="">Company functional currency (default)</option><option>USD</option><option>ZWL</option><option>ZWG</option></select></div>
           <div><label className="label">Start Date</label><input className="input" type="date" required value={newEmployee.startDate} onChange={(e) => setNewEmployee({ ...newEmployee, startDate: e.target.value })} /></div>
           <div><label className="label">Basic Salary</label><input className="input" type="number" required value={newEmployee.basicSalary} onChange={(e) => setNewEmployee({ ...newEmployee, basicSalary: Number(e.target.value) })} /></div>
           <button className="btn-primary w-full">Add Employee</button>
@@ -401,7 +418,7 @@ export default function PayrollPage() {
           <div><label className="label">Reason / reference</label><input className="input" aria-label="Reason / reference" required maxLength={1000} value={lifecycleForm.reason} onChange={e=>setLifecycleForm({...lifecycleForm,reason:e.target.value})}/></div>
           {["Transfer","Promotion","Rehire"].includes(lifecycleForm.eventType) && <div><label className="label">Department</label><select className="input" value={lifecycleForm.departmentId} onChange={e=>setLifecycleForm({...lifecycleForm,departmentId:e.target.value})}><option value="">Keep current department</option>{departments.filter(d=>d.isActive).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>}
           {["Promotion"].includes(lifecycleForm.eventType) && <div><label className="label">New position</label><input className="input" value={lifecycleForm.position} onChange={e=>setLifecycleForm({...lifecycleForm,position:e.target.value})}/></div>}
-          {["Promotion","SalaryChange"].includes(lifecycleForm.eventType) && <><div><label className="label">New basic salary</label><input className="input" type="number" min={0} step="0.01" value={lifecycleForm.basicSalary} onChange={e=>setLifecycleForm({...lifecycleForm,basicSalary:e.target.value})}/></div><div><label className="label">Currency</label><select className="input" value={lifecycleForm.currency} onChange={e=>setLifecycleForm({...lifecycleForm,currency:e.target.value})}><option>USD</option><option>ZWL</option><option>ZWG</option></select></div></>}
+          {["Promotion","SalaryChange"].includes(lifecycleForm.eventType) && <><div><label className="label">New basic salary</label><input className="input" type="number" min={0} step="0.01" value={lifecycleForm.basicSalary} onChange={e=>setLifecycleForm({...lifecycleForm,basicSalary:e.target.value})}/></div><div><label className="label">Currency</label><select className="input" value={lifecycleForm.currency} onChange={e=>setLifecycleForm({...lifecycleForm,currency:e.target.value})}><option value="">Keep current employee currency</option><option>USD</option><option>ZWL</option><option>ZWG</option></select></div></>}
           <div className="md:col-span-3"><button className="btn-primary">Record lifecycle event</button></div>
         </form>
         <div className="space-y-2">{employeeHistory.map(event=><div key={event.id} className="rounded border p-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong>{event.action.replace("Payroll.EmployeeLifecycle.","").replace("Payroll.EmployeeProfile.","")}</strong><span className="text-xs text-slate-500">{new Date(event.timestamp).toLocaleString()} · {event.userId || "System"}</span></div><details className="mt-2"><summary className="cursor-pointer text-xs">Before / after details</summary><pre className="mt-2 whitespace-pre-wrap overflow-x-auto text-xs">{JSON.stringify({before:event.beforeValueJson?JSON.parse(event.beforeValueJson):null,after:event.afterValueJson?JSON.parse(event.afterValueJson):null},null,2)}</pre></details></div>)}{employeeHistory.length===0&&<p className="text-sm text-slate-500">No lifecycle events recorded yet.</p>}</div>
@@ -449,7 +466,7 @@ export default function PayrollPage() {
           <h2 className="font-semibold">Run Payroll</h2>
           <div><label className="label">Month</label><input className="input" type="number" min={1} max={12} value={runForm.month} onChange={(e) => setRunForm({ ...runForm, month: Number(e.target.value) })} /></div>
           <div><label className="label">Year</label><input className="input" type="number" min="2000" max="2200" value={runForm.year} onChange={(e) => setRunForm({ ...runForm, year: Number(e.target.value) })} /></div>
-          <div><label className="label">Currency</label><select className="input" value={runForm.currency} onChange={e=>setRunForm({...runForm,currency:e.target.value})}><option>USD</option><option>ZWG</option><option>ZWL</option></select></div>
+          <div><label className="label">Currency</label><select className="input" value={runForm.currency} onChange={e=>setRunForm({...runForm,currency:e.target.value})}><option value="">Company functional currency (default)</option><option>USD</option><option>ZWG</option><option>ZWL</option></select></div>
           <button className="btn-primary w-full">Run Payroll</button>
           <p className="text-xs text-slate-400">Configure PAYE bands under ZW Tax Compliance before your first run.</p>
         </form>
@@ -461,7 +478,7 @@ export default function PayrollPage() {
           <form onSubmit={prepareStatutoryReturn} className="flex flex-wrap gap-2 items-end">
             <div><label className="label">Year</label><input className="input w-24" type="number" min={2000} max={2200} value={statutoryForm.year} onChange={(e) => setStatutoryForm({ ...statutoryForm, year: Number(e.target.value) })} /></div>
             <div><label className="label">Month</label><input className="input w-20" type="number" min={1} max={12} value={statutoryForm.month} onChange={(e) => setStatutoryForm({ ...statutoryForm, month: Number(e.target.value) })} /></div>
-            <div><label className="label">Currency</label><select className="input" value={statutoryForm.currency} onChange={(e) => setStatutoryForm({ ...statutoryForm, currency: e.target.value })}><option>USD</option><option>ZWL</option><option>ZWG</option></select></div>
+            <div><label className="label">Currency</label><select className="input" value={statutoryForm.currency} onChange={(e) => setStatutoryForm({ ...statutoryForm, currency: e.target.value })}><option value="">Company functional currency (default)</option><option>USD</option><option>ZWL</option><option>ZWG</option></select></div>
             <button className="btn-primary">Prepare return snapshot</button>
           </form>
         </div>
@@ -503,11 +520,21 @@ export default function PayrollPage() {
             </form>
             <form onSubmit={recordStatutoryPayment} className="space-y-2">
               <h4 className="text-sm font-semibold">Payment evidence</h4>
-              <select className="input" aria-label="Payment agency" value={paymentForm.agency} onChange={e=>setPaymentForm({...paymentForm,agency:e.target.value})}><option value="ZIMRA">ZIMRA</option><option value="NSSA">NSSA</option></select>
-              <input className="input" type="number" min="0.01" step="0.01" required placeholder="Amount" value={paymentForm.amount || ""} onChange={(e) => setPaymentForm({ ...paymentForm, amount: Number(e.target.value) })} />
-              <input className="input" required placeholder="Payment reference" value={paymentForm.paymentReference} onChange={(e) => setPaymentForm({ ...paymentForm, paymentReference: e.target.value })} />
-              <input className="input" required placeholder="Evidence reference / URI" value={paymentForm.evidenceReference} onChange={(e) => setPaymentForm({ ...paymentForm, evidenceReference: e.target.value })} />
-              <button className="btn-secondary w-full">Record payment</button>
+              <select className="input" aria-label="Payment agency" value={paymentForm.agency} onChange={e=>setPaymentForm({...paymentForm,agency:e.target.value,bankTransactionId:"",paidAt:"",amount:0,paymentReference:""})}><option value="ZIMRA">ZIMRA</option><option value="NSSA">NSSA</option></select>
+              <label className="label">Certified bank payment transaction</label>
+              <select className="input" aria-label="Certified bank payment transaction" required value={paymentForm.bankTransactionId} onChange={e=>{
+                const selected=eligibleStatutoryPayments.find((x:any)=>x.id===e.target.value);
+                setPaymentForm({...paymentForm,bankTransactionId:e.target.value,paidAt:selected?.transactionDate ?? "",amount:selected?.amount ?? 0,paymentReference:selected?.reference ?? ""});
+              }}>
+                <option value="">Select a reconciled payment</option>
+                {eligibleStatutoryPayments.map((x:any)=><option key={x.id} value={x.id}>{new Date(x.transactionDate).toLocaleDateString()} · {x.bankAccountName} · {Number(x.amount).toFixed(2)} {x.currency} · {x.reference}</option>)}
+              </select>
+              {eligibleStatutoryPayments.length===0&&<p className="text-xs text-slate-500">No eligible payment is available. Post the balanced bank/manual journal with reference PAYROLL-STATUTORY:{selectedFilingId.replaceAll("-","")}:{paymentForm.agency}, then independently authenticate, match and certify the bank statement.</p>}
+              <input className="input" readOnly value={paymentForm.paidAt ? new Date(paymentForm.paidAt).toLocaleDateString() : ""} placeholder="Payment date from bank statement" aria-label="Payment date from bank statement" />
+              <input className="input" type="number" readOnly value={paymentForm.amount || ""} placeholder="Amount from selected bank transaction" />
+              <input className="input" readOnly value={paymentForm.paymentReference} placeholder="Bank payment reference" />
+              <input className="input" required placeholder="Payment filing evidence reference / URI" value={paymentForm.evidenceReference} onChange={(e) => setPaymentForm({ ...paymentForm, evidenceReference: e.target.value })} />
+              <button className="btn-secondary w-full" disabled={!paymentForm.bankTransactionId}>Record linked payment</button>
             </form>
           </div>
         </div>}

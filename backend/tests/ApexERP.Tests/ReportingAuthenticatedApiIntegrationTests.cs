@@ -109,7 +109,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var unpostedArReceiptId = Guid.NewGuid();
         var unpostedApPaymentId = Guid.NewGuid();
 
-        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage","ap.invoices.post","reports.issuance.review","reports.issuance.approve","reports.issuance.publish","reports.accounting-policies.manage","reports.accounting-policies.review","reports.accounting-policies.approve","reports.accounting-policies.publish"]""";
+        const string permissions = """["gl.journals.reverse","group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage","ap.invoices.post","reports.issuance.review","reports.issuance.approve","reports.issuance.publish","reports.accounting-policies.manage","reports.accounting-policies.review","reports.accounting-policies.approve","reports.accounting-policies.publish"]""";
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.AddRange(
@@ -235,6 +235,41 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                     Credit = 50m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 50m
                 });
 
+            // Management-dashboard scenario analysis uses the three completed months
+            // preceding its January 2026 as-of date. Keep a small, independently posted
+            // income/expense baseline in Q4 2025; January 2026 reporting actuals remain
+            // isolated from this forecast baseline.
+            var scenarioBaseline = new JournalEntry
+            {
+                CompanyId = parentId, EntryNo = "P-2025-Q4-SCENARIO-BASELINE",
+                Description = "Completed-month management scenario baseline",
+                EntryDate = new DateTime(2025, 12, 15), PeriodId = parentPeriod2025,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.Add(scenarioBaseline);
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = scenarioBaseline.Id, GlAccountId = parentCashId,
+                    Debit = 20m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 20m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = scenarioBaseline.Id, GlAccountId = parentRevenueId,
+                    Credit = 20m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 20m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = scenarioBaseline.Id, GlAccountId = parentProjectExpenseId,
+                    Debit = 20m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 20m,
+                    ProjectId = parentProjectId, GrantId = parentGrantId, FundCentreId = parentFundCentreId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = scenarioBaseline.Id, GlAccountId = parentCashId,
+                    Credit = 20m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 20m
+                });
+
             seed.AssetCategories.Add(new AssetCategory
             {
                 Id = subsidiaryAssetCategoryId, CompanyId = subsidiaryId, Name = "Equipment",
@@ -250,7 +285,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 Name = "EUR reporting equipment", CategoryId = subsidiaryAssetCategoryId,
                 AcquisitionDate = new DateTime(2026, 1, 8), AcquisitionCost = 100m,
                 DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
-                ResidualValue = 0m, AccumulatedDepreciation = 10m, CurrentNbv = 110m,
+                ResidualValue = 0m, AccumulatedDepreciation = 10m, CumulativeRevaluationSurplus = 20m, CurrentNbv = 110m,
                 Status = AssetStatus.Active
             });
             seed.InventoryItems.AddRange(
@@ -298,19 +333,22 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 {
                     CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = new DateTime(2024, 12, 31), Rate = 1.4m,
-                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2024-12-31"
+                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2024-12-31",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2024, 12, 31, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = new DateTime(2025, 1, 1), Rate = 1.2m,
-                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2025-01-01"
+                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2025-01-01",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2025, 1, 1, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 1, 1), Rate = 1.5m,
-                    RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01"
+                    RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)
                 });
 
             Guid AddJournal(Guid companyId, Guid periodId, string number, DateTime date,
@@ -694,7 +732,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             item.GetProperty("scope").GetString() == "Entity" &&
             item.GetProperty("code").GetString() == "PPE");
         Assert.True(subsidiaryPpeDisclosure.GetProperty("sourceEvidenceCount").GetInt32() > 0);
-        Assert.Contains("fixed-asset register",
+        Assert.Contains("PPE",
             subsidiaryPpeDisclosure.GetProperty("sourceEvidenceStatus").GetString());
 
         Assert.DoesNotContain(crossJurisdictionChecklist, item =>
@@ -1144,19 +1182,22 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 {
                     CompanyId = parentId, FromCurrency = "CHF", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 1, 9), Rate = 1.1m,
-                    RateSource = "Historical transaction-date test quote", SourceReference = "API/FX/CHF-2026-01-09"
+                    RateSource = "Historical transaction-date test quote", SourceReference = "API/FX/CHF-2026-01-09",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 9, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = parentId, FromCurrency = "AUD", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 1, 31), Rate = 0.7m,
-                    RateSource = "Later-only historical-rate test quote", SourceReference = "API/FX/AUD-2026-01-31"
+                    RateSource = "Later-only historical-rate test quote", SourceReference = "API/FX/AUD-2026-01-31",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 31, 12, 0, 0, DateTimeKind.Utc)
                 },
                 new ExchangeRate
                 {
                     CompanyId = parentId, FromCurrency = "GBP", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 2, 1), Rate = 1.25m,
-                    RateSource = "Future-only test quote", SourceReference = "API/FX/FUTURE-2026-02-01"
+                    RateSource = "Future-only test quote", SourceReference = "API/FX/FUTURE-2026-02-01",
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 2, 1, 12, 0, 0, DateTimeKind.Utc)
                 });
             await historicalRateSeed.SaveChangesAsync();
         }
@@ -1221,6 +1262,17 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.True(dashboardResponse.StatusCode == HttpStatusCode.OK,
             $"Dashboard returned {dashboardResponse.StatusCode}: {await dashboardResponse.Content.ReadAsStringAsync()}");
         var dashboard = await dashboardResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var dashboardMismatchedAsOf = await client.PostAsJsonAsync(
+            "/api/v1/reports/management-dashboard?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31",
+            new
+            {
+                asOfDate = new DateTime(2026, 1, 30),
+                horizonMonths = 2,
+                scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
+            });
+        Assert.Equal(HttpStatusCode.BadRequest, dashboardMismatchedAsOf.StatusCode);
+        Assert.Contains("match", await dashboardMismatchedAsOf.Content.ReadAsStringAsync(),
+            StringComparison.OrdinalIgnoreCase);
         Assert.Equal(20m, dashboard.GetProperty("performance").GetProperty("current").GetProperty("revenue").GetDecimal());
         Assert.True(dashboard.TryGetProperty("operationalKpis", out _));
         Assert.True(dashboard.TryGetProperty("dataCoverage", out _));
@@ -1240,7 +1292,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 grantId = parentGrantId,
                 scenarios = new[] { new { name = "Base", monthlyRevenueGrowthPercent = 0m, monthlyExpenseGrowthPercent = 0m } }
             });
-        Assert.Equal(HttpStatusCode.OK, dashboardMultiBudgetResponse.StatusCode);
+        var dashboardMultiBudgetBody = await dashboardMultiBudgetResponse.Content.ReadAsStringAsync();
+        Assert.True(dashboardMultiBudgetResponse.StatusCode == HttpStatusCode.OK,
+            $"Management dashboard multi-budget request returned {(int)dashboardMultiBudgetResponse.StatusCode}: {dashboardMultiBudgetBody}");
         var multiBudgetDashboard = await dashboardMultiBudgetResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("scenarioAnalysis").GetProperty("actualsScope").GetString());
         Assert.Equal("grant", multiBudgetDashboard.GetProperty("approvedGrantBudget").GetProperty("scope").GetString());
