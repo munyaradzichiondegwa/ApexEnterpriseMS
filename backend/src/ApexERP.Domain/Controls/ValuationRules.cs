@@ -38,8 +38,14 @@ namespace ApexERP.Domain.Controls
         /// <summary>Inventory is carried at the lower of cost and net realisable value (IAS 2). Returns per-unit NRV and total write-down.</summary>
         public static (decimal NrvPerUnit, decimal WriteDown) NrvWriteDown(decimal quantity, decimal unitCost, decimal estimatedSellingPrice, decimal costsToSell)
         {
-            var nrv = estimatedSellingPrice - costsToSell;
-            return (nrv, nrv >= unitCost ? 0m : Math.Round((unitCost - nrv) * quantity, 2, MidpointRounding.ToEven));
+            if (quantity < 0m || unitCost < 0m || estimatedSellingPrice < 0m || costsToSell < 0m)
+                throw new ArgumentOutOfRangeException(nameof(quantity),
+                    "Inventory quantity, cost, selling price and costs to sell cannot be negative.");
+            // Inventory cannot be carried below zero. A negative net realisable value
+            // therefore floors the recoverable amount at zero, not below the cost basis.
+            var nrv = Math.Max(0m, estimatedSellingPrice - costsToSell);
+            var writeDown = Math.Max(0m, (unitCost - nrv) * quantity);
+            return (nrv, decimal.Round(writeDown, 6, MidpointRounding.AwayFromZero));
         }
 
         /// <summary>Credit exposure check (spec 17): open balance plus the new sale against the limit or an unexpired override.</summary>
