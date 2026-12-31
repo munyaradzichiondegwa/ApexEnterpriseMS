@@ -236,6 +236,13 @@ namespace ApexERP.API.Controllers
             {
                 return Conflict(new { error = "This provider payment reference has already been recorded for the liability." });
             }
+            catch (DbUpdateException exception) when (
+                exception.GetBaseException() is PostgresException postgres &&
+                postgres.SqlState == "P0001" &&
+                postgres.MessageText.Contains("Cumulative provider payments cannot exceed", StringComparison.Ordinal))
+            {
+                return BadRequest(new { error = "Cumulative provider payments cannot exceed the invoice supplier-payable amount after withholding tax." });
+            }
         }
 
         [HttpGet("supplier-finance/disclosures")]
