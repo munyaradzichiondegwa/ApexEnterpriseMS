@@ -617,13 +617,16 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The company's functional currency is not a valid three-letter currency code.");
             var list = lines.ToList();
 
-            if (settings.TryGetValue("gl.fx.rateTolerancePct", out var tolText) &&
-                decimal.TryParse(tolText, System.Globalization.NumberStyles.Number, inv, out var tolerance))
+            if (settings.TryGetValue("gl.fx.rateTolerancePct", out var tolText))
             {
-                var maxAge = settings.TryGetValue("gl.fx.rateMaxAgeDays", out var ageText) &&
-                    int.TryParse(ageText, out var configuredAge) ? configuredAge : 7;
-                if (maxAge < 0)
-                    throw new InvalidOperationException("The configured FX rate maximum age cannot be negative.");
+                if (!decimal.TryParse(tolText, System.Globalization.NumberStyles.Number, inv, out var tolerance) ||
+                    tolerance < 0m)
+                    throw new InvalidOperationException("The configured FX rate tolerance must be a valid non-negative percentage.");
+
+                var maxAge = 7;
+                if (settings.TryGetValue("gl.fx.rateMaxAgeDays", out var ageText) &&
+                    (!int.TryParse(ageText, System.Globalization.NumberStyles.Integer, inv, out maxAge) || maxAge < 0))
+                    throw new InvalidOperationException("The configured FX rate maximum age must be a valid non-negative whole number of days.");
 
                 foreach (var cur in list.Select(l => JournalValidator.NormaliseCurrency(l.Currency))
                     .Where(c => c != null && c != functionalCurrency).Distinct().ToList())
@@ -650,9 +653,24 @@ namespace ApexERP.Application.Services
                 }
             }
 
-            if (settings.TryGetValue("gl.fx.roundingAccountId", out var accText) && Guid.TryParse(accText, out var roundingAccountId))
+            if (settings.TryGetValue("gl.fx.roundingAccountId", out var accText))
             {
-                var roundingTolerance = settings.TryGetValue("gl.fx.roundingTolerance", out var rtText) && decimal.TryParse(rtText, System.Globalization.NumberStyles.Number, inv, out var rt) ? rt : 0.05m;
+                if (!Guid.TryParse(accText, out var roundingAccountId) || roundingAccountId == Guid.Empty)
+                    throw new InvalidOperationException("The configured FX rounding account identifier is invalid.");
+
+                var roundingTolerance = 0.05m;
+                if (settings.TryGetValue("gl.fx.roundingTolerance", out var rtText) &&
+                    (!decimal.TryParse(rtText, System.Globalization.NumberStyles.Number, inv, out roundingTolerance) ||
+                     roundingTolerance < 0m))
+                    throw new InvalidOperationException("The configured FX rounding tolerance must be a valid non-negative amount.");
+
+                var roundingAccount = await _db.GlAccounts.AsNoTracking().FirstOrDefaultAsync(account =>
+                    account.CompanyId == companyId && account.Id == roundingAccountId, ct)
+                    ?? throw new InvalidOperationException("The configured FX rounding account does not belong to this company.");
+                if (!roundingAccount.IsActive || !roundingAccount.IsPostable ||
+                    roundingAccount.Type is not (GlAccountType.Income or GlAccountType.Expense))
+                    throw new InvalidOperationException("The FX rounding account must be active, postable and classified as Income or Expense.");
+
                 var diff = list.Sum(l => JournalValidator.Round(l.Debit * l.ExchangeRate)) - list.Sum(l => JournalValidator.Round(l.Credit * l.ExchangeRate));
                 if (diff != 0m && Math.Abs(diff) <= roundingTolerance)
                     list.Add(diff > 0m
