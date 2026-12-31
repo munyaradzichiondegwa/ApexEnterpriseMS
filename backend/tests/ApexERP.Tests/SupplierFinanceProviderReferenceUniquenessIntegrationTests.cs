@@ -145,6 +145,8 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
         var invoiceId = Guid.NewGuid();
         var arrangementId = Guid.NewGuid();
         var liabilityId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
         var invoiceDate = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         var dueDate = invoiceDate.AddDays(30);
 
@@ -160,12 +162,26 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
                 Id = supplierId, CompanyId = companyId, Code = "SF-RACE-001",
                 Name = "Supplier finance race supplier", Currency = "USD", IsActive = true
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = ApexERP.Domain.Common.PeriodStatus.Open
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = journalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "AP-SF-RACE-JRN-001", EntryDate = invoiceDate,
+                Source = ApexERP.Domain.Common.JournalSource.AP, Reference = "AP-SF-RACE-001",
+                Status = ApexERP.Domain.Common.JournalStatus.Posted
+            });
             seed.ApInvoices.Add(new ApInvoice
             {
                 Id = invoiceId, CompanyId = companyId, InvoiceNo = "AP-SF-RACE-001",
                 SupplierId = supplierId, InvoiceDate = invoiceDate, DueDate = dueDate,
                 Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
-                Outstanding = 100m, WhtAmount = 0m
+                Outstanding = 100m, WhtAmount = 0m, Status = InvoiceStatus.Posted,
+                JournalEntryId = journalId
             });
             seed.SupplierFinanceArrangements.Add(new SupplierFinanceArrangement
             {
