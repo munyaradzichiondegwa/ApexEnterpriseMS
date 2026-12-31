@@ -153,7 +153,8 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             {
                 CompanyId = companyBId, FromCurrency = buyerCurrency, ToCurrency = "USD",
                 RateDate = new DateTime(2026, 1, 1), Rate = buyerToGroupRate.Value,
-                RateSource = "Test treasury rate", SourceReference = "TEST/IC/2026-01-01"
+                RateSource = "Test treasury rate", SourceReference = "TEST/IC/2026-01-01",
+                ApprovedBy = Guid.NewGuid(), ApprovedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc)
             });
         }
         if (addMatchedTransaction)
