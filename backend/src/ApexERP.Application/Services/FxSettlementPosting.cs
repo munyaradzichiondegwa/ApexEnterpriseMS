@@ -29,6 +29,10 @@ public static class FxSettlementPosting
         var start = date.Date.AddDays(-7);
         var rates = await db.ExchangeRates.Where(x => x.CompanyId == companyId &&
             x.RateDate >= start && x.RateDate < end && x.Rate > 0 &&
+            x.ApprovedBy.HasValue && x.ApprovedAt.HasValue &&
+            !string.IsNullOrWhiteSpace(x.RateSource) &&
+            !string.Equals(x.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(x.SourceReference) &&
             ((x.FromCurrency.ToUpper() == currency && x.ToCurrency.ToUpper() == functional) ||
              (x.FromCurrency.ToUpper() == functional && x.ToCurrency.ToUpper() == currency))).ToListAsync(ct);
         var selected = ExchangeRateResolver.SelectEffectiveRate(
