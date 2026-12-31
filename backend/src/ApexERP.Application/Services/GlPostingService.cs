@@ -115,6 +115,9 @@ namespace ApexERP.Application.Services
                 }
             }
 
+            await ValidatePostingDimensionsAsync(companyId, entryDate, validated,
+                allowHistoricalDimensions: reversalOfId.HasValue, ct);
+
             // Lock order: fiscal year -> period -> journal number. Posting and year-end close share this order.
             var period = await GetPeriodUnderLockAsync(companyId, entryDate, ct);
             EnsurePeriodOpen(period);
@@ -147,6 +150,74 @@ namespace ApexERP.Application.Services
 
             await _db.SaveChangesAsync(ct);
             return journal;
+        }
+
+        /// <summary>
+        /// Enforces company ownership and lifecycle validity for every accounting dimension at the
+        /// ledger boundary. Source modules still perform their richer business validations; this
+        /// shared check prevents manual journals and future posting paths from bypassing them.
+        /// Reversals retain historical dimensions even when a cost centre, fund centre, grant or
+        /// tax code has since been closed or expired, but those references must still belong here.
+        /// </summary>
+        private async Task ValidatePostingDimensionsAsync(
+            Guid companyId, DateTime entryDate, IReadOnlyCollection<ValidatedLine> lines,
+            bool allowHistoricalDimensions, CancellationToken ct)
+        {
+            var costCentreIds = lines.Where(x => x.Source.CostCentreId.HasValue)
+                .Select(x => x.Source.CostCentreId!.Value).Distinct().ToList();
+            if (costCentreIds.Count > 0)
+            {
+                var costCentres = await _db.CostCentres.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && costCentreIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (costCentres.Count != costCentreIds.Count)
+                    throw new InvalidOperationException("Every journal cost centre must belong to the posting company.");
+                if (!allowHistoricalDimensions && costCentres.Any(x => !x.IsActive))
+                    throw new InvalidOperationException("A journal cannot post to an inactive cost centre.");
+            }
+
+            var fundCentreIds = lines.Where(x => x.Source.FundCentreId.HasValue)
+                .Select(x => x.Source.FundCentreId!.Value).Distinct().ToList();
+            if (fundCentreIds.Count > 0)
+            {
+                var fundCentres = await _db.FundCentres.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && fundCentreIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (fundCentres.Count != fundCentreIds.Count)
+                    throw new InvalidOperationException("Every journal fund centre must belong to the posting company.");
+                if (!allowHistoricalDimensions && fundCentres.Any(x => x.IsClosed))
+                    throw new InvalidOperationException("A journal cannot post to a closed fund centre.");
+            }
+
+            var grantIds = lines.Where(x => x.Source.GrantId.HasValue)
+                .Select(x => x.Source.GrantId!.Value).Distinct().ToList();
+            if (grantIds.Count > 0)
+            {
+                var grants = await _db.Grants.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && grantIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (grants.Count != grantIds.Count)
+                    throw new InvalidOperationException("Every journal grant must belong to the posting company.");
+                if (!allowHistoricalDimensions && grants.Any(x =>
+                    x.Status != GrantStatus.Active || entryDate.Date < x.StartDate.Date ||
+                    entryDate.Date > x.EndDate.Date))
+                    throw new InvalidOperationException("A journal cannot post outside an active grant's approved date range.");
+            }
+
+            var taxCodeIds = lines.Where(x => x.Source.TaxCodeId.HasValue)
+                .Select(x => x.Source.TaxCodeId!.Value).Distinct().ToList();
+            if (taxCodeIds.Count > 0)
+            {
+                var taxCodes = await _db.TaxCodes.AsNoTracking()
+                    .Where(x => x.CompanyId == companyId && taxCodeIds.Contains(x.Id))
+                    .ToListAsync(ct);
+                if (taxCodes.Count != taxCodeIds.Count)
+                    throw new InvalidOperationException("Every journal tax code must belong to the posting company.");
+                if (!allowHistoricalDimensions && taxCodes.Any(x =>
+                    !x.IsActive || entryDate.Date < x.EffectiveFrom.Date ||
+                    (x.EffectiveTo.HasValue && entryDate.Date > x.EffectiveTo.Value.Date)))
+                    throw new InvalidOperationException("A journal cannot post with an inactive or out-of-period tax code.");
+            }
         }
 
         // =============================================================================================
