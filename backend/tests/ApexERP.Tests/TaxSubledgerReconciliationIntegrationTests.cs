@@ -276,6 +276,7 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
 
         // A direct GL reversal without the AR subledger pointer must still be found in
         // the reversal period, even though the original invoice date is in an earlier period.
+        var ar = new ArService(context, gl);
         var unlinkedInvoice = await ar.CreateInvoiceAsync(companyId, customerId, invoiceDate,
             "USD", 1m,
             new[] { new ArInvoiceLineRequest("Unlinked reversal evidence", 1m, 100m, taxCodeId, revenue.Id) },
