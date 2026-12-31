@@ -326,12 +326,14 @@ namespace ApexERP.Application.Services
         public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
             decimal residualValue, Guid? costCentreId, CancellationToken ct = default,
-            Guid? parentAssetId = null, Guid? acquisitionJournalLineId = null, string? assetTagValue = null)
+            Guid? parentAssetId = null, Guid? acquisitionJournalLineId = null, string? assetTagValue = null,
+            DateTime? availableForUseDate = null)
         {
             if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("An asset number and name are required.");
             if (acquisitionDate == default || acquisitionCost <= 0m || usefulLifeMonths <= 0 ||
-                residualValue < 0m || residualValue > acquisitionCost)
+                residualValue < 0m || residualValue > acquisitionCost ||
+                (availableForUseDate.HasValue && (availableForUseDate.Value == default || availableForUseDate.Value.Date < acquisitionDate.Date)))
                 throw new InvalidOperationException("Asset acquisition date, cost, useful life and residual value are invalid.");
             if (!Enum.IsDefined(typeof(DepreciationMethod), method))
                 throw new InvalidOperationException("A supported depreciation method is required.");
@@ -417,6 +419,7 @@ namespace ApexERP.Application.Services
                     Name = name.Trim(),
                     CategoryId = categoryId,
                     AcquisitionDate = acquisitionDate,
+                    AvailableForUseDate = availableForUseDate ?? acquisitionDate,
                     AcquisitionCost = acquisitionCost,
                     DepreciationMethod = method,
                     UsefulLifeMonths = usefulLifeMonths,
@@ -490,7 +493,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Company functional currency is not configured.");
                 var assets = await _db.FixedAssets.Include(a => a.Category)
                     .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active &&
-                        a.AcquisitionDate.Date <= periodDate.Date)
+                        (a.AvailableForUseDate ?? a.AcquisitionDate).Date <= periodDate.Date)
                     .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
                 var costCentreIds = assets.Where(a => a.CostCentreId.HasValue)
                     .Select(a => a.CostCentreId!.Value).Distinct().ToList();
@@ -526,7 +529,7 @@ namespace ApexERP.Application.Services
                     {
                         await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{asset.Id:N}", token);
                         var latestAssetEventDate = await GetLatestAssetEventDateAsync(
-                            companyId, asset.Id, asset.AcquisitionDate, token);
+                            companyId, asset.Id, asset.AvailableForUseDate ?? asset.AcquisitionDate, token);
                         if (periodDate.Date < latestAssetEventDate.Date)
                             throw new InvalidOperationException($"Depreciation for asset {asset.AssetNo} cannot be backdated before its latest depreciation, revaluation, impairment, component-allocation or component-disposal event.");
                         var amount = CalculateMonthlyDepreciation(asset, elapsedDepreciationPeriods.GetValueOrDefault(asset.Id));
