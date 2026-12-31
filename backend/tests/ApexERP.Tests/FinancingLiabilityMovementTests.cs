@@ -34,8 +34,8 @@ public class FinancingLiabilityMovementTests
             new[]
             {
                 (cash, CashFlowCategory.NotApplicable, 100m, 0m),
-                (loan, CashFlowCategory.Financing, 90m, 0m),
-                (expense, CashFlowCategory.Operating, 10m, 0m)
+                (loan, CashFlowCategory.Financing, 0m, 90m),
+                (expense, CashFlowCategory.Operating, 0m, 10m)
             }, new System.Collections.Generic.HashSet<System.Guid> { cash });
 
         Assert.Contains(loan, allocated);
@@ -52,8 +52,8 @@ public class FinancingLiabilityMovementTests
             new[]
             {
                 (cash, CashFlowCategory.NotApplicable, 100m, 0m),
-                (loan, CashFlowCategory.Financing, 90m, 0m),
-                (unknown, CashFlowCategory.NotApplicable, 10m, 0m)
+                (loan, CashFlowCategory.Financing, 0m, 90m),
+                (unknown, CashFlowCategory.NotApplicable, 0m, 10m)
             }, new System.Collections.Generic.HashSet<System.Guid> { cash });
 
         Assert.Empty(allocated);
