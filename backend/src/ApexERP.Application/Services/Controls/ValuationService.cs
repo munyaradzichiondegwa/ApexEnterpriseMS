@@ -353,20 +353,26 @@ namespace ApexERP.Application.Services
             return a;
         }
 
-        public async Task<InventoryNrvAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var a = await Load(companyId, id, ct);
-            if (a.Status != "Draft") throw new InvalidOperationException("Only draft assessments can be approved.");
-            await RequireApprovalAsync(companyId, approver, "InventoryWriteOff", a.WriteDownAmount, a.PreparedBy, ct);
-            a.Status = "Approved"; a.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "InventoryAssessment.Approved", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { a.WriteDownAmount });
-            await Db.SaveChangesAsync(ct); return a;
-        }
+        public Task<InventoryNrvAssessment> ApproveAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"inventory:valuation-assessment:{companyId:N}:{id:N}", token);
+                var a = await Load(companyId, id, token);
+                if (a.Status != "Draft") throw new InvalidOperationException("Only draft assessments can be approved.");
+                await RequireApprovalAsync(companyId, approver, "InventoryWriteOff", a.WriteDownAmount, a.PreparedBy, token);
+                a.Status = "Approved";
+                a.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "InventoryAssessment.Approved", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { a.WriteDownAmount });
+                await Db.SaveChangesAsync(token);
+                return a;
+            }, ct);
 
         public Task<InventoryNrvAssessment> PostAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"inventory:valuation-assessment:{companyId:N}:{id:N}", token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
                 await Db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{a.InventoryItemId:N}", token);
