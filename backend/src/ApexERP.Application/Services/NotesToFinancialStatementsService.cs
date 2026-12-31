@@ -36,7 +36,8 @@ namespace ApexERP.Application.Services
         public bool RequiresOtherChangeExplanation => OtherChangeSourceReferences.Count > 0;
         public IReadOnlyList<string> AmbiguousCashSourceReferences { get; init; } = Array.Empty<string>();
         public decimal UnallocatedChanges { get; init; }
-        public bool IsReconciled => Math.Abs(ReconciliationDifference) < 0.01m && AmbiguousCashSourceReferences.Count == 0;
+        public bool IsReconciled => Math.Abs(ReconciliationDifference) < 0.01m &&
+            Math.Abs(UnallocatedChanges) < 0.01m && AmbiguousCashSourceReferences.Count == 0;
     }
 
     internal static class SupplierFinanceDisclosureEvidence
