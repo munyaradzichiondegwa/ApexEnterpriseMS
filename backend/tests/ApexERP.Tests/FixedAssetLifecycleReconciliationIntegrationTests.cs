@@ -285,7 +285,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         {
             Id = revaluationReversalId, CompanyId = companyId, EntryNo = "FA-REVAL-HISTORY-REV",
             EntryDate = today.AddDays(1), PeriodId = periodId, Source = JournalSource.Assets,
-            Reference = assetNo, Status = JournalStatus.Posted, ReversalOfId = validRevaluationJournalId
+            Reference = "FA-UNRELATED-001", Status = JournalStatus.Posted, ReversalOfId = validRevaluationJournalId
         });
         await ctx.SaveChangesAsync();
         var reversedHistoryFailure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
