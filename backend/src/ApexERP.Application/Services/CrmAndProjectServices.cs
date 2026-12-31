@@ -178,14 +178,22 @@ namespace ApexERP.Application.Services
                 {
                     var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
                         r.FromCurrency == invoiceCurrency && r.ToCurrency == functionalCurrency &&
-                        r.RateDate <= order.OrderDate.Date && r.Rate > 0)
+                        r.RateDate <= order.OrderDate.Date && r.Rate > 0 &&
+                        r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
+                        !string.IsNullOrWhiteSpace(r.RateSource) &&
+                        !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(r.SourceReference))
                         .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
                     if (direct != null) fxRate = direct.Rate;
                     else
                     {
                         var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
                             r.FromCurrency == functionalCurrency && r.ToCurrency == invoiceCurrency &&
-                            r.RateDate <= order.OrderDate.Date && r.Rate > 0)
+                            r.RateDate <= order.OrderDate.Date && r.Rate > 0 &&
+                        r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
+                        !string.IsNullOrWhiteSpace(r.RateSource) &&
+                        !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(r.SourceReference))
                             .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
                         if (inverse == null)
                             throw new InvalidOperationException($"No exchange rate is configured from {invoiceCurrency} to {functionalCurrency} for the invoice date.");
