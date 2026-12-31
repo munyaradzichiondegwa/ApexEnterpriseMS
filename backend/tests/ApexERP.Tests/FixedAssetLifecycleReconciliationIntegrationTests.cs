@@ -220,6 +220,19 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.True(afterDepreciation.Reconciled,
             string.Join("; ", afterDepreciation.Rows.Single().Exceptions));
 
+        // A valid posted depreciation journal must still be rejected if its
+        // subledger period predates the asset's IAS 16 available-for-use date.
+        var chronologyAsset = await ctx.FixedAssets.SingleAsync(x => x.Id == assetId);
+        chronologyAsset.AvailableForUseDate = today.AddDays(1);
+        await ctx.SaveChangesAsync();
+        var prematureDepreciation = await service.GetLifecycleReconciliationAsync(companyId);
+        Assert.False(prematureDepreciation.Rows.Single().ChronologyValid);
+        Assert.False(prematureDepreciation.Rows.Single().JournalEvidenceComplete);
+        Assert.Contains(prematureDepreciation.Rows.Single().Exceptions,
+            x => x.Contains("before the asset was available for use under IAS 16"));
+        chronologyAsset.AvailableForUseDate = today.AddDays(-10);
+        await ctx.SaveChangesAsync();
+
         var draftDepreciationReversal = new JournalEntry
         {
             CompanyId = companyId, PeriodId = periodId, EntryNo = "FA-DEP-DRAFT-REV",
