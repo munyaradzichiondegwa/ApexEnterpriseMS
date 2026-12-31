@@ -10,6 +10,31 @@ namespace ApexERP.Tests;
 public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
 {
     [PostgresFact]
+    public async Task Grant_restriction_distinguishes_zero_budget_from_missing_budget()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenant = Guid.NewGuid(); var company = Guid.NewGuid(); var grant = Guid.NewGuid();
+        var account = Guid.NewGuid(); var donor = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenant, Name = "Zero budget tenant" });
+            seed.Companies.Add(new Company { Id = company, TenantId = tenant, Name = "Zero budget company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Customers.Add(new Customer { Id = donor, CompanyId = company, Code = "DONOR", Name = "Donor", Currency = "USD", IsActive = true });
+            seed.GlAccounts.Add(new GlAccount { Id = account, CompanyId = company, Code = "5000", Name = "Expense", Type = GlAccountType.Expense, IsActive = true });
+            seed.Grants.Add(new Grant { Id = grant, CompanyId = company, GrantNo = "G-0", Title = "Zero budget",
+                DonorCustomerId = donor, AwardAmount = 100m, Currency = "USD", StartDate = new DateTime(2026,1,1),
+                EndDate = new DateTime(2026,12,31), RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(company, tenantId: tenant);
+        var service = new GrantService(context);
+        Assert.False(await service.WouldExceedBudgetAsync(company, grant, account, 1m));
+        await service.SetBudgetLineAsync(company, grant, account, 2026, null, 0m);
+        Assert.True(await service.WouldExceedBudgetAsync(company, grant, account, 1m));
+        Assert.False(await service.WouldExceedBudgetAsync(company, grant, account, 0m));
+    }
+
+    [PostgresFact]
     public async Task Project_grant_and_public_sector_bridges_exclude_other_company_rows_and_expose_untagged_gl_adjustments()
     {
         await using var db = await TestDb.CreateAsync();
