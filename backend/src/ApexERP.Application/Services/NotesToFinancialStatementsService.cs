@@ -88,6 +88,24 @@ namespace ApexERP.Application.Services
     /// (contingent liabilities, subsequent events) which are inherently qualitative and captured via
     /// FinancialStatementNote for the preparer to complete.
     /// </summary>
+    internal static class FinancingJournalEvidence
+    {
+        internal static IReadOnlySet<Guid> ResolveAllocatedFinancingLiabilityAccounts(
+            IReadOnlyList<(Guid AccountId, CashFlowCategory Category, decimal Debit, decimal Credit)> lines,
+            IReadOnlySet<Guid> cashAccountIds)
+        {
+            var cashMovement = lines.Where(x => cashAccountIds.Contains(x.AccountId))
+                .Sum(x => x.Debit - x.Credit);
+            var counterparts = lines.Where(x => !cashAccountIds.Contains(x.AccountId));
+            var allocation = CashFlowActivityAllocationService.Resolve(
+                counterparts.Select(x => ((CashFlowCategory?)x.Category, x.Debit, x.Credit)),
+                cashMovement);
+            if (!allocation.IsValid) return new HashSet<Guid>();
+            return counterparts.Where(x => x.Category == CashFlowCategory.Financing)
+                .Select(x => x.AccountId).ToHashSet();
+        }
+    }
+
     public class NotesToFinancialStatementsService
     {
         private readonly ApexErpDbContext _db;
@@ -749,22 +767,14 @@ namespace ApexERP.Application.Services
                     select new { line.JournalEntryId, line.GlAccountId, account.CashFlowCategory, line.BaseDebit, line.BaseCredit }
                 ).ToListAsync(ct))
                 .Select(x => (x.JournalEntryId, x.GlAccountId, x.CashFlowCategory, x.BaseDebit, x.BaseCredit)).ToList();
-            var allocatedCashJournalIds = new HashSet<Guid>();
-            foreach (var journalId in cashJournalIds)
-            {
-                var lines = journalLineEvidence.Where(x => x.JournalId == journalId).ToList();
-                var cashMovement = lines.Where(x => eligibleCashIds.Contains(x.AccountId))
-                    .Sum(x => x.Debit - x.Credit);
-                var allocation = CashFlowActivityAllocationService.Resolve(
-                    lines.Where(x => !eligibleCashIds.Contains(x.AccountId))
-                        .Select(x => ((CashFlowCategory?)x.Category, x.Debit, x.Credit)),
-                    cashMovement);
-                if (allocation.IsValid) allocatedCashJournalIds.Add(journalId);
-            }
+            var allocatedFinancingAccountsByJournal = cashJournalIds.ToDictionary(journalId => journalId,
+                journalId => FinancingJournalEvidence.ResolveAllocatedFinancingLiabilityAccounts(
+                    journalLineEvidence.Where(x => x.JournalId == journalId)
+                        .Select(x => (x.AccountId, x.Category, x.Debit, x.Credit)).ToList(),
+                    eligibleCashIds));
             bool IsAllocatedCash(Guid journalId, Guid accountId) =>
-                allocatedCashJournalIds.Contains(journalId) &&
-                journalLineEvidence.Any(x => x.JournalId == journalId && x.AccountId == accountId &&
-                    x.Category == CashFlowCategory.Financing);
+                allocatedFinancingAccountsByJournal.TryGetValue(journalId, out var allocatedAccounts) &&
+                allocatedAccounts.Contains(accountId);
             var result = new List<FinancingLiabilityMovementLine>();
             foreach (var account in accounts)
             {
