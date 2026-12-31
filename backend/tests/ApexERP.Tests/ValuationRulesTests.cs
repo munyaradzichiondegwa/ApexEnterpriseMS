@@ -45,6 +45,20 @@ public sealed class ValuationRulesTests
     }
 
     [Fact]
+    public void IFRS9_ECL_rejects_a_gapped_effective_matrix()
+    {
+        var gapped = new[]
+        {
+            (new DateTime(2026, 1, 1), 0, 30, 1m),
+            (new DateTime(2026, 1, 1), 32, 9999, 5m)
+        };
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            ValuationRules.SelectEffectiveLossRateMatrix(gapped, new DateTime(2026, 12, 31)));
+        Assert.Contains("gaps or overlaps", error.Message);
+    }
+
+    [Fact]
     public void IFRS9_ECL_requires_a_matrix_effective_on_or_before_the_reporting_date()
     {
         var futureOnly = new[] { (new DateTime(2027, 1, 1), 0, 9999, 5m) };
