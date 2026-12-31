@@ -101,6 +101,8 @@ public sealed record TaxScheduleInput(SourceScheduleBasis Basis, decimal Account
     public string? TaxLossUtilisationEvidenceReference { get; init; }
     /// <summary>Controlled tax-credit schedule supporting credits deducted from current tax.</summary>
     public string? TaxCreditEvidenceReference { get; init; }
+    /// <summary>Enacted or substantively enacted current-tax rate evidence for the reporting period.</summary>
+    public string? CurrentTaxRateEvidenceReference { get; init; }
 }
 public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string TaxAuthority, string Currency,
     decimal GrossDeferredTaxAsset, decimal UnrecognisedAmount, decimal NetDeferredTaxAsset,
@@ -298,7 +300,11 @@ public static class FrameworkSourceScheduleEngine
             (input.TaxCredits == 0m ||
                 (!string.IsNullOrWhiteSpace(input.TaxCreditEvidenceReference) &&
                  input.Basis.SourceEvidenceReferences.Contains(
-                     input.TaxCreditEvidenceReference, StringComparer.Ordinal)));
+                     input.TaxCreditEvidenceReference, StringComparer.Ordinal))) &&
+            (input.TaxRatePercent == 0m ||
+                (!string.IsNullOrWhiteSpace(input.CurrentTaxRateEvidenceReference) &&
+                 input.Basis.SourceEvidenceReferences.Contains(
+                     input.CurrentTaxRateEvidenceReference, StringComparer.Ordinal)));
         var currentExpenseDifference = Math.Round(currentTax - roll.CurrentTaxExpense, 2, MidpointRounding.ToEven);
         var currentClosing = roll.OpeningPayable + roll.CurrentTaxExpense + roll.PriorPeriodAdjustment -
             roll.TaxPaid - roll.WithholdingCredits;
