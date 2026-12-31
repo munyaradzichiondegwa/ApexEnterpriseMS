@@ -185,6 +185,8 @@ public sealed class ReportingTenantIsolationIntegrationTests
             reports.GetTrialBalanceAsync(companyA, new DateTime(2026,6,30)));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             reports.GetIncomeStatementAsync(companyA, new DateTime(2026,6,1), new DateTime(2026,6,30)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            reports.GetFinancialTrendAsync(companyA, new DateTime(2026,6,1), new DateTime(2026,6,30)));
     }
 
 }
