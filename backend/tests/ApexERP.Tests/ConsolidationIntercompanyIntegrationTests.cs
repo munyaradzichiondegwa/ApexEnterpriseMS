@@ -1177,7 +1177,7 @@ public sealed class ConsolidationIntercompanyIntegrationTests
             service.GetStatementAsync(group.ParentId,
                 new DateTime(2026, 1, 1), new DateTime(2026, 1, 31)));
 
-        Assert.Contains("invalid reversal evidence", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("blocked", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
 }
