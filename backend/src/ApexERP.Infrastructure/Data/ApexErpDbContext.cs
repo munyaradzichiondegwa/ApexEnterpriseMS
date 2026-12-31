@@ -820,7 +820,6 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => x.ArrangementId);
             modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => x.ApInvoiceId);
             modelBuilder.Entity<SupplierFinanceLiability>().HasIndex(x => new { x.CompanyId, x.ArrangementId });
-            modelBuilder.Entity<SupplierFinanceProviderPayment>().HasIndex(x => new { x.CompanyId, x.SupplierFinanceLiabilityId, x.ProviderReference }).IsUnique();
             modelBuilder.Entity<SupplierFinanceProviderPayment>().HasIndex(x => x.SupplierFinanceLiabilityId);
             modelBuilder.Entity<SupplierFinanceProviderPayment>().ToTable(t => t.HasCheckConstraint("CK_SupplierFinanceProviderPayments_Amount", "\"Amount\" > 0"));
             modelBuilder.Entity<JournalEntry>().HasIndex(j => new { j.CompanyId, j.EntryNo }).IsUnique();

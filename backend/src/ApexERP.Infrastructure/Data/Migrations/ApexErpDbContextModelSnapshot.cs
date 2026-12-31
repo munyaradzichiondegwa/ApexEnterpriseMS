@@ -8609,7 +8609,6 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("SupplierFinanceLiabilityId");
-                    b.HasIndex("CompanyId", "SupplierFinanceLiabilityId", "ProviderReference").IsUnique();
                     b.ToTable("SupplierFinanceProviderPayments", t => t.HasCheckConstraint("CK_SupplierFinanceProviderPayments_Amount", "\"Amount\" > 0"));
                 });
 

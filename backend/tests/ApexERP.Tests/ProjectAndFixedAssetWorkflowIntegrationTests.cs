@@ -447,6 +447,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                     Name = "Acquired but not yet available", CategoryId = categoryId,
                     AcquisitionDate = new DateTime(2026, 1, 1), AvailableForUseDate = new DateTime(2026, 12, 15),
                     AcquisitionCost = 3600m, DepreciationMethod = DepreciationMethod.StraightLine,
+                    CostCentreId = costCentreId,
                     UsefulLifeMonths = 36, ResidualValue = 0m, AccumulatedDepreciation = 0m,
                     CurrentNbv = 3600m, Status = AssetStatus.Active
                 });

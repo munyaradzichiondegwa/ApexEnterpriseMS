@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "pr184-finance-remediation-2026-12-30",
+  "generatedFrom": "pr184-case-insensitive-supplier-finance-provider-reference-2026-12-31",
   "branch": "engineering/application-wide-gap-remediation-184",
-  "sourceFileCount": 115,
-  "migrationIdCount": 116,
+  "sourceFileCount": 116,
+  "migrationIdCount": 117,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2706,6 +2706,26 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261231200000"
+    },
+    {
+      "migrationId": "20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference",
+      "className": "EnforceCaseInsensitiveSupplierFinanceProviderReference",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference.cs",
+      "sourceSha": "760e9f08ae1cbe45d34e5d1993b7d5f078a33ec2",
+      "operations": {
+        "DropIndex": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "CompanyId",
+        "ProviderReference",
+        "SupplierFinanceLiabilityId",
+        "SupplierFinanceProviderPayments",
+        "UX_SupplierFinanceProviderPayments_CompanyId_LiabilityId_ProviderReference_CI",
+        "IX_SupplierFinanceProviderPayments_CompanyId_SupplierFinanceLiabilityId_ProviderReference"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261231210000"
     }
   ],
   "verificationBaseline": {
