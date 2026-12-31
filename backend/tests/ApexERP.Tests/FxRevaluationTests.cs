@@ -15,6 +15,8 @@ public sealed class FxRevaluationTests
     [InlineData("-100", "-100", "1.1", "-10")]
     [InlineData("100", "110", "1.1", "0")]
     [InlineData("0", "0", "1.1", "0")]
+    [InlineData("0", "12.34", "1.1", "-12.34")]
+    [InlineData("0", "-12.34", "1.1", "12.34")]
     [InlineData("100", "100", "0.9", "-10")]
     public void Monetary_item_revaluation_uses_closing_rate(
         string foreignBalance, string carryingAmount, string closingRate, string expected)
