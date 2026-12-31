@@ -356,6 +356,15 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal("6400", expense.AccountCode);
         Assert.Equal(250m, expense.PostedExpense);
 
+        // A lifetime budget is not comparable to partial-life actuals, even with direct attribution.
+        var project = await ctx.Projects.SingleAsync(x => x.Id == projectId);
+        project.Status = ProjectStatus.Active;
+        await ctx.SaveChangesAsync();
+        var openReport = await reporting.GetProjectGlBridgeAsync(companyId, projectId);
+        Assert.False(openReport.Comparable);
+        Assert.Equal(250m, openReport.PostedGlExpense);
+        Assert.Null(openReport.BudgetVariance);
+
         var original = await ctx.JournalEntries.SingleAsync(x => x.Reference == "PROJECT-DIRECT-001");
         var originalAttribution = await ctx.JournalLines
             .Where(line => line.JournalEntryId == original.Id)
