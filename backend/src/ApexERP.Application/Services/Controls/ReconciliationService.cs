@@ -4142,8 +4142,8 @@ namespace ApexERP.Application.Services
                         && line.JournalEntry.EntryDate < endExclusive)
                     .SumAsync(line => (decimal?)(line.BaseDebit - line.BaseCredit), ct) ?? 0m;
 
-            var rec = (await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
-            var pay = (await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
+            var rec = (await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && (i.Status == InvoiceStatus.Posted || i.Status == InvoiceStatus.Partial)).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
+            var pay = (await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && (i.Status == InvoiceStatus.Posted || i.Status == InvoiceStatus.Partial)).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
             var rows = ValuationRules.CashForecast(opening, asOf, rec, pay, weeks);
             return new
             {
