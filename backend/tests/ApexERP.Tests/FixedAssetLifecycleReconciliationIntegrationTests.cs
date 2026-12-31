@@ -258,7 +258,7 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         {
             Id = draftHistoricalRevaluationJournalId, CompanyId = companyId,
             EntryNo = "FA-REVAL-DRAFT-HISTORY", EntryDate = today, PeriodId = periodId,
-            Source = JournalSource.Assets, Reference = assetNo, Status = JournalStatus.Draft,
+            Source = JournalSource.Assets, Reference = "FA-UNRELATED-001", Status = JournalStatus.Draft,
             Lines = new List<JournalLine>
             {
                 new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 3m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 3m },
