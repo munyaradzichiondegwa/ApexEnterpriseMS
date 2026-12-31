@@ -229,9 +229,15 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
             }
         };
 
-        var result = await controller.RecordSupplierFinanceProviderPayment(
+        var missingEvidence = await controller.RecordSupplierFinanceProviderPayment(
             liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
                 25m, invoiceDate.AddDays(5), "pay-abc"), CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(missingEvidence);
+        Assert.False(interceptor.Inserted);
+
+        var result = await controller.RecordSupplierFinanceProviderPayment(
+            liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
+                25m, invoiceDate.AddDays(5), "pay-abc", "PROVIDER-STATEMENT-001"), CancellationToken.None);
 
         Assert.IsType<ConflictObjectResult>(result);
         Assert.True(interceptor.Inserted);
@@ -338,7 +344,7 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
 
         var result = await controller.RecordSupplierFinanceProviderPayment(
             liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
-                25m, invoiceDate.AddDays(5), "PAY-AFTER-REVERSAL"), CancellationToken.None);
+                25m, invoiceDate.AddDays(5), "PAY-AFTER-REVERSAL", "PROVIDER-STATEMENT-002"), CancellationToken.None);
 
         Assert.IsType<ConflictObjectResult>(result);
         await using var verify = db.NewContext(companyId, userId);
