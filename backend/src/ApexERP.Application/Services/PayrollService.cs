@@ -366,13 +366,21 @@ namespace ApexERP.Application.Services
                 {
                     var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
                         r.FromCurrency == run.Currency && r.ToCurrency == functionalCurrency &&
-                        r.RateDate <= entryDate && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
+                        r.RateDate <= entryDate && r.Rate > 0 &&
+                        r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
+                        !string.IsNullOrWhiteSpace(r.RateSource) &&
+                        !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(r.SourceReference)).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
                     if (direct != null) fxRate = direct.Rate;
                     else
                     {
                         var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
                             r.FromCurrency == functionalCurrency && r.ToCurrency == run.Currency &&
-                            r.RateDate <= entryDate && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
+                            r.RateDate <= entryDate && r.Rate > 0 &&
+                        r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
+                        !string.IsNullOrWhiteSpace(r.RateSource) &&
+                        !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(r.SourceReference)).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
                         if (inverse == null)
                             throw new InvalidOperationException($"No payroll exchange rate is configured from {run.Currency} to {functionalCurrency} for {entryDate:yyyy-MM-dd}.");
                         fxRate = 1m / inverse.Rate;
