@@ -483,8 +483,10 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Equal(2300m, (await verify.FixedAssets.SingleAsync(a => a.Id == futureAssetId)).CurrentNbv);
         Assert.Equal(3500m, (await verify.FixedAssets.SingleAsync(a => a.Id == notYetAvailableAssetId)).CurrentNbv);
         Assert.Equal(4, (await verify.DepreciationEntries.ToListAsync()).Count);
-        var depreciationJournal = await verify.JournalEntries.Include(x => x.Lines).SingleAsync();
-        Assert.All(depreciationJournal.Lines, line => Assert.Equal(costCentreId, line.CostCentreId));
+        var depreciationJournals = await verify.JournalEntries.Include(x => x.Lines).ToListAsync();
+        Assert.Equal(2, depreciationJournals.Count);
+        Assert.All(depreciationJournals.SelectMany(x => x.Lines),
+            line => Assert.Equal(costCentreId, line.CostCentreId));
     }
 
     [PostgresFact]
