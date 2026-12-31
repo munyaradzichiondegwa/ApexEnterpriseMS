@@ -447,13 +447,41 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
+                    var targetCarryingValue = Math.Max(0m, currentCarryingValue - a.WriteDownAmount);
                     var factor = currentCarryingValue <= 0m ? 1m :
-                        (currentCarryingValue - a.WriteDownAmount) / currentCarryingValue;
+                        targetCarryingValue / currentCarryingValue;
                     foreach (var layer in currentLayers)
                         layer.UnitCost = decimal.Round(layer.UnitCost * factor, 6, MidpointRounding.AwayFromZero);
-                    item.AverageCost = item.QuantityOnHand <= 0m ? 0m :
-                        decimal.Round((currentCarryingValue - a.WriteDownAmount) / item.QuantityOnHand,
-                            6, MidpointRounding.AwayFromZero);
+
+                    if (item.ValuationMethod == ValuationMethod.FIFO && currentLayers.Count > 0)
+                    {
+                        // Absorb any six-decimal layer-rounding remainder into the final
+                        // remaining layer so the stock subledger continues to equal the
+                        // exact amount credited to inventory in the GL journal.
+                        var lastLayer = currentLayers.Last();
+                        var roundedLayerValue = currentLayers.Sum(layer =>
+                            layer.RemainingQuantity * layer.UnitCost);
+                        var residual = targetCarryingValue - roundedLayerValue;
+                        if (residual != 0m)
+                        {
+                            lastLayer.UnitCost = decimal.Round(
+                                lastLayer.UnitCost + residual / lastLayer.RemainingQuantity,
+                                6, MidpointRounding.AwayFromZero);
+                        }
+                        var resultingCarryingValue = currentLayers.Sum(layer =>
+                            layer.RemainingQuantity * layer.UnitCost);
+                        if (Math.Abs(resultingCarryingValue - targetCarryingValue) > 0.000001m)
+                            throw new InvalidOperationException("FIFO layer rounding cannot reconcile the assessed write-down to the inventory control-account amount.");
+                        item.AverageCost = item.QuantityOnHand <= 0m ? 0m :
+                            decimal.Round(resultingCarryingValue / item.QuantityOnHand,
+                                6, MidpointRounding.AwayFromZero);
+                    }
+                    else
+                    {
+                        item.AverageCost = item.QuantityOnHand <= 0m ? 0m :
+                            decimal.Round(targetCarryingValue / item.QuantityOnHand,
+                                6, MidpointRounding.AwayFromZero);
+                    }
                 }
                 Db.InventoryMovements.Add(new InventoryMovement
                 {
