@@ -292,9 +292,15 @@ public sealed class TaxCompliancePeriodIntegrationTests
         Assert.Contains(vat.Exceptions, x => x.Contains("AP-POSTED-WITHOUT-JOURNAL", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AP-DRAFT-JOURNAL", StringComparison.Ordinal));
         Assert.Contains(vat.Exceptions, x => x.Contains("AP-CROSS-COMPANY-JOURNAL", StringComparison.Ordinal));
-        Assert.Equal(16m, vat.InputVat); // 5 active + 7 valid original + 4 original with a non-exact future reversal.
-        Assert.Equal(-1m, vat.NetVatPayable);
-        Assert.Equal(2, wht.Lines.Count);
+        // The cancelled AP invoice still has an exact posted source journal and no
+        // posted reversal. Cancellation metadata alone cannot erase its original tax
+        // movement; retain the source-backed VAT/WHT amount and surface the exception.
+        Assert.Equal(24m, vat.InputVat); // 5 active + 7 valid original + 4 non-exact reversal + 8 unlinked cancellation.
+        Assert.Equal(-9m, vat.NetVatPayable);
+        Assert.Equal(3, wht.Lines.Count);
+        var unlinkedWht = Assert.Single(wht.Lines, x => x.InvoiceNo == "AP-UNLINKED-REVERSAL");
+        Assert.Equal(2m, unlinkedWht.WhtAmount);
+        Assert.False(unlinkedWht.IsReversal);
         Assert.Equal(7, wht.Exceptions.Count);
         Assert.Contains(wht.Exceptions, x => x.Contains("AP-UNLINKED-REVERSAL", StringComparison.Ordinal));
         var activeWht = Assert.Single(wht.Lines, x => x.InvoiceNo == "AP-END-DAY");
