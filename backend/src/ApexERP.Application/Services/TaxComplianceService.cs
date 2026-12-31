@@ -502,8 +502,9 @@ namespace ApexERP.Application.Services
                 var sourceInvoiceValid = sourceInvoiceEvidence != null &&
                     sourceInvoiceEvidence.CompanyId == companyId &&
                     sourceInvoiceEvidence.SupplierId == note.SupplierId &&
-                    sourceInvoiceEvidence.Currency == note.Currency &&
-                    sourceInvoiceEvidence.ExchangeRate == note.ExchangeRate &&
+                    string.Equals(sourceInvoiceEvidence.Currency, note.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    sourceInvoiceEvidence.ExchangeRate > 0m &&
+                    !string.IsNullOrWhiteSpace(note.Currency) && note.ExchangeRate > 0m &&
                     sourceInvoiceEvidence.JournalEntryId.HasValue &&
                     sourceInvoiceJournal != null &&
                     sourceInvoiceJournal.Source == JournalSource.AP &&
@@ -527,7 +528,9 @@ namespace ApexERP.Application.Services
                             : sourceInvoiceEvidence.Status == InvoiceStatus.Cancelled &&
                                 sourceInvoiceEvidence.ReversedAtUtc.HasValue &&
                                 sourceInvoiceReversals[0].EntryDate.Date == sourceInvoiceEvidence.ReversedAtUtc.Value.Date &&
-                                sourceInvoiceReversals[0].EntryDate.Date >= note.CreditNoteDate.Date);
+                                sourceInvoiceReversals[0].EntryDate.Date >= note.CreditNoteDate.Date) &&
+                        await HasExactApTaxComponentsAsync(companyId, sourceInvoiceEvidence!,
+                            sourceInvoiceJournalEvidence, ct);
                 }
                 if (!sourceInvoiceValid || !note.JournalEntryId.HasValue ||
                     !journals.TryGetValue(note.JournalEntryId.Value, out var original) ||
