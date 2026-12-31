@@ -34,7 +34,8 @@ namespace ApexERP.Application.Services
         decimal ReconciliationDifference, IReadOnlyList<string> OtherChangeSourceReferences)
     {
         public bool RequiresOtherChangeExplanation => OtherChangeSourceReferences.Count > 0;
-        public bool IsReconciled => Math.Abs(ReconciliationDifference) < 0.01m;
+        public IReadOnlyList<string> AmbiguousCashSourceReferences { get; init; } = Array.Empty<string>();
+        public bool IsReconciled => Math.Abs(ReconciliationDifference) < 0.01m && AmbiguousCashSourceReferences.Count == 0;
     }
 
     /// <summary>IAS 7.44F–44H supplier-finance disclosure, with AP balances kept distinct from provider financing balances.</summary>
@@ -735,13 +736,23 @@ namespace ApexERP.Application.Services
                     .Where(line => journalIds.Contains(line.JournalEntryId) && eligibleCashIds.Contains(line.GlAccountId))
                     .Select(line => line.JournalEntryId).Distinct().ToListAsync(ct)).ToHashSet();
 
+            // A cash line does not establish that every liability movement was cash.
+            var journalAccountSets = journalIds.Count == 0
+                ? new Dictionary<Guid, List<Guid>>()
+                : (await _db.JournalLines.Where(l => journalIds.Contains(l.JournalEntryId))
+                    .Select(l => new { l.JournalEntryId, l.GlAccountId }).ToListAsync(ct))
+                    .GroupBy(l => l.JournalEntryId)
+                    .ToDictionary(g => g.Key, g => g.Select(l => l.GlAccountId).Distinct().ToList());
+            bool IsUnambiguousCash(Guid journalId, Guid accountId) =>
+                cashJournalIds.Contains(journalId) && journalAccountSets.TryGetValue(journalId, out var ids) &&
+                ids.All(id => id == accountId || eligibleCashIds.Contains(id));
             var result = new List<FinancingLiabilityMovementLine>();
             foreach (var account in accounts)
             {
                 var opening = openingByCode.GetValueOrDefault(account.Code);
                 var closing = closingByCode.GetValueOrDefault(account.Code);
                 var accountRows = rows.Where(x => x.GlAccountId == account.Id).ToList();
-                var cashFlows = accountRows.Where(x => cashJournalIds.Contains(x.JournalId) &&
+                var cashFlows = accountRows.Where(x => IsUnambiguousCash(x.JournalId, account.Id) &&
                         x.Source != JournalSource.FxRevaluation)
                     .Sum(x => x.BaseCredit - x.BaseDebit);
                 var fxChanges = accountRows.Where(x => x.Source == JournalSource.FxRevaluation)
@@ -750,14 +761,20 @@ namespace ApexERP.Application.Services
                         x.Source != JournalSource.FxRevaluation)
                     .Sum(x => x.BaseCredit - x.BaseDebit);
                 var otherReferences = accountRows
-                    .Where(x => !cashJournalIds.Contains(x.JournalId) && x.Source != JournalSource.FxRevaluation)
+                    .Where(x => !IsUnambiguousCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
                     .Select(x => $"{x.EntryNo} | {x.EntryDate:yyyy-MM-dd} | {x.Source} | {x.Reference ?? x.Description ?? "No journal description"}")
                     .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
 
                 result.Add(new FinancingLiabilityMovementLine(account.Code, account.Name,
                     opening, cashFlows, fxChanges, otherChanges, closing,
                     Math.Round(opening + cashFlows + fxChanges + otherChanges - closing, 2),
-                    otherReferences));
+                    otherReferences)
+                {
+                    AmbiguousCashSourceReferences = accountRows
+                        .Where(x => cashJournalIds.Contains(x.JournalId) &&
+                            !IsUnambiguousCash(x.JournalId, account.Id) && x.Source != JournalSource.FxRevaluation)
+                        .Select(x => $"{x.EntryNo}").Distinct().OrderBy(x => x).ToList()
+                });
             }
             return result;
         }
