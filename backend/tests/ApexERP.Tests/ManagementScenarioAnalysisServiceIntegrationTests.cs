@@ -9,6 +9,46 @@ namespace ApexERP.Tests;
 public sealed class ManagementScenarioAnalysisServiceIntegrationTests
 {
     [PostgresFact]
+    public async Task Credit_only_expense_baseline_remains_signed_in_scenarios()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var asOf = DateTime.UtcNow.Date;
+        var start = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-1);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Credit baseline tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Credit baseline company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Expense", Type = GlAccountType.Expense },
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = periodId, CompanyId = companyId,
+                Year = start.Year, PeriodNo = 1, StartDate = start, EndDate = start.AddMonths(1).AddDays(-1), Status = PeriodStatus.Open });
+            var journal = new JournalEntry { Id = Guid.NewGuid(), CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "CREDIT-BASE", Description = "Expense refund", EntryDate = start,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = cashId, Debit = 120m, BaseDebit = 120m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = expenseId, Credit = 120m, BaseCredit = 120m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var result = await new ManagementScenarioAnalysisService(context).RunAsync(companyId,
+            new ManagementScenarioAnalysisRequest(asOf, 1,
+                new[] { new ManagementScenarioAssumption("Baseline", 0m, 0m) }, ActualsMonths: 1));
+        Assert.Equal(-120m, result.ActualOperatingExpense);
+        Assert.Equal(-120m, result.AverageMonthlyOperatingExpense);
+        Assert.Equal(-120m, result.Scenarios.Single().Months.Single().ProjectedOperatingExpense);
+        Assert.Equal(120m, result.Scenarios.Single().Months.Single().ProjectedOperatingResult);
+    }
+
+    [PostgresFact]
     public async Task Management_scenarios_reject_an_unmatched_reversal_pointer()
     {
         await using var db = await TestDb.CreateAsync();
