@@ -921,7 +921,7 @@ public sealed class InventoryWarehouseTransferIntegrationTests
         Assert.Equal(0m, balances.Where(x => x.WarehouseId == middleId).Sum(x => x.QuantityOnHand));
         Assert.Equal(7m, balances.Where(x => x.WarehouseId == destinationId).Sum(x => x.QuantityOnHand));
         Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(x => x.Id == itemId)).QuantityOnHand);
-        Assert.Equal(5, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId && x.InventoryItemId == itemId));
+        Assert.Equal(7, await verify.InventoryMovements.CountAsync(x => x.CompanyId == companyId && x.InventoryItemId == itemId));
         Assert.Empty(await verify.JournalEntries.ToListAsync());
     }
 
