@@ -400,6 +400,12 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 CompanyId = companyId, Year = 2026, PeriodNo = 12,
                 StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
             });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2027, PeriodNo = 1,
+                StartDate = new DateTime(2027, 1, 1), EndDate = new DateTime(2027, 1, 31),
+                Status = PeriodStatus.Open
+            });
             seed.CostCentres.Add(new CostCentre
             {
                 Id = costCentreId, CompanyId = companyId, Code = "FA-OPS", Name = "Asset operations"
