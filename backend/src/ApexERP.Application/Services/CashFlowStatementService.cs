@@ -749,6 +749,7 @@ namespace ApexERP.Application.Services
             {
                 var nature = group.Key;
                 var groupAccounts = group.ToList();
+                var isCapitalisedInterestPaid = nature == CashFlowCategory.CapitalisedInterestPaid;
                 var expectedTypeValid = groupAccounts.All(account => nature switch
                 {
                     CashFlowCategory.InterestPaid => account.Type == GlAccountType.Expense,
@@ -794,12 +795,18 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                if (nature == CashFlowCategory.CapitalisedInterestPaid)
+                if (isCapitalisedInterestPaid)
                 {
-                    // Do not reuse IAS 7/IPSAS elections as an ASC 230 substitute.
-                    AddException(groupAccounts,
-                        "requires evidence-linked underlying-asset activity classification under IAS 7.33A or the applicable framework-specific policy; only the fixed US GAAP investing classification for qualifying PP&E and other productive assets is currently executable");
-                    continue;
+                    // IAS 7.32 includes interest paid whether expensed or capitalised.
+                    // Under IAS 7.34A–34D, the total is classified with interest paid;
+                    // the separate US GAAP investing treatment was resolved above.
+                    if (normalizedFrameworkCode is not ("IFRS" or "IFRS_FOR_SME"))
+                    {
+                        AddException(groupAccounts,
+                            "requires a framework-specific capitalised-interest cash-flow rule that is not yet executable");
+                        continue;
+                    }
+                    nature = CashFlowCategory.InterestPaid;
                 }
 
                 if (nature == CashFlowCategory.DividendsPaid && (presentation != null || requireIfrs18Profile))
@@ -878,11 +885,21 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
+                var categorySourceAccounts = isCapitalisedInterestPaid
+                    ? accounts.Where(account => account.CashFlowCategory == CashFlowCategory.InterestPaid &&
+                        account.Type == GlAccountType.Expense).ToList()
+                    : groupAccounts;
+                if (categorySourceAccounts.Count == 0)
+                {
+                    AddException(groupAccounts,
+                        "has no mapped interest-expense accounts from which to determine the IFRS 18 category for capitalised interest paid");
+                    continue;
+                }
                 var accountLineGroups = segment.AccountLines
-                    .Where(line => groupAccounts.Any(account => account.Id == line.AccountId))
+                    .Where(line => categorySourceAccounts.Any(account => account.Id == line.AccountId))
                     .GroupBy(line => line.AccountId)
                     .ToDictionary(group => group.Key, group => group.ToList());
-                var missingAccounts = groupAccounts.Where(account =>
+                var missingAccounts = categorySourceAccounts.Where(account =>
                     !accountLineGroups.TryGetValue(account.Id, out var mappings) || mappings.Count != 1).ToList();
                 if (missingAccounts.Count > 0)
                 {
@@ -891,9 +908,9 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                var accountLines = groupAccounts.ToDictionary(account => account.Id,
+                var accountLines = categorySourceAccounts.ToDictionary(account => account.Id,
                     account => accountLineGroups[account.Id][0].Category);
-                var relatedCategories = groupAccounts.Select(account => accountLines[account.Id])
+                var relatedCategories = categorySourceAccounts.Select(account => accountLines[account.Id])
                     .Distinct(StringComparer.Ordinal).ToArray();
                 var policyChoice = PolicyChoice(profile, nature);
                 string? resolvedCategory;
@@ -910,10 +927,10 @@ namespace ApexERP.Application.Services
                 else
                 {
                     resolvedCategory = policyChoice;
-                    if (resolvedCategory == null)
+                    if (resolvedCategory == null || !relatedCategories.Contains(resolvedCategory, StringComparer.Ordinal))
                     {
                         AddException(groupAccounts,
-                            "has related IFRS 18 P&L items in multiple categories and requires one approved IAS 7 cash-flow policy choice");
+                            "has related IFRS 18 P&L items in multiple categories and requires an approved IAS 7 cash-flow policy choice within those associated categories");
                         continue;
                     }
                 }
