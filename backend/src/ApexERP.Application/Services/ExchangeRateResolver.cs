@@ -10,6 +10,14 @@ public sealed record SelectedExchangeRate(ExchangeRate Rate, bool IsInverse);
 
 public static class ExchangeRateResolver
 {
+    public static int ResolveMaximumAgeDays(string? configuredValue)
+    {
+        if (string.IsNullOrWhiteSpace(configuredValue)) return 7;
+        if (!int.TryParse(configuredValue, out var days) || days < 0)
+            throw new InvalidOperationException("The configured FX rate maximum age must be a valid non-negative whole number of days.");
+        return days;
+    }
+
     public static bool IsApprovedRate(ExchangeRate rate) =>
         rate.Rate > 0m &&
         !string.IsNullOrWhiteSpace(rate.FromCurrency) &&
