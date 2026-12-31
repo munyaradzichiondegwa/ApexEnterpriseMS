@@ -338,13 +338,16 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Grant not found.");
             if (!grant.EnforceRestriction) return false;
 
-            var budget = await _db.GrantBudgetLines
-                .Where(l => l.GrantId == grantId && l.GlAccountId == glAccountId)
-                .SumAsync(l => l.BudgetAmount, ct);
-            if (budget == 0) return false; // no budget configured for this line = unrestricted
+            var budgetLines = _db.GrantBudgetLines
+                .Where(l => l.GrantId == grantId && l.GlAccountId == glAccountId);
+            // An explicitly approved zero budget is a restriction, not a missing budget.
+            if (!await budgetLines.AnyAsync(ct)) return false;
+            var budget = await budgetLines.SumAsync(l => l.BudgetAmount, ct);
 
             var actual = await _db.JournalLines
-                .Where(l => l.GrantId == grantId && l.GlAccountId == glAccountId && l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
+                .Where(l => l.GrantId == grantId && l.GlAccountId == glAccountId && l.JournalEntry!.CompanyId == companyId &&
+                    l.JournalEntry.Source != JournalSource.YearEnd &&
+                    (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed))
                 .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
 
             return actual + amount > budget;
