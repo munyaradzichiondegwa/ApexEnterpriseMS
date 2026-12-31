@@ -1256,12 +1256,17 @@ namespace ApexERP.Application.Services
                         }
                         else
                         {
-                            var previousDestinationQuantity = await _db.InventoryLotBalances
-                                .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
-                                    x.InventoryItemId == itemId && x.WarehouseId == destinationWarehouseId &&
-                                    x.LotNumber == sourceBalance.LotNumber &&
-                                    x.SerialNumber == sourceBalance.SerialNumber &&
-                                    x.ExpiryDate == sourceBalance.ExpiryDate, token);
+                            // FIFO trace balances must retain one source-movement identity per
+                            // cost-layer provenance. Merging receipts into one lot row would leave
+                            // later transfers unable to select every FIFO layer created by prior transfers.
+                            var previousDestinationQuantity = item.ValuationMethod == ValuationMethod.FIFO
+                                ? null
+                                : await _db.InventoryLotBalances
+                                    .FirstOrDefaultAsync(x => x.CompanyId == companyId &&
+                                        x.InventoryItemId == itemId && x.WarehouseId == destinationWarehouseId &&
+                                        x.LotNumber == sourceBalance.LotNumber &&
+                                        x.SerialNumber == sourceBalance.SerialNumber &&
+                                        x.ExpiryDate == sourceBalance.ExpiryDate, token);
                             sourceBalance.QuantityOnHand -= movedQuantity;
                             if (previousDestinationQuantity == null)
                             {
