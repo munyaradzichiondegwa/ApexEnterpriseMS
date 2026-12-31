@@ -274,6 +274,26 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         ctx.JournalEntries.Remove(await ctx.JournalEntries.SingleAsync(x => x.Id == draftHistoricalRevaluationJournalId));
         await ctx.SaveChangesAsync();
 
+        // A direct reversal sibling must also prevent the historical reserve replay
+        // from treating the original posted journal as still active.
+        var validRevaluationJournalId = await ctx.AssetRevaluations
+            .Where(x => x.CompanyId == companyId && x.FixedAssetId == assetId &&
+                x.JournalEntryId.HasValue)
+            .Select(x => x.JournalEntryId!.Value).FirstAsync();
+        var revaluationReversalId = Guid.NewGuid();
+        ctx.JournalEntries.Add(new JournalEntry
+        {
+            Id = revaluationReversalId, CompanyId = companyId, EntryNo = "FA-REVAL-HISTORY-REV",
+            EntryDate = today.AddDays(1), PeriodId = periodId, Source = JournalSource.Assets,
+            Reference = assetNo, Status = JournalStatus.Posted, ReversalOfId = validRevaluationJournalId
+        });
+        await ctx.SaveChangesAsync();
+        var reversedHistoryFailure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RevalueAsync(companyId, assetId, today.AddDays(2), fairValue + 10m, "Independent valuation"));
+        Assert.Contains("direct reversal", reversedHistoryFailure.Message);
+        ctx.JournalEntries.Remove(await ctx.JournalEntries.SingleAsync(x => x.Id == revaluationReversalId));
+        await ctx.SaveChangesAsync();
+
         var forgedRevaluationJournalId = Guid.NewGuid();
         ctx.JournalEntries.Add(new JournalEntry
         {
