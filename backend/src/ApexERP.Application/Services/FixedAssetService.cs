@@ -457,7 +457,7 @@ namespace ApexERP.Application.Services
             };
 
             var maxAllowable = asset.CurrentNbv - asset.ResidualValue;
-            return Math.Round(Math.Min(charge, maxAllowable), 6);
+            return JournalValidator.Round(Math.Min(charge, maxAllowable));
         }
 
         /// <summary>Runs depreciation for every active asset for the given period and posts one
