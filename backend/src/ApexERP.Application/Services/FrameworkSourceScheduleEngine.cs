@@ -65,6 +65,10 @@ public sealed record TaxTemporaryDifference(string Jurisdiction, string TaxAutho
     decimal UnrecognisedAmount)
 {
     public string SourceReference { get; init; } = string.Empty;
+    /// <summary>IAS 12 recoverability assessment for any recognised deferred-tax asset.</summary>
+    public bool ProbableFutureTaxableProfit { get; init; }
+    /// <summary>Controlled forecast or taxable-temporary-difference evidence supporting DTA recoverability.</summary>
+    public string RecoverabilityEvidenceReference { get; init; } = string.Empty;
 }
 public sealed record CurrentTaxRollForward(decimal OpeningPayable, decimal CurrentTaxExpense,
     decimal PriorPeriodAdjustment, decimal TaxPaid, decimal WithholdingCredits, decimal ClosingPayableReported);
@@ -322,6 +326,12 @@ public static class FrameworkSourceScheduleEngine
                     unrecognised += item.UnrecognisedAmount;
                     if (item.RecognisedDeferredTaxAsset < 0m || item.RecognisedDeferredTaxLiability != 0m)
                         throw new InvalidOperationException("Deductible temporary differences must map to deferred tax assets, not deferred tax liabilities.");
+                    if (item.RecognisedDeferredTaxAsset > 0m &&
+                        (!item.ProbableFutureTaxableProfit ||
+                         string.IsNullOrWhiteSpace(item.RecoverabilityEvidenceReference) ||
+                         !input.Basis.SourceEvidenceReferences.Contains(
+                             item.RecoverabilityEvidenceReference, StringComparer.Ordinal)))
+                        complete = false;
                 }
                 else
                 {
