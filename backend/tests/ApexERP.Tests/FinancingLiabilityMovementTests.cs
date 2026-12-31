@@ -36,4 +36,26 @@ public class FinancingLiabilityMovementTests
         Assert.False(movement.IsReconciled);
         Assert.True(movement.RequiresOtherChangeExplanation);
     }
+
+    [Fact]
+    public void Cash_and_single_liability_are_supported_but_mixed_journals_are_not()
+    {
+        var journal = System.Guid.NewGuid();
+        var loan = System.Guid.NewGuid();
+        var cash = System.Guid.NewGuid();
+        var expense = System.Guid.NewGuid();
+        var cashJournals = new System.Collections.Generic.HashSet<System.Guid> { journal };
+        var cashAccounts = new System.Collections.Generic.HashSet<System.Guid> { cash };
+        var accounts = new System.Collections.Generic.Dictionary<System.Guid, System.Collections.Generic.List<System.Guid>>
+        {
+            [journal] = new() { loan, cash }
+        };
+        Assert.True(FinancingJournalEvidence.IsUnambiguousCash(journal, loan, cashJournals, accounts, cashAccounts));
+        accounts[journal].Add(expense);
+        Assert.False(FinancingJournalEvidence.IsUnambiguousCash(journal, loan, cashJournals, accounts, cashAccounts));
+        accounts[journal] = new() { loan, expense };
+        Assert.False(FinancingJournalEvidence.IsUnambiguousCash(journal, loan, cashJournals, accounts, cashAccounts));
+        accounts[journal] = new() { cash };
+        Assert.False(FinancingJournalEvidence.IsUnambiguousCash(journal, loan, cashJournals, accounts, cashAccounts));
+    }
 }
