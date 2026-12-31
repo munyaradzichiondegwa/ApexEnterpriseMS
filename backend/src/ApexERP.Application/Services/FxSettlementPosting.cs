@@ -25,8 +25,12 @@ public static class FxSettlementPosting
         string currency, string functional, DateTime date, CancellationToken ct)
     {
         if (string.Equals(currency, functional, StringComparison.OrdinalIgnoreCase)) return 1m;
+        var configuredMaxAge = await db.CompanySettings
+            .Where(setting => setting.CompanyId == companyId && setting.Key == "gl.fx.rateMaxAgeDays")
+            .Select(setting => setting.Value).SingleOrDefaultAsync(ct);
+        var maxAgeDays = ExchangeRateResolver.ResolveMaximumAgeDays(configuredMaxAge);
         var end = date.Date.AddDays(1);
-        var start = date.Date.AddDays(-7);
+        var start = date.Date.AddDays(-maxAgeDays);
         var rates = await db.ExchangeRates.Where(x => x.CompanyId == companyId &&
             x.RateDate >= start && x.RateDate < end && x.Rate > 0 &&
             x.ApprovedBy.HasValue && x.ApprovedAt.HasValue &&
@@ -38,7 +42,7 @@ public static class FxSettlementPosting
         var selected = ExchangeRateResolver.SelectEffectiveRate(
             rates.Where(x => x.FromCurrency.Equals(currency, StringComparison.OrdinalIgnoreCase)),
             rates.Where(x => x.FromCurrency.Equals(functional, StringComparison.OrdinalIgnoreCase)), date)
-            ?? throw new InvalidOperationException("A settlement-date exchange rate within seven days is required.");
+            ?? throw new InvalidOperationException($"An approved settlement-date exchange rate within {maxAgeDays} days is required.");
         return selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
     }
     public static async Task<Guid> AccountAsync(ApexErpDbContext db, Guid companyId, bool gain, CancellationToken ct)
