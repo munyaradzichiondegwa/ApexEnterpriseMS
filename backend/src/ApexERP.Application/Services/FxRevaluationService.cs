@@ -167,7 +167,11 @@ public sealed class FxRevaluationService
         var directRates = await _db.ExchangeRates
             .Where(r => r.CompanyId == companyId && currencies.Contains(r.FromCurrency.ToUpper()) &&
                 r.ToCurrency.ToUpper() == functionalCurrency && r.RateDate < asOfExclusive &&
-                r.RateDate >= asOfDate.Date.AddDays(-7) && r.Rate > 0)
+                r.RateDate >= asOfDate.Date.AddDays(-7) && r.Rate > 0 &&
+                r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
+                !string.IsNullOrWhiteSpace(r.RateSource) &&
+                !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(r.SourceReference))
             .OrderByDescending(r => r.RateDate)
             .ThenByDescending(r => r.IsManualOverride)
             .ThenBy(r => r.Id)
