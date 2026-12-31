@@ -176,29 +176,26 @@ namespace ApexERP.Application.Services
                 var fxRate = 1m;
                 if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
                 {
-                    var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                        r.FromCurrency == invoiceCurrency && r.ToCurrency == functionalCurrency &&
-                        r.RateDate <= order.OrderDate.Date && r.Rate > 0 &&
-                        r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
-                        !string.IsNullOrWhiteSpace(r.RateSource) &&
-                        !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrWhiteSpace(r.SourceReference))
-                        .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
-                    if (direct != null) fxRate = direct.Rate;
-                    else
-                    {
-                        var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                            r.FromCurrency == functionalCurrency && r.ToCurrency == invoiceCurrency &&
-                            r.RateDate <= order.OrderDate.Date && r.Rate > 0 &&
-                        r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
-                        !string.IsNullOrWhiteSpace(r.RateSource) &&
-                        !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
-                        !string.IsNullOrWhiteSpace(r.SourceReference))
-                            .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
-                        if (inverse == null)
-                            throw new InvalidOperationException($"No exchange rate is configured from {invoiceCurrency} to {functionalCurrency} for the invoice date.");
-                        fxRate = 1m / inverse.Rate;
-                    }
+                    var configuredMaxAge = await _db.CompanySettings
+                        .Where(setting => setting.CompanyId == companyId && setting.Key == "gl.fx.rateMaxAgeDays")
+                        .Select(setting => setting.Value).SingleOrDefaultAsync(token);
+                    var maxAgeDays = ExchangeRateResolver.ResolveMaximumAgeDays(configuredMaxAge);
+                    var rates = await _db.ExchangeRates.Where(rate => rate.CompanyId == companyId &&
+                        rate.RateDate <= order.OrderDate.Date &&
+                        rate.RateDate >= order.OrderDate.Date.AddDays(-maxAgeDays) &&
+                        rate.Rate > 0m &&
+                        ((rate.FromCurrency.ToUpper() == invoiceCurrency.ToUpper() &&
+                          rate.ToCurrency.ToUpper() == functionalCurrency) ||
+                         (rate.FromCurrency.ToUpper() == functionalCurrency &&
+                          rate.ToCurrency.ToUpper() == invoiceCurrency.ToUpper())))
+                        .ToListAsync(token);
+                    var selectedRate = ExchangeRateResolver.SelectEffectiveRate(
+                        rates.Where(rate => rate.FromCurrency.Equals(invoiceCurrency, StringComparison.OrdinalIgnoreCase)),
+                        rates.Where(rate => rate.FromCurrency.Equals(functionalCurrency, StringComparison.OrdinalIgnoreCase)),
+                        order.OrderDate.Date);
+                    if (selectedRate == null)
+                        throw new InvalidOperationException($"No approved exchange rate is configured from {invoiceCurrency} to {functionalCurrency} within {maxAgeDays} days of the invoice date.");
+                    fxRate = selectedRate.IsInverse ? 1m / selectedRate.Rate.Rate : selectedRate.Rate.Rate;
                 }
 
                 var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, order.OrderDate,
