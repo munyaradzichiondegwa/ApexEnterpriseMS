@@ -2711,7 +2711,7 @@
       "migrationId": "20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference",
       "className": "EnforceCaseInsensitiveSupplierFinanceProviderReference",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference.cs",
-      "sourceSha": "760e9f08ae1cbe45d34e5d1993b7d5f078a33ec2",
+      "sourceSha": "6bd38239d0326b9f0d916fca598de22a9eac0a73",
       "operations": {
         "DropIndex": 1,
         "Sql": 1

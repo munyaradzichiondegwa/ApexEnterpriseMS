@@ -17,6 +17,19 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 table: "SupplierFinanceProviderPayments");
 
             migrationBuilder.Sql("""
+                DO $migration$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1
+                        FROM "SupplierFinanceProviderPayments"
+                        GROUP BY "CompanyId", "SupplierFinanceLiabilityId", lower("ProviderReference")
+                        HAVING COUNT(*) > 1
+                    ) THEN
+                        RAISE EXCEPTION 'Cannot enforce case-insensitive supplier-finance provider-reference uniqueness: existing case-only duplicates must be reconciled against provider evidence before retrying.';
+                    END IF;
+                END;
+                $migration$;
+
                 CREATE UNIQUE INDEX "UX_SupplierFinanceProviderPayments_CompanyId_LiabilityId_ProviderReference_CI"
                 ON "SupplierFinanceProviderPayments"
                     ("CompanyId", "SupplierFinanceLiabilityId", lower("ProviderReference"));
