@@ -245,6 +245,35 @@ public sealed class FixedAssetLifecycleReconciliationIntegrationTests
         Assert.True(afterValidRevaluation.Rows.Single().JournalEvidenceComplete,
             string.Join("; ", afterValidRevaluation.Rows.Single().Exceptions));
 
+        // A linked Draft revaluation journal is not immutable posted accounting
+        // evidence and must not be folded into the next reserve/P&L-loss replay.
+        var draftHistoricalRevaluationJournalId = Guid.NewGuid();
+        var draftHistoricalRevaluation = new AssetRevaluation
+        {
+            CompanyId = companyId, FixedAssetId = assetId, RevaluationDate = today,
+            NbvBeforeRevaluation = fairValue, FairValue = fairValue + 3m,
+            SurplusAmount = 3m, JournalEntryId = draftHistoricalRevaluationJournalId
+        };
+        ctx.JournalEntries.Add(new JournalEntry
+        {
+            Id = draftHistoricalRevaluationJournalId, CompanyId = companyId,
+            EntryNo = "FA-REVAL-DRAFT-HISTORY", EntryDate = today, PeriodId = periodId,
+            Source = JournalSource.Assets, Reference = assetNo, Status = JournalStatus.Draft,
+            Lines = new List<JournalLine>
+            {
+                new() { Id = Guid.NewGuid(), GlAccountId = assetAccountId, Debit = 3m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 3m },
+                new() { Id = Guid.NewGuid(), GlAccountId = surplusAccountId, Credit = 3m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 3m }
+            }
+        });
+        ctx.AssetRevaluations.Add(draftHistoricalRevaluation);
+        await ctx.SaveChangesAsync();
+        var draftHistoryFailure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.RevalueAsync(companyId, assetId, today.AddDays(1), fairValue + 10m, "Independent valuation"));
+        Assert.Contains("posted, asset-specific, unreversed", draftHistoryFailure.Message);
+        ctx.AssetRevaluations.Remove(draftHistoricalRevaluation);
+        ctx.JournalEntries.Remove(await ctx.JournalEntries.SingleAsync(x => x.Id == draftHistoricalRevaluationJournalId));
+        await ctx.SaveChangesAsync();
+
         var forgedRevaluationJournalId = Guid.NewGuid();
         ctx.JournalEntries.Add(new JournalEntry
         {
