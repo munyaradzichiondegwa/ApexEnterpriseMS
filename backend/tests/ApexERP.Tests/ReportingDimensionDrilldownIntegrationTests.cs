@@ -78,8 +78,6 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
             seed.JournalEntries.AddRange(ownJournal, otherJournal, yearEndJournal);
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = ownJournal.Id, GlAccountId = accountId, CostCentreId = costCentreId, GrantId = grantId, FundCentreId = fundCentreId, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m },
-                // A corrupted cross-company account reference must not enter the selected company's analytics.
-                new JournalLine { JournalEntryId = ownJournal.Id, GlAccountId = otherAccountId, CostCentreId = costCentreId, GrantId = grantId, FundCentreId = fundCentreId, Credit = 700m, BaseCredit = 700m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = otherJournal.Id, GlAccountId = otherAccountId, CostCentreId = otherCostCentreId, Credit = 900m, BaseCredit = 900m, Currency = "USD", ExchangeRate = 1m },
                 // Closing transfers are excluded from operating dimension analytics.
                 new JournalLine { JournalEntryId = yearEndJournal.Id, GlAccountId = accountId, CostCentreId = costCentreId, Credit = 300m, BaseCredit = 300m, Currency = "USD", ExchangeRate = 1m });
@@ -185,6 +183,39 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
         Assert.Equal(1, row.LineCount);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetAsync(companyId, "project", otherProjectId, start, end));
+    }
+
+    [PostgresFact]
+    public async Task Dimensional_drilldown_fails_closed_on_foreign_company_gl_account_references()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyA = Guid.NewGuid();
+        var companyB = Guid.NewGuid();
+        var segmentId = Guid.NewGuid();
+        var accountA = Guid.NewGuid();
+        var accountB = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.AddRange(
+                new Company { Id = companyA, Name = "Drilldown owner A", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = companyB, Name = "Drilldown owner B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Segments.Add(new Segment { Id = segmentId, CompanyId = companyA, Code = "SEG-A", Name = "Segment A" });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = accountA, CompanyId = companyA, Code = "1000", Name = "Cash A", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = accountB, CompanyId = companyB, Code = "4000", Name = "Revenue B", Type = GlAccountType.Income, Currency = "USD" });
+            var journal = new JournalEntry { CompanyId = companyA, PeriodId = periodId, EntryNo = "DRILLDOWN-FOREIGN-GL",
+                EntryDate = new DateTime(2026, 6, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = accountA, Debit = 50m, BaseDebit = 50m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = accountB, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyA);
+        var service = new ReportingDimensionDrilldownService(context);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetAsync(companyA, "segment", segmentId, new DateTime(2026, 6, 1), new DateTime(2026, 6, 30)));
     }
 
 }
