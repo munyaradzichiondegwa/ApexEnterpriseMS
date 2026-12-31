@@ -9,7 +9,7 @@ public sealed class FrameworkSourceScheduleEngineTests
         new(Guid.NewGuid(), "USD", new[] { "GL-TRIAL-BALANCE-2026", "SUBLEDGER-EXPORT-2026",
             "ACT-2026-001", "ACT-2026-001-SENS", "PRICE-2026-12-31", "CURVE-2026-12-31",
             "CURVE-2026-12-31-L", "VALUATION-2026-12-31", "VALUATION-2026-12-31-L",
-            "TAX-RECOVERABILITY-2026" },
+            "TAX-RECOVERABILITY-2026", "TAX-LOSS-UTILISATION-2026", "TAX-CREDIT-REGISTER-2026" },
             "Approved IFRS measurement policy; reporting date 31 December 2026");
 
     [Fact]
@@ -144,6 +144,8 @@ public sealed class FrameworkSourceScheduleEngineTests
                     40m, 21m, false, 0m, 8.4m, 0m) { SourceReference = "SUBLEDGER-EXPORT-2026" }
             })
         {
+            TaxLossUtilisationEvidenceReference = "TAX-LOSS-UTILISATION-2026",
+            TaxCreditEvidenceReference = "TAX-CREDIT-REGISTER-2026",
             DeferredTaxRollForwards = new[]
             {
                 new DeferredTaxRollForward("ZW", "ZIMRA", "USD",
@@ -200,6 +202,10 @@ public sealed class FrameworkSourceScheduleEngineTests
             .DeferredTaxEvidenceComplete);
         var mismatch = input with { CurrentTax = input.CurrentTax with { ClosingPayableReported = 150m } };
         Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(mismatch).CurrentTaxReconciled);
+        var missingTaxLossEvidence = input with { TaxLossUtilisationEvidenceReference = null };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTaxLossEvidence).CurrentTaxReconciled);
+        var missingTaxCreditEvidence = input with { TaxCreditEvidenceReference = "UNLINKED-TAX-CREDITS" };
+        Assert.False(FrameworkSourceScheduleEngine.CalculateTaxSchedule(missingTaxCreditEvidence).CurrentTaxReconciled);
     }
 
     [Fact]
