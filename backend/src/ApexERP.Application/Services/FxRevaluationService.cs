@@ -54,7 +54,7 @@ public sealed class FxRevaluationService
                 ForeignBalance = g.Sum(x => x.Debit - x.Credit),
                 FunctionalBalance = g.Sum(x => x.BaseDebit - x.BaseCredit)
             })
-            .Where(x => x.ForeignBalance != 0m)
+            .Where(x => x.ForeignBalance != 0m || x.FunctionalBalance != 0m)
             .ToListAsync(ct);
 
         var accountIds = balances.Select(x => x.GlAccountId).Distinct().ToList();
