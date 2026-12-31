@@ -39,6 +39,10 @@ public sealed class FxRevaluationService
         var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(c => c.Id == companyId && _db.CurrentCompanyId == companyId, ct)
             ?? throw new InvalidOperationException("Company not found.");
         var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
+        var configuredMaxAge = await _db.CompanySettings
+            .Where(setting => setting.CompanyId == companyId && setting.Key == "gl.fx.rateMaxAgeDays")
+            .Select(setting => setting.Value).SingleOrDefaultAsync(ct);
+        var maxRateAgeDays = ExchangeRateResolver.ResolveMaximumAgeDays(configuredMaxAge);
         var asOfExclusive = ReportingDates.EndExclusive(asOfDate);
 
         var balances = await _db.JournalLines
@@ -167,7 +171,7 @@ public sealed class FxRevaluationService
         var directRates = await _db.ExchangeRates
             .Where(r => r.CompanyId == companyId && currencies.Contains(r.FromCurrency.ToUpper()) &&
                 r.ToCurrency.ToUpper() == functionalCurrency && r.RateDate < asOfExclusive &&
-                r.RateDate >= asOfDate.Date.AddDays(-7) && r.Rate > 0 &&
+                r.RateDate >= asOfDate.Date.AddDays(-maxRateAgeDays) && r.Rate > 0 &&
                 r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
                 !string.IsNullOrWhiteSpace(r.RateSource) &&
                 !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
@@ -179,7 +183,11 @@ public sealed class FxRevaluationService
         var inverseRates = await _db.ExchangeRates
             .Where(r => r.CompanyId == companyId && currencies.Contains(r.ToCurrency.ToUpper()) &&
                 r.FromCurrency.ToUpper() == functionalCurrency && r.RateDate < asOfExclusive &&
-                r.RateDate >= asOfDate.Date.AddDays(-7) && r.Rate > 0)
+                r.RateDate >= asOfDate.Date.AddDays(-maxRateAgeDays) && r.Rate > 0 &&
+                r.ApprovedBy.HasValue && r.ApprovedAt.HasValue &&
+                !string.IsNullOrWhiteSpace(r.RateSource) &&
+                !string.Equals(r.RateSource.Trim(), "Unspecified", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(r.SourceReference))
             .OrderByDescending(r => r.RateDate)
             .ThenByDescending(r => r.IsManualOverride)
             .ThenBy(r => r.Id)
