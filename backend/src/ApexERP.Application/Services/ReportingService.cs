@@ -135,6 +135,15 @@ namespace ApexERP.Application.Services
 
         private async Task<List<OciLine>> GetOciLinesAsync(Guid companyId, DateTime start, DateTime endExclusive, CancellationToken ct)
         {
+            var companyAccountIds = await _db.GlAccounts
+                .Where(a => a.CompanyId == companyId).Select(a => a.Id).ToListAsync(ct);
+            var movementAccountIds = await _db.JournalLines
+                .Where(l => l.JournalEntry!.CompanyId == companyId
+                            && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
+                            && l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < endExclusive)
+                .Select(l => l.GlAccountId).Distinct().ToListAsync(ct);
+            EnsureCompanyAccountOwnership(companyId, companyAccountIds, movementAccountIds);
+
             var ociAccounts = await _db.GlAccounts
                 .Where(a => a.CompanyId == companyId && a.OciCategory != OciCategory.NotApplicable)
                 .ToListAsync(ct);
@@ -233,6 +242,16 @@ namespace ApexERP.Application.Services
                 _db.JournalEntries, new[] { companyId }, ct, "Financial trend");
             var start = ReportingDates.StartInclusive(fromDate);
             var endExclusive = ReportingDates.EndExclusive(toDate);
+            var companyAccountIds = await _db.GlAccounts
+                .Where(a => a.CompanyId == companyId).Select(a => a.Id).ToListAsync(ct);
+            var movementAccountIds = await _db.JournalLines
+                .Where(l => l.JournalEntry!.CompanyId == companyId
+                            && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
+                            && l.JournalEntry.Source != JournalSource.YearEnd
+                            && l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < endExclusive)
+                .Select(l => l.GlAccountId).Distinct().ToListAsync(ct);
+            EnsureCompanyAccountOwnership(companyId, companyAccountIds, movementAccountIds);
+
             var grouped = await (
                 from line in _db.JournalLines
                 join account in _db.GlAccounts on line.GlAccountId equals account.Id
