@@ -48,6 +48,24 @@ namespace ApexERP.Domain.Controls
             return (nrv, decimal.Round(writeDown, 6, MidpointRounding.AwayFromZero));
         }
 
+        /// <summary>
+        /// Selects the complete effective-dated IFRS 9 loss-rate matrix for a reporting date.
+        /// Historical versions remain available for reproducible comparative and restated runs.
+        /// </summary>
+        public static IReadOnlyList<(int FromDays, int ToDays, decimal LossRatePct)> SelectEffectiveLossRateMatrix(
+            IEnumerable<(DateTime EffectiveFrom, int FromDays, int ToDays, decimal LossRatePct)> versions,
+            DateTime asOf)
+        {
+            var effective = versions.Where(x => x.EffectiveFrom.Date <= asOf.Date).ToList();
+            if (effective.Count == 0)
+                throw new InvalidOperationException("No approved loss-rate matrix is effective on the reporting date.");
+            var latestEffectiveDate = effective.Max(x => x.EffectiveFrom);
+            return effective.Where(x => x.EffectiveFrom == latestEffectiveDate)
+                .OrderBy(x => x.FromDays)
+                .Select(x => (x.FromDays, x.ToDays, x.LossRatePct))
+                .ToList();
+        }
+
         /// <summary>Credit exposure check (spec 17): open balance plus the new sale against the limit or an unexpired override.</summary>
         public static bool WithinCreditLimit(decimal limit, decimal? activeOverride, decimal openBalance, decimal newAmount) =>
             limit <= 0m /* 0 = no limit configured */ || openBalance + newAmount <= Math.Max(limit, activeOverride ?? 0m);
