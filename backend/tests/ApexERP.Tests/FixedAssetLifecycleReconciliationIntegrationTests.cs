@@ -9,6 +9,35 @@ namespace ApexERP.Tests;
 
 public sealed class FixedAssetLifecycleReconciliationIntegrationTests
 {
+    [Fact]
+    public async Task IAS16_straight_line_depreciation_uses_current_carrying_amount_and_remaining_useful_life()
+    {
+        await using var db = await TestDb.CreateAsync();
+        await using var context = db.NewContext(null);
+        var service = new FixedAssetService(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        var asset = new FixedAsset
+        {
+            AssetNo = "IAS16-REMEASURED-001",
+            AcquisitionDate = new DateTime(2025, 1, 1),
+            AcquisitionCost = 1000m,
+            ResidualValue = 100m,
+            CurrentNbv = 880m,
+            UsefulLifeMonths = 60,
+            DepreciationMethod = DepreciationMethod.StraightLine,
+            Status = AssetStatus.Active
+        };
+
+        // Twelve months have elapsed. A revised carrying amount of 880 must be
+        // allocated over the remaining 48 months, not the original cost over 60.
+        Assert.Equal(16.25m, service.CalculateMonthlyDepreciation(asset, 12));
+
+        // A carrying-value reduction is also spread over the remaining life.
+        asset.CurrentNbv = 700m;
+        Assert.Equal(12.5m, service.CalculateMonthlyDepreciation(asset, 12));
+        Assert.Equal(15m, service.CalculateMonthlyDepreciation(asset, 0));
+    }
+
     [PostgresFact]
     public async Task Lifecycle_reconciliation_rejects_missing_authenticated_company_context()
     {
