@@ -69,6 +69,8 @@ public sealed record TaxTemporaryDifference(string Jurisdiction, string TaxAutho
     public bool ProbableFutureTaxableProfit { get; init; }
     /// <summary>Controlled forecast or taxable-temporary-difference evidence supporting DTA recoverability.</summary>
     public string RecoverabilityEvidenceReference { get; init; } = string.Empty;
+    /// <summary>Enacted or substantively enacted tax-law source supporting the rate at the reporting date.</summary>
+    public string TaxRateEvidenceReference { get; init; } = string.Empty;
 }
 public sealed record CurrentTaxRollForward(decimal OpeningPayable, decimal CurrentTaxExpense,
     decimal PriorPeriodAdjustment, decimal TaxPaid, decimal WithholdingCredits, decimal ClosingPayableReported);
@@ -327,7 +329,9 @@ public static class FrameworkSourceScheduleEngine
                 x.EnactedRatePercent < 0m || x.EnactedRatePercent > 100m || x.UnrecognisedAmount < 0m))
                 throw new InvalidOperationException("Deferred-tax differences require a jurisdiction, tax authority, currency, description and enacted rate.");
             if (group.Any(x => string.IsNullOrWhiteSpace(x.SourceReference) ||
-                !input.Basis.SourceEvidenceReferences.Contains(x.SourceReference, StringComparer.Ordinal)))
+                !input.Basis.SourceEvidenceReferences.Contains(x.SourceReference, StringComparer.Ordinal) ||
+                string.IsNullOrWhiteSpace(x.TaxRateEvidenceReference) ||
+                !input.Basis.SourceEvidenceReferences.Contains(x.TaxRateEvidenceReference, StringComparer.Ordinal)))
                 complete = false;
             decimal dta = 0m, dtl = 0m, unrecognised = 0m;
             foreach (var item in group)
