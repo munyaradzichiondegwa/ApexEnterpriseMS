@@ -322,10 +322,12 @@ public sealed class Ipsas24TaxDatabaseIntegrityTests
             // boundary correctly rejects cross-company tax codes before they can be
             // introduced through the application service.
             await db.ExecuteDatabaseAsync($"""
+                ALTER TABLE public."JournalLines" DISABLE TRIGGER USER;
                 UPDATE public."JournalLines"
                 SET "TaxCodeId" = '{taxCodeId}'
                 WHERE "JournalEntryId" = '{legacyJournal.Id}'
                   AND "GlAccountId" = '{cash.Id}';
+                ALTER TABLE public."JournalLines" ENABLE TRIGGER USER;
                 """);
         }
 
