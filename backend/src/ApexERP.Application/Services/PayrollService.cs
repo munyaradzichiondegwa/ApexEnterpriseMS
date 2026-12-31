@@ -72,7 +72,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException(
                     $"The active {currency} PAYE band schedule has no bracket covering gross pay of {monthlyGross}. Correct the tax table before calculating payroll.");
             var paye = (monthlyGross * band.Rate) - band.Deduct;
-            return Math.Max(0m, Math.Round(paye, 6));
+            return Math.Max(0m, JournalValidator.Round(paye));
         }
 
         // Statutory rates are effective-dated, approved configuration (StatutoryRate rows).
@@ -88,7 +88,7 @@ namespace ApexERP.Application.Services
             var r = Pick(rates, "NSSA_EMPLOYEE", currency)
                 ?? throw new InvalidOperationException($"No approved NSSA employee rate and insurable ceiling are configured for {currency}.");
             var insurable = r.Ceiling.HasValue ? Math.Min(monthlyGross, r.Ceiling.Value) : monthlyGross;
-            return Math.Round(insurable * r.RatePct / 100m, 6);
+            return JournalValidator.Round(insurable * r.RatePct / 100m);
         }
 
         public decimal CalculateNssaEmployer(decimal monthlyGross, IReadOnlyList<StatutoryRate>? rates = null, string? currency = null)
@@ -98,7 +98,7 @@ namespace ApexERP.Application.Services
             var r = Pick(rates, "NSSA_EMPLOYER", currency)
                 ?? throw new InvalidOperationException($"No approved NSSA employer rate and insurable ceiling are configured for {currency}.");
             var insurable = r.Ceiling.HasValue ? Math.Min(monthlyGross, r.Ceiling.Value) : monthlyGross;
-            return Math.Round(insurable * r.RatePct / 100m, 6);
+            return JournalValidator.Round(insurable * r.RatePct / 100m);
         }
 
         public decimal CalculateAidsLevy(decimal paye, IReadOnlyList<StatutoryRate>? rates = null, string? currency = null)
@@ -107,7 +107,7 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("A valid AIDS Levy currency is required.");
             var r = Pick(rates, "AIDS_LEVY", currency)
                 ?? throw new InvalidOperationException($"No approved AIDS Levy rate is configured for {currency}.");
-            return Math.Round(paye * r.RatePct / 100m, 6);
+            return JournalValidator.Round(paye * r.RatePct / 100m);
         }
 
         /// <summary>
@@ -272,7 +272,7 @@ namespace ApexERP.Application.Services
                 {
                     PayrollRunId = runId, EmployeeId = employee.Id, BasicPay = employee.BasicSalary,
                     Allowances = allowances, GrossPay = gross, Paye = paye, NssaEmployee = nssaEmployee,
-                    NssaEmployer = nssaEmployer, AidsLevy = aidsLevy, NetPay = Math.Round(net, 6),
+                    NssaEmployer = nssaEmployer, AidsLevy = aidsLevy, NetPay = JournalValidator.Round(net),
                     CostCentreId = project?.CostCentreId ?? department?.CostCentreId,
                     FundCentreId = department?.FundCentreId,
                     GrantId = project?.GrantId ?? department?.GrantId,
