@@ -421,6 +421,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
                 AccumulatedDepreciationAccountId = accumulatedDepreciationAccountId
             });
+            // Keep the depreciation population on one cost centre so the journal attribution assertion
+            // verifies both sides of every generated journal line, rather than treating an unallocated asset as allocated.
             seed.FixedAssets.AddRange(
                 new FixedAsset
                 {
