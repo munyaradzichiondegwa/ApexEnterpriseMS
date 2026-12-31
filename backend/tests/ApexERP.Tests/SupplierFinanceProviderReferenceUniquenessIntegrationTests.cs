@@ -12,7 +12,7 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
         var liabilityId = Guid.NewGuid();
-        const string indexName = "UX_SupplierFinanceProviderPayments_CompanyId_LiabilityId_ProviderReference_CI";
+        const string indexName = "UX_SupplierFinanceProviderPayments_Company_Liability_Ref_CI";
 
         // Isolate the unique-index contract from the separate liability/company trigger contract.
         await db.ExecuteDatabaseAsync("""
@@ -114,10 +114,10 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
                  WHERE "MigrationId" = '20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference'),
                 (SELECT COUNT(*) FROM pg_indexes
                  WHERE schemaname = 'public'
-                   AND indexname = 'IX_SupplierFinanceProviderPayments_CompanyId_SupplierFinanceLiabilityId_ProviderReference'),
+                   AND indexname = 'IX_SupplierFinanceProviderPayments_CompanyId_SupplierFinanceLia'),
                 (SELECT COUNT(*) FROM pg_indexes
                  WHERE schemaname = 'public'
-                   AND indexname = 'UX_SupplierFinanceProviderPayments_CompanyId_LiabilityId_ProviderReference_CI');
+                   AND indexname = 'UX_SupplierFinanceProviderPayments_Company_Liability_Ref_CI');
             """;
         await using var reader = await command.ExecuteReaderAsync();
         Assert.True(await reader.ReadAsync());

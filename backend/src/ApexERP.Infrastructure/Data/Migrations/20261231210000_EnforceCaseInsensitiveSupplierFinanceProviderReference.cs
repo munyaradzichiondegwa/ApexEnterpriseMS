@@ -30,7 +30,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 END;
                 $migration$;
 
-                CREATE UNIQUE INDEX "UX_SupplierFinanceProviderPayments_CompanyId_LiabilityId_ProviderReference_CI"
+                CREATE UNIQUE INDEX "UX_SupplierFinanceProviderPayments_Company_Liability_Ref_CI"
                 ON "SupplierFinanceProviderPayments"
                     ("CompanyId", "SupplierFinanceLiabilityId", lower("ProviderReference"));
                 """);
@@ -39,7 +39,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.Sql("""
-                DROP INDEX IF EXISTS "UX_SupplierFinanceProviderPayments_CompanyId_LiabilityId_ProviderReference_CI";
+                DROP INDEX IF EXISTS "UX_SupplierFinanceProviderPayments_Company_Liability_Ref_CI";
                 """);
 
             migrationBuilder.CreateIndex(

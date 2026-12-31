@@ -2711,7 +2711,7 @@
       "migrationId": "20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference",
       "className": "EnforceCaseInsensitiveSupplierFinanceProviderReference",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261231210000_EnforceCaseInsensitiveSupplierFinanceProviderReference.cs",
-      "sourceSha": "6bd38239d0326b9f0d916fca598de22a9eac0a73",
+      "sourceSha": "a30152b91f3fac593816820058f490b70f865446",
       "operations": {
         "DropIndex": 1,
         "Sql": 1
@@ -2721,7 +2721,7 @@
         "ProviderReference",
         "SupplierFinanceLiabilityId",
         "SupplierFinanceProviderPayments",
-        "UX_SupplierFinanceProviderPayments_CompanyId_LiabilityId_ProviderReference_CI",
+        "UX_SupplierFinanceProviderPayments_Company_Liability_Ref_CI",
         "IX_SupplierFinanceProviderPayments_CompanyId_SupplierFinanceLiabilityId_ProviderReference"
       ],
       "historyStatus": "unrecorded",
