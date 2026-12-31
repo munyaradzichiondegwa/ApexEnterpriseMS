@@ -27,7 +27,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
             await seed.SaveChangesAsync();
         }
         await using var context = db.NewContext(company, tenantId: tenant);
-        var service = new GrantService(context);
+        var service = new GrantService(context, null!, new TaxComplianceService(context));
         Assert.False(await service.WouldExceedBudgetAsync(company, grant, account, 1m));
         await service.SetBudgetLineAsync(company, grant, account, 2026, null, 0m);
         Assert.True(await service.WouldExceedBudgetAsync(company, grant, account, 1m));
