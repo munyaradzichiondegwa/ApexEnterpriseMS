@@ -765,7 +765,7 @@ namespace ApexERP.Application.Services
             {
                 var lines = journalLineEvidence.Where(x => x.JournalId == journalId).ToList();
                 var cashMovement = lines.Where(x => eligibleCashIds.Contains(x.AccountId))
-                    .Sum(x => x.Credit - x.Debit);
+                    .Sum(x => x.Debit - x.Credit);
                 var allocation = CashFlowActivityAllocationService.Resolve(
                     lines.Where(x => !eligibleCashIds.Contains(x.AccountId))
                         .Select(x => ((CashFlowCategory?)x.Category, x.Debit, x.Credit)),
