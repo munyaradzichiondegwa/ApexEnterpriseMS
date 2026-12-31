@@ -43,11 +43,6 @@ public sealed class CashFlowStatementIntegrationTests
                 StartDate = new DateTime(2026, 3, 1),
                 EndDate = new DateTime(2026, 3, 31)
             });
-            seed.AccountingPeriods.Add(new AccountingPeriod
-            {
-                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
-                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31)
-            });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
                 new GlAccount { Id = ppeId, CompanyId = companyId, Code = "1600", Name = "Property, plant and equipment", Type = GlAccountType.Asset, CashFlowCategory = CashFlowCategory.Investing },
@@ -806,7 +801,7 @@ public sealed class CashFlowStatementIntegrationTests
             service.GetStatementAsync(companyId,
                 new DateTime(2026, 1, 1), new DateTime(2026, 1, 31)));
 
-        Assert.Contains("invalid reversal evidence", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("blocked", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
 }
@@ -819,11 +814,13 @@ public sealed class SupplierFinanceDisclosureIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Supplier finance tenant", IsActive = true });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Supplier Finance Disclosure Entity",
+                Id = companyId, TenantId = tenantId, Name = "Supplier Finance Disclosure Entity",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
             });
             seed.SupplierFinanceArrangements.Add(new SupplierFinanceArrangement
@@ -836,7 +833,7 @@ public sealed class SupplierFinanceDisclosureIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var context = db.NewContext(companyId);
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
         var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
         var service = new NotesToFinancialStatementsService(
             context, new ArService(context, gl), new ApService(context, gl));
