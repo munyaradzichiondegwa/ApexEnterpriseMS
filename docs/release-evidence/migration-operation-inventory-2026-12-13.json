@@ -1,8 +1,8 @@
 {
   "generatedFrom": "pr184-finance-remediation-2026-12-30",
   "branch": "engineering/application-wide-gap-remediation-184",
-  "sourceFileCount": 114,
-  "migrationIdCount": 115,
+  "sourceFileCount": 115,
+  "migrationIdCount": 116,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -2691,6 +2691,21 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261230190000"
+    },
+    {
+      "migrationId": "20261231200000_AddFixedAssetAvailableForUseDate",
+      "className": "AddFixedAssetAvailableForUseDate",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261231200000_AddFixedAssetAvailableForUseDate.cs",
+      "sourceSha": "c9896d5f129780be8d98451942cd096493591c0d",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "FixedAssets",
+        "AvailableForUseDate"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261231200000"
     }
   ],
   "verificationBaseline": {
