@@ -96,7 +96,7 @@ namespace ApexERP.Application.Services
                 if (lr.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
                     x.Id == lr.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
                     throw new InvalidOperationException("Invoice line cost centre is not active in this company.");
-                var lineSubtotal = Math.Round(lr.Quantity * lr.UnitPrice, 6);
+                var lineSubtotal = JournalValidator.Round(lr.Quantity * lr.UnitPrice);
                 var rate = lr.TaxCodeId.HasValue && taxCodes.TryGetValue(lr.TaxCodeId.Value, out var tc) ? tc.Rate : 0m;
                 var lineVat = decimal.Round(lineSubtotal * rate, 2, MidpointRounding.AwayFromZero);
                 subtotal += lineSubtotal;
