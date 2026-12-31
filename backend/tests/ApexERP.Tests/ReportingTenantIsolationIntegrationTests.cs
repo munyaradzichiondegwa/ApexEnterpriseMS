@@ -155,4 +155,36 @@ public sealed class ReportingTenantIsolationIntegrationTests
             reports.GetFinancialTrendAsync(companyId, earlier, default));
     }
 
+    [PostgresFact]
+    public async Task Financial_reports_reject_posted_lines_using_another_companys_gl_account()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyA = Guid.NewGuid(); var companyB = Guid.NewGuid();
+        var period = Guid.NewGuid(); var cash = Guid.NewGuid(); var foreignIncome = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.AddRange(
+                new Company { Id = companyA, Name = "Ledger owner A", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = companyB, Name = "Ledger owner B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod { Id = period, CompanyId = companyA,
+                Year = 2026, PeriodNo = 1, StartDate = new DateTime(2026,1,1), EndDate = new DateTime(2026,12,31) });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cash, CompanyId = companyA, Code = "1000", Name = "Cash", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = foreignIncome, CompanyId = companyB, Code = "4000", Name = "Foreign income", Type = GlAccountType.Income, Currency = "USD" });
+            var journal = new JournalEntry { CompanyId = companyA, PeriodId = period, EntryNo = "FOREIGN-GL-LINE",
+                EntryDate = new DateTime(2026,6,30), Source = JournalSource.Manual, Status = JournalStatus.Posted };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = cash, Debit = 100m, BaseDebit = 100m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = foreignIncome, Credit = 100m, BaseCredit = 100m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyA);
+        var reports = new ReportingService(context);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            reports.GetTrialBalanceAsync(companyA, new DateTime(2026,6,30)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            reports.GetIncomeStatementAsync(companyA, new DateTime(2026,6,1), new DateTime(2026,6,30)));
+    }
+
 }
