@@ -636,8 +636,6 @@ namespace ApexERP.Application.Services
                         string.Equals(string.IsNullOrWhiteSpace(x.StatementOfFinancialPositionLineItem)
                             ? "Unclassified" : x.StatementOfFinancialPositionLineItem.Trim(),
                             lineItem, StringComparison.OrdinalIgnoreCase)).ToList();
-                    var selectedInvoiceNumbers = selected.Where(x => invoiceById.ContainsKey(x.ApInvoiceId))
-                        .Select(x => invoiceById[x.ApInvoiceId].InvoiceNo).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     var selectedPayments = paymentsByLiability.Where(x => selected.Any(l => l.Id == x.SupplierFinanceLiabilityId)).ToList();
                     var openingAsOfExclusive = ReportingDates.EndExclusive(periodStart.Date.AddDays(-1));
                     var closingAsOfExclusive = ReportingDates.EndExclusive(periodEnd.Date);
