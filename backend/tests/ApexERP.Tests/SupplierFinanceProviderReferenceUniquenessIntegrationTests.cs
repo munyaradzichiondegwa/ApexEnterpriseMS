@@ -250,7 +250,7 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
     }
 
     [PostgresFact]
-    public async Task Provider_payment_is_rejected_when_the_original_ap_journal_has_been_reversed()
+    public async Task Provider_payment_is_rejected_when_a_direct_ap_reversal_sibling_is_still_draft()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
@@ -288,14 +288,14 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
                     Id = originalJournalId, CompanyId = companyId, PeriodId = periodId,
                     EntryNo = "AP-SF-REV-ORIGINAL", EntryDate = invoiceDate,
                     Source = ApexERP.Domain.Common.JournalSource.AP, Reference = "AP-SF-REV-001",
-                    Status = ApexERP.Domain.Common.JournalStatus.Reversed
+                    Status = ApexERP.Domain.Common.JournalStatus.Posted
                 },
                 new JournalEntry
                 {
                     Id = reversalJournalId, CompanyId = companyId, PeriodId = periodId,
                     EntryNo = "AP-SF-REV-REVERSAL", EntryDate = invoiceDate.AddDays(2),
                     Source = ApexERP.Domain.Common.JournalSource.AP, Reference = "AP-SF-REV-001",
-                    Status = ApexERP.Domain.Common.JournalStatus.Posted,
+                    Status = ApexERP.Domain.Common.JournalStatus.Draft,
                     ReversalOfId = originalJournalId
                 });
             seed.ApInvoices.Add(new ApInvoice
