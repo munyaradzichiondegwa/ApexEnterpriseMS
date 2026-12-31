@@ -25,8 +25,8 @@ public sealed class ValuationRulesTests
         Assert.Equal(string.Empty, ValuationRules.NormaliseInvoiceNo("000"));
     }
     [Theory]
-    [InlineData(10d, 5d, 3d, 1d, 20d)]
-    [InlineData(10d, 5d, 1d, 2d, 40d)]
+    [InlineData(10d, 5d, 3d, 1d, 30d)]
+    [InlineData(10d, 5d, 1d, 2d, 50d)]
     [InlineData(10d, 5d, 0d, 9d, 50d)]
     public void IAS2_NRV_write_down_uses_non_negative_NRV_and_never_exceeds_carrying_cost(
         double quantity, double unitCost, double sellingPrice, double costsToSell, double expectedWriteDown)
