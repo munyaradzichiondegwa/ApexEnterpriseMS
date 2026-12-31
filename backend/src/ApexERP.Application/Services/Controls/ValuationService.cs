@@ -831,21 +831,44 @@ namespace ApexERP.Application.Services
             Db.ArCreditNotes.Where(n => n.CompanyId == companyId).OrderByDescending(n => n.CreatedAt).Take(300).ToListAsync(ct);
 
         // ---- expected credit loss ----
-        public async Task<List<EclLossRate>> ReplaceLossRatesAsync(Guid companyId, IReadOnlyList<(int From, int To, decimal Pct)> buckets, Guid userId, CancellationToken ct = default)
+        public Task<List<EclLossRate>> ReplaceLossRatesAsync(Guid companyId, IReadOnlyList<(int From, int To, decimal Pct)> buckets, Guid userId, CancellationToken ct = default)
         {
             if (buckets.Count == 0) throw new InvalidOperationException("Provide at least one bucket.");
             var ordered = buckets.OrderBy(b => b.From).ToList();
             if (ordered[0].From != 0) throw new InvalidOperationException("The first bucket must start at 0 days.");
             for (var i = 0; i < ordered.Count; i++)
             {
-                if (ordered[i].To < ordered[i].From || ordered[i].Pct < 0 || ordered[i].Pct > 100) throw new InvalidOperationException("Each bucket needs To >= From and a rate between 0 and 100.");
-                if (i > 0 && ordered[i].From != ordered[i - 1].To + 1) throw new InvalidOperationException("Buckets must be contiguous with no gaps or overlaps.");
+                if (ordered[i].From < 0 || ordered[i].To < ordered[i].From ||
+                    ordered[i].Pct < 0m || ordered[i].Pct > 100m)
+                    throw new InvalidOperationException("Each bucket needs a non-negative start, To >= From and a rate between 0 and 100.");
+                if (i > 0 && ordered[i].From != ordered[i - 1].To + 1)
+                    throw new InvalidOperationException("Buckets must be contiguous with no gaps or overlaps.");
             }
-            foreach (var old in await Db.EclLossRates.Where(r => r.CompanyId == companyId && r.IsActive).ToListAsync(ct)) old.IsActive = false;
-            var rows = ordered.Select(b => new EclLossRate { CompanyId = companyId, FromDays = b.From, ToDays = b.To, LossRatePct = b.Pct, EffectiveFrom = DateTime.UtcNow, CreatedBy = userId }).ToList();
-            Db.EclLossRates.AddRange(rows);
-            Audit.Record(companyId, userId, "Ecl.RatesReplaced", "AR", nameof(EclLossRate), Guid.Empty, null, ordered);
-            await Db.SaveChangesAsync(ct); return rows;
+
+            return Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"ar:ecl-loss-rates:{companyId:N}", token);
+                var latest = await Db.EclLossRates.Where(r => r.CompanyId == companyId)
+                    .Select(r => (DateTime?)r.EffectiveFrom).MaxAsync(token);
+                var effectiveFrom = DateTime.UtcNow;
+                if (latest.HasValue && effectiveFrom <= latest.Value)
+                    effectiveFrom = latest.Value.AddTicks(1);
+
+                // Preserve prior versions: historical ECL runs must be reproducible with the
+                // loss-rate matrix that was effective on their own reporting date.
+                var rows = ordered.Select(b => new EclLossRate
+                {
+                    CompanyId = companyId, FromDays = b.From, ToDays = b.To,
+                    LossRatePct = b.Pct, EffectiveFrom = effectiveFrom,
+                    IsActive = true, CreatedBy = userId
+                }).ToList();
+                Db.EclLossRates.AddRange(rows);
+                Audit.Record(companyId, userId, "Ecl.RatesVersioned", "AR", nameof(EclLossRate),
+                    Guid.Empty, null, new { effectiveFrom, buckets = ordered });
+                await Db.SaveChangesAsync(token);
+                return rows;
+            }, ct);
         }
 
         public Task<EclProvisionRun> CalculateAsync(Guid companyId, DateTime asOf,
@@ -861,8 +884,17 @@ namespace ApexERP.Application.Services
 
         private async Task<EclProvisionRun> CalculateCoreAsync(Guid companyId, DateTime asOf, Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
         {
-            var rates = await Db.EclLossRates.Where(r => r.CompanyId == companyId && r.IsActive).OrderBy(r => r.FromDays).ToListAsync(ct);
-            if (rates.Count == 0) throw new InvalidOperationException("Configure the loss-rate matrix first.");
+            var rateVersions = await Db.EclLossRates.AsNoTracking()
+                .Where(r => r.CompanyId == companyId && r.IsActive && r.EffectiveFrom.Date <= asOf.Date)
+                .Select(r => new { r.EffectiveFrom, r.FromDays, r.ToDays, r.LossRatePct })
+                .ToListAsync(ct);
+            var selectedMatrix = ValuationRules.SelectEffectiveLossRateMatrix(
+                rateVersions.Select(r => (r.EffectiveFrom, r.FromDays, r.ToDays, r.LossRatePct)), asOf);
+            var rates = selectedMatrix.Select(r => new EclLossRate
+            {
+                CompanyId = companyId, FromDays = r.FromDays, ToDays = r.ToDays,
+                LossRatePct = r.LossRatePct, EffectiveFrom = rateVersions.Max(x => x.EffectiveFrom)
+            }).ToList();
             await EnsureAccountsAsync(companyId, ct, badDebtExpenseAccountId, allowanceAccountId);
             // Use the same historical source-evidence and IAS 21 closing-rate population
             // as the IFRS 9 disclosure engine. Current invoice.Outstanding values are not a
