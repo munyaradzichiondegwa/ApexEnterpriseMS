@@ -910,6 +910,35 @@ namespace ApexERP.Tests
             var fund = Guid.NewGuid();
             var grant = Guid.NewGuid();
             var costCentre = Guid.NewGuid();
+            var donor = Guid.NewGuid();
+            await using (var dimensions = db.NewContext(company))
+            {
+                dimensions.Customers.Add(new Customer
+                {
+                    Id = donor, CompanyId = company, Code = "DONOR-REVERSAL",
+                    Name = "Reversal test donor", Currency = "USD"
+                });
+                dimensions.FundCentres.Add(new FundCentre
+                {
+                    Id = fund, CompanyId = company, Code = "VOTE-REVERSAL",
+                    Name = "Reversal test vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                dimensions.Grants.Add(new Grant
+                {
+                    Id = grant, CompanyId = company, GrantNo = "GRANT-REVERSAL",
+                    Title = "Reversal test grant", DonorCustomerId = donor,
+                    AwardAmount = 1000m, Currency = "USD",
+                    StartDate = Oct15.AddDays(-1), EndDate = Oct15.AddDays(30),
+                    Status = GrantStatus.Active
+                });
+                dimensions.CostCentres.Add(new CostCentre
+                {
+                    Id = costCentre, CompanyId = company, Code = "CC-REVERSAL",
+                    Name = "Reversal test cost centre", IsActive = true
+                });
+                await dimensions.SaveChangesAsync();
+            }
 
             var original = await PostAsync(db, company, Oct15, Dr(cash, 50m, fund, grant, costCentre), Cr(revenue, 50m, fund, grant, costCentre));
 
