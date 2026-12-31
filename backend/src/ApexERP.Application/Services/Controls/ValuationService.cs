@@ -294,24 +294,52 @@ namespace ApexERP.Application.Services
             string kind, decimal? writeOffQuantity, string reason, Guid writeDownExpenseAccountId, Guid userId, CancellationToken ct = default)
         {
             if (kind is not ("NrvWriteDown" or "Obsolescence" or "WriteOff")) throw new InvalidOperationException("Kind must be NrvWriteDown, Obsolescence or WriteOff.");
+            if (date == default) throw new InvalidOperationException("An inventory valuation date is required.");
+            if (estimatedSellingPrice < 0m || costsToSell < 0m)
+                throw new InvalidOperationException("Estimated selling price and costs to sell cannot be negative.");
             if (string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A reason is required.");
+            await Db.AcquireTransactionLockAsync($"inventory-valuation:{companyId:N}:{itemId:N}", ct);
             var item = await Db.InventoryItems.FirstOrDefaultAsync(i => i.Id == itemId && i.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Item not found.");
             if (item.QuantityOnHand <= 0) throw new InvalidOperationException("There is no stock to assess.");
             await EnsureAccountsAsync(companyId, ct, writeDownExpenseAccountId);
 
+            var layers = item.ValuationMethod == ValuationMethod.FIFO
+                ? await Db.InventoryCostLayers.Where(l => l.CompanyId == companyId &&
+                    l.InventoryItemId == itemId && l.RemainingQuantity > 0m)
+                    .OrderBy(l => l.ReceiptDate).ThenBy(l => l.Id).ToListAsync(ct)
+                : new List<InventoryCostLayer>();
+            var layerQuantity = layers.Sum(l => l.RemainingQuantity);
+            var carryingValue = item.ValuationMethod == ValuationMethod.FIFO
+                ? layers.Sum(l => l.RemainingQuantity * l.UnitCost)
+                : item.QuantityOnHand * item.AverageCost;
+            if (item.ValuationMethod == ValuationMethod.FIFO &&
+                (layerQuantity != item.QuantityOnHand || layers.Any(l => l.UnitCost < 0m)))
+                throw new InvalidOperationException("FIFO cost layers must reconcile exactly to stock on hand before an IAS 2 valuation can be assessed.");
+            if (carryingValue < 0m)
+                throw new InvalidOperationException("Inventory carrying value cannot be negative.");
+
             decimal qty = item.QuantityOnHand, writeDown, nrv;
+            var assessedUnitCost = item.QuantityOnHand == 0m ? 0m : carryingValue / item.QuantityOnHand;
             if (kind == "WriteOff")
             {
                 qty = writeOffQuantity ?? item.QuantityOnHand;
-                if (qty <= 0 || qty > item.QuantityOnHand) throw new InvalidOperationException("The write-off quantity must be between 0 and the quantity on hand.");
-                nrv = 0m; writeDown = Math.Round(qty * item.AverageCost, 2, MidpointRounding.ToEven);
+                if (qty <= 0m || qty > item.QuantityOnHand)
+                    throw new InvalidOperationException("The write-off quantity must be between 0 and the quantity on hand.");
+                var writeOffCarryingValue = item.ValuationMethod == ValuationMethod.FIFO
+                    ? CalculateFifoCarryingValue(layers, qty)
+                    : qty * item.AverageCost;
+                nrv = 0m;
+                writeDown = decimal.Round(writeOffCarryingValue, 6, MidpointRounding.AwayFromZero);
             }
-            else if (kind == "Obsolescence")
-            {   // obsolescence provision: written down to scrap value (selling price net of costs), floor 0
+            else
+            {
                 nrv = Math.Max(0m, estimatedSellingPrice - costsToSell);
-                writeDown = nrv >= item.AverageCost ? 0m : Math.Round((item.AverageCost - nrv) * qty, 2, MidpointRounding.ToEven);
+                // IAS 2 compares the total carrying amount with total NRV. FIFO must use
+                // its remaining cost layers; the item-level AVCO field is not a FIFO cost.
+                writeDown = decimal.Round(Math.Max(0m, carryingValue - nrv * qty),
+                    6, MidpointRounding.AwayFromZero);
             }
-            else (nrv, writeDown) = ValuationRules.NrvWriteDown(qty, item.AverageCost, estimatedSellingPrice, costsToSell);
+            assessedUnitCost = decimal.Round(assessedUnitCost, 6, MidpointRounding.AwayFromZero);
 
             var a = new InventoryNrvAssessment
             {
@@ -341,9 +369,41 @@ namespace ApexERP.Application.Services
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
+                await Db.AcquireTransactionLockAsync($"inventory-valuation:{companyId:N}:{a.InventoryItemId:N}", token);
                 var item = await Db.InventoryItems.FirstAsync(i => i.Id == a.InventoryItemId && i.CompanyId == companyId, token);
-                if (a.WriteDownAmount <= 0) { a.Status = "Posted"; await Db.SaveChangesAsync(token); return a; }
-                if (item.QuantityOnHand < a.Quantity) throw new InvalidOperationException("Stock on hand has fallen below the assessed quantity; reassess.");
+                var currentLayers = item.ValuationMethod == ValuationMethod.FIFO
+                    ? await Db.InventoryCostLayers.Where(l => l.CompanyId == companyId &&
+                        l.InventoryItemId == item.Id && l.RemainingQuantity > 0m)
+                        .OrderBy(l => l.ReceiptDate).ThenBy(l => l.Id).ToListAsync(token)
+                    : new List<InventoryCostLayer>();
+                var currentLayerQuantity = currentLayers.Sum(l => l.RemainingQuantity);
+                var currentCarryingValue = item.ValuationMethod == ValuationMethod.FIFO
+                    ? currentLayers.Sum(l => l.RemainingQuantity * l.UnitCost)
+                    : item.QuantityOnHand * item.AverageCost;
+                if (item.ValuationMethod == ValuationMethod.FIFO &&
+                    currentLayerQuantity != item.QuantityOnHand)
+                    throw new InvalidOperationException("FIFO cost layers no longer reconcile to stock on hand; reassess before posting.");
+                if (a.Kind == "WriteOff")
+                {
+                    if (item.QuantityOnHand < a.Quantity)
+                        throw new InvalidOperationException("Stock on hand has fallen below the assessed write-off quantity; reassess.");
+                    var currentWriteOffValue = item.ValuationMethod == ValuationMethod.FIFO
+                        ? CalculateFifoCarryingValue(currentLayers, a.Quantity)
+                        : a.Quantity * item.AverageCost;
+                    if (Math.Abs(currentWriteOffValue - a.WriteDownAmount) > 0.000001m)
+                        throw new InvalidOperationException("Inventory costs changed after the write-off assessment; reassess before posting.");
+                }
+                else
+                {
+                    var currentNrv = Math.Max(0m, a.EstimatedSellingPrice - a.CostsToSell);
+                    var currentWriteDown = decimal.Round(Math.Max(0m,
+                        currentCarryingValue - currentNrv * item.QuantityOnHand),
+                        6, MidpointRounding.AwayFromZero);
+                    if (item.QuantityOnHand != a.Quantity ||
+                        Math.Abs(currentWriteDown - a.WriteDownAmount) > 0.000001m)
+                        throw new InvalidOperationException("Inventory quantity or carrying cost changed after the NRV assessment; reassess before posting.");
+                }
+                if (a.WriteDownAmount <= 0m) { a.Status = "Posted"; await Db.SaveChangesAsync(token); return a; }
                 var functionalCurrency = await Db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId && Db.CurrentCompanyId == companyId)
                     .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency) ||
@@ -359,19 +419,27 @@ namespace ApexERP.Application.Services
                         new GlLineRequest(item.AssetAccountId, 0, a.WriteDownAmount, functionalCurrency, 1m, null, "Inventory written down")
                     }, token, userId);
 
-                var layers = await Db.InventoryCostLayers.Where(l => l.CompanyId == companyId && l.InventoryItemId == item.Id && l.RemainingQuantity > 0).OrderBy(l => l.ReceiptDate).ToListAsync(token);
                 if (a.Kind == "WriteOff")
                 {
                     var left = a.Quantity;
-                    foreach (var l in layers) { if (left <= 0) break; var take = Math.Min(l.RemainingQuantity, left); l.RemainingQuantity -= take; left -= take; }
-                    item.QuantityOnHand -= a.Quantity;     // average cost is unchanged: both value and quantity fall at cost
+                    foreach (var layer in currentLayers)
+                    {
+                        if (left <= 0m) break;
+                        var take = Math.Min(layer.RemainingQuantity, left);
+                        layer.RemainingQuantity -= take;
+                        left -= take;
+                    }
+                    if (left > 0m)
+                        throw new InvalidOperationException("The FIFO cost layers no longer contain the assessed write-off quantity.");
+                    item.QuantityOnHand -= a.Quantity;
                 }
                 else
                 {
-                    var totalValue = item.QuantityOnHand * item.AverageCost;
-                    var factor = totalValue <= 0 ? 1m : (totalValue - a.WriteDownAmount) / totalValue;
-                    item.AverageCost = Math.Round(item.AverageCost * factor, 6);
-                    foreach (var l in layers) l.UnitCost = Math.Round(l.UnitCost * factor, 6);
+                    var factor = currentCarryingValue <= 0m ? 1m :
+                        (currentCarryingValue - a.WriteDownAmount) / currentCarryingValue;
+                    item.AverageCost = decimal.Round(item.AverageCost * factor, 6, MidpointRounding.AwayFromZero);
+                    foreach (var layer in currentLayers)
+                        layer.UnitCost = decimal.Round(layer.UnitCost * factor, 6, MidpointRounding.AwayFromZero);
                 }
                 Db.InventoryMovements.Add(new InventoryMovement
                 {
@@ -382,6 +450,23 @@ namespace ApexERP.Application.Services
                 Audit.Record(companyId, userId, "InventoryAssessment.Posted", "Inventory", nameof(InventoryNrvAssessment), a.Id, null, new { je.EntryNo });
                 await Db.SaveChangesAsync(token); return a;
             }, ct);
+
+        private static decimal CalculateFifoCarryingValue(
+            IReadOnlyList<InventoryCostLayer> layers, decimal quantity)
+        {
+            var remaining = quantity;
+            var value = 0m;
+            foreach (var layer in layers.OrderBy(x => x.ReceiptDate).ThenBy(x => x.Id))
+            {
+                if (remaining <= 0m) break;
+                var consumed = Math.Min(layer.RemainingQuantity, remaining);
+                value += consumed * layer.UnitCost;
+                remaining -= consumed;
+            }
+            if (remaining > 0m)
+                throw new InvalidOperationException("FIFO cost layers do not contain the assessed quantity.");
+            return value;
+        }
 
         public Task<List<InventoryNrvAssessment>> ListAsync(Guid companyId, CancellationToken ct = default) =>
             Db.InventoryNrvAssessments.Where(a => a.CompanyId == companyId).OrderByDescending(a => a.AssessmentDate).Take(300).ToListAsync(ct);
