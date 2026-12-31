@@ -184,6 +184,11 @@ namespace ApexERP.API.Controllers
             {
                 return await _db.InTransactionAsync<IActionResult>(async token =>
                 {
+                    // All provider settlements for one liability must read the cumulative amount
+                    // under the same transaction lock; otherwise distinct references can race
+                    // past the invoice-level supplier-payable ceiling.
+                    await _db.AcquireTransactionLockAsync(
+                        $"supplier-finance-liability:{CompanyId:N}:{liabilityId:N}", token);
                     var liability = await _db.SupplierFinanceLiabilities.FirstOrDefaultAsync(x =>
                         x.Id == liabilityId && x.CompanyId == CompanyId, token);
                     if (liability == null) return NotFound(new { error = "Supplier-finance liability not found." });
