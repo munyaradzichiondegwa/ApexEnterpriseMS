@@ -448,15 +448,18 @@ namespace ApexERP.Application.Services
                 if (a.Kind == "WriteOff")
                 {
                     var left = a.Quantity;
-                    foreach (var layer in currentLayers)
+                    if (item.ValuationMethod == ValuationMethod.FIFO)
                     {
-                        if (left <= 0m) break;
-                        var take = Math.Min(layer.RemainingQuantity, left);
-                        layer.RemainingQuantity -= take;
-                        left -= take;
+                        foreach (var layer in currentLayers)
+                        {
+                            if (left <= 0m) break;
+                            var take = Math.Min(layer.RemainingQuantity, left);
+                            layer.RemainingQuantity -= take;
+                            left -= take;
+                        }
+                        if (left > 0m)
+                            throw new InvalidOperationException("The FIFO cost layers no longer contain the assessed write-off quantity.");
                     }
-                    if (left > 0m)
-                        throw new InvalidOperationException("The FIFO cost layers no longer contain the assessed write-off quantity.");
                     item.QuantityOnHand -= a.Quantity;
                     if (item.ValuationMethod == ValuationMethod.FIFO)
                     {
