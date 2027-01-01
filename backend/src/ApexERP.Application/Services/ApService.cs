@@ -922,6 +922,8 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null,
             string? bankReference = null)
         {
+            if (!Enum.IsDefined(typeof(PaymentMethod), method))
+                throw new InvalidOperationException("A supported AP payment method is required.");
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (amount <= 0m || paymentDate == default || normalisedCurrency.Length != 3 ||
                 normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z') ||
