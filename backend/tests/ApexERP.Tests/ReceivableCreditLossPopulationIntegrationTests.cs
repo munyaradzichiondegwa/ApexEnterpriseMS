@@ -392,7 +392,11 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
                 new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId,
                     InvoiceNo = "FUTURE", InvoiceDate = cutoff.AddDays(1), DueDate = cutoff.AddDays(20),
                     Currency = "USD", ExchangeRate = 1m, Subtotal = 200m, Total = 200m,
-                    Outstanding = 200m, Status = InvoiceStatus.Posted });
+                    Outstanding = 200m, Status = InvoiceStatus.Posted },
+                new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId,
+                    InvoiceNo = "EUR", InvoiceDate = cutoff, DueDate = cutoff.AddDays(10),
+                    Currency = "EUR", ExchangeRate = 1.1m, Subtotal = 30m, Total = 30m,
+                    Outstanding = 30m, Status = InvoiceStatus.Posted });
             await seed.SaveChangesAsync();
         }
         await using var context = db.NewContext(companyId);
@@ -402,10 +406,11 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
             new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
         var result = await service.StatementAsync(companyId, customerId, cutoff);
         var json = System.Text.Json.JsonSerializer.SerializeToElement(result);
-        Assert.Equal(40m, json.GetProperty("TotalOutstanding").GetDecimal());
-        Assert.Single(json.GetProperty("Items").EnumerateArray());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("TotalOutstanding").ValueKind);
+        Assert.Equal(2, json.GetProperty("Items").GetArrayLength());
         Assert.Contains("not a historical", json.GetProperty("Basis").GetString());
-        Assert.Equal("USD", json.GetProperty("OutstandingByCurrency")[0].GetProperty("Currency").GetString());
-        Assert.Equal(40m, json.GetProperty("OutstandingByCurrency")[0].GetProperty("Amount").GetDecimal());
+        var balances = json.GetProperty("OutstandingByCurrency").EnumerateArray().ToDictionary(x => x.GetProperty("Currency").GetString()!, x => x.GetProperty("Amount").GetDecimal());
+        Assert.Equal(40m, balances["USD"]);
+        Assert.Equal(30m, balances["EUR"]);
     }
 }
