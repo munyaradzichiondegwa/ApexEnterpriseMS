@@ -933,9 +933,16 @@ namespace ApexERP.Application.Services
         public Task<EclProvisionRun> CalculateAsync(Guid companyId, DateTime asOf,
             Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
         {
+            if (asOf == default || asOf.Date > DateTime.UtcNow.Date || userId == Guid.Empty)
+                throw new InvalidOperationException("An ECL reporting date no later than today and an authenticated preparer are required.");
+            asOf = DateTime.SpecifyKind(asOf.Date, DateTimeKind.Utc);
             return Db.InTransactionAsync(async token =>
             {
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"ar:ecl-provision:{companyId:N}:{asOf:yyyyMMdd}", token);
+                if (await Db.EclProvisionRuns.AnyAsync(run => run.CompanyId == companyId &&
+                    run.AsOfDate == asOf.Date, token))
+                    throw new InvalidOperationException("An ECL provision run already exists for this company and reporting date. Use the controlled correction/reversal workflow rather than creating a duplicate run.");
                 return await CalculateCoreAsync(companyId, asOf, badDebtExpenseAccountId,
                     allowanceAccountId, userId, token);
             }, ct);
@@ -967,8 +974,12 @@ namespace ApexERP.Application.Services
             var matrix = rates.Select(r => new AgeingBucket(r.FromDays, r.ToDays, r.LossRatePct)).ToList();
             var required = ExpectedCreditLoss.Provision(balances, matrix);
             var totalReceivables = population.Exposures.Sum(x => x.Exposure);
-            var previous = await Db.EclProvisionRuns.Where(r => r.CompanyId == companyId && r.Status == "Posted")
-                .OrderByDescending(r => r.AsOfDate).Select(r => (decimal?)r.RequiredAllowance)
+            // A backdated reporting run must roll forward from the latest posted
+            // allowance strictly before its own reporting date, never from a later close.
+            var previous = await Db.EclProvisionRuns.Where(r => r.CompanyId == companyId &&
+                    r.Status == "Posted" && r.AsOfDate < asOf.Date)
+                .OrderByDescending(r => r.AsOfDate)
+                .Select(r => (decimal?)r.RequiredAllowance)
                 .FirstOrDefaultAsync(ct) ?? 0m;
             var run = new EclProvisionRun
             {
