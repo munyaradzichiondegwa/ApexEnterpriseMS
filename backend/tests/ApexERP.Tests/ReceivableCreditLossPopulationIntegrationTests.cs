@@ -301,4 +301,35 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         Assert.Equal(260m, journal.Lines.Sum(x => x.Credit));
     }
 
+    [PostgresFact]
+    public async Task Ecl_calculation_rejects_duplicate_reporting_dates_and_future_reporting_dates()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var asOf = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+        var preparer = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "ECL idempotency test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.EclProvisionRuns.Add(new EclProvisionRun { CompanyId = companyId, AsOfDate = asOf,
+                Status = "Draft", CreatedBy = preparer, MatrixSnapshotJson = "{}" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var governance = new GovernanceService(context, audit, settings);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new ReceivablesControlService(context, gl, governance, audit);
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CalculateAsync(companyId, asOf, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
+        Assert.Contains("already exists", duplicate.Message, StringComparison.OrdinalIgnoreCase);
+
+        var future = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CalculateAsync(companyId, DateTime.UtcNow.Date.AddDays(1),
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
+        Assert.Contains("no later than today", future.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }
