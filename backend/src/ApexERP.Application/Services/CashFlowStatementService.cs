@@ -421,7 +421,9 @@ namespace ApexERP.Application.Services
                 ? impairmentExpenseLines.Where(line => string.Equals(line.Ifrs18Category,
                     Ifrs18PresentationCategories.Operating, StringComparison.Ordinal))
                     .Sum(line => line.BaseDebit - line.BaseCredit)
-                : impairmentExpenseLines.Sum(line => line.BaseDebit - line.BaseCredit);
+                : impairmentExpenseLines.Where(line =>
+                    line.CashFlowCategory is not (CashFlowCategory.Investing or CashFlowCategory.Financing))
+                    .Sum(line => line.BaseDebit - line.BaseCredit);
             if (impairmentExpenseEffect != 0m)
                 operatingAdjustments.Add(new CashFlowLine(
                     ifrs18StartingPoint.IsApplicable && ifrs18StartingPoint.IsComplete
