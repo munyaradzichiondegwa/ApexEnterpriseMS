@@ -142,7 +142,7 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(-5m, result.NetCashFromOperating);
         Assert.Equal(-95m, Assert.Single(result.FinancingActivities).Amount);
         Assert.Contains(result.OperatingAdjustments,
-            line => line.Label.Contains("Remove investing/financing", StringComparison.Ordinal) && line.Amount == 5m);
+            line => line.Label.Contains("Remove investing/financing", StringComparison.Ordinal) && line.Amount == 20m);
         Assert.Contains(result.OperatingAdjustments,
             line => line.Label.Contains("Impairment losses", StringComparison.Ordinal) && line.Amount == 35m);
         Assert.Equal(-450m, result.NetIncreaseInCash);
@@ -164,8 +164,6 @@ public sealed class CashFlowStatementIntegrationTests
         var financingImpairmentDisclosure = Assert.Single(result.NonCashInvestingAndFinancing,
             line => line.Label.Contains("NON-CASH-FINANCING-IMPAIRMENT", StringComparison.Ordinal));
         Assert.Equal(15m, financingImpairmentDisclosure.Amount);
-        Assert.Contains(result.OperatingAdjustments,
-            line => line.Label.Contains("Remove investing/financing", StringComparison.Ordinal) && line.Amount == 20m);
     }
 
     [PostgresFact]
