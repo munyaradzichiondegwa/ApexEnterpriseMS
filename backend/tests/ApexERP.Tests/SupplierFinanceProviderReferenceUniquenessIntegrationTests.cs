@@ -390,6 +390,7 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
                 ApInvoiceId = invoiceId, EntityPaymentDueDate = invoiceDate.AddDays(45),
                 StatementOfFinancialPositionLineItem = "Trade and other payables"
             });
+            await seedLiability.SaveChangesAsync();
             seedLiability.SupplierFinanceProviderPayments.Add(new SupplierFinanceProviderPayment
             {
                 Id = Guid.NewGuid(), CompanyId = companyId, SupplierFinanceLiabilityId = liabilityId,
