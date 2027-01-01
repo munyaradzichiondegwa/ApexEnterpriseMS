@@ -1048,6 +1048,17 @@ namespace ApexERP.Application.Services
                 if (userId == Guid.Empty || userId == r.CreatedBy ||
                     userId == r.ApprovedBy || r.CreatedBy == r.ApprovedBy)
                     throw new InvalidOperationException("The ECL preparer, approver and posting user must be independent authenticated users.");
+                // A later posted allowance or a changed opening allowance makes this
+                // snapshot stale. Never post a historical movement out of sequence.
+                if (await Db.EclProvisionRuns.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Status == "Posted" && x.AsOfDate >= r.AsOfDate && x.Id != r.Id, token))
+                    throw new InvalidOperationException("A later or same-date ECL allowance is already posted; use a controlled correction.");
+                var openingAllowance = await Db.EclProvisionRuns.Where(x => x.CompanyId == companyId &&
+                    x.Status == "Posted" && x.AsOfDate < r.AsOfDate)
+                    .OrderByDescending(x => x.AsOfDate).Select(x => (decimal?)x.RequiredAllowance)
+                    .FirstOrDefaultAsync(token) ?? 0m;
+                if (openingAllowance != r.PreviousAllowance || r.Movement != r.RequiredAllowance - openingAllowance)
+                    throw new InvalidOperationException("The ECL opening allowance has changed; recalculate through a controlled correction before posting.");
                 if (r.Movement != 0m)
                 {
                     var functionalCurrency = await Db.Companies.Where(c => c.Id == companyId)
