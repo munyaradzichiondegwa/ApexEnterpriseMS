@@ -70,6 +70,24 @@ namespace ApexERP.Tests
             Assert.True(tolerated.PaymentAllowed);
         }
 
+        [Theory]
+        [InlineData(-1, 10, 1, 5, 5)]
+        [InlineData(10, -1, 1, 5, 5)]
+        [InlineData(10, 10, -1, 5, 5)]
+        [InlineData(10, 10, 1, -5, 5)]
+        [InlineData(10, 10, 1, 5, -5)]
+        public void Three_way_match_rejects_negative_source_values(
+            int ordered, int received, int invoiced, int orderPrice, int invoicePrice)
+        {
+            var result = ThreeWayMatch.Evaluate(new[]
+            {
+                new MatchLine("A", ordered, received, invoiced, orderPrice, invoicePrice)
+            });
+            Assert.Equal(MatchOutcome.Discrepancy, result.Outcome);
+            Assert.False(result.PaymentAllowed);
+            Assert.Contains(result.Issues, issue => issue.ItemKey == "A");
+        }
+
         // ---- 8: approval matrix ----
         private static readonly IReadOnlyList<ApprovalTier> Tiers = new[]
         {
