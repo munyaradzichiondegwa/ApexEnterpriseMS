@@ -789,6 +789,12 @@ namespace ApexERP.Application.Services
             var eligibleCashIds = cashAccountIds
                 .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
                 .Select(a => a.Id).ToHashSet();
+            // IAS 7.44A financing-liability movements must not independently consume cash
+            // journals that the entity cash-flow engine would reject for draft, duplicate,
+            // altered or otherwise invalid reversal siblings. Reuse the same ledger guard.
+            await ReconciliationService.EnsureCashJournalReversalEvidenceAsync(
+                _db.JournalEntries, _db.JournalLines, _db.GlAccounts,
+                companyId, eligibleCashIds, end, ct, "IAS 7 financing-liability movement disclosure");
             var financingAccountIds = accounts.Select(a => a.Id).ToHashSet();
 
             // Use the same posted-ledger trial-balance engine as the primary statements. The
