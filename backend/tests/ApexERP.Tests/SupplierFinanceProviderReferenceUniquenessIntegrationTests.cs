@@ -281,6 +281,18 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
                 25m, invoiceDate.AddDays(5), "pay-abc", "PROVIDER-STATEMENT-001"), CancellationToken.None);
         Assert.IsType<ConflictObjectResult>(duplicateReference);
 
+        // Simulate subsequent direct AP settlements reducing the remaining supplier-payable
+        // balance below the provider amount already recorded. Further provider payments must
+        // use the residual AP balance, not the invoice's original gross payable.
+        var invoiceAfterDirectSettlement = await actionContext.ApInvoices.SingleAsync(x => x.Id == invoiceId);
+        invoiceAfterDirectSettlement.Outstanding = 20m;
+        await actionContext.SaveChangesAsync();
+        var exceedsResidual = await controller.RecordSupplierFinanceProviderPayment(
+            liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
+                1m, invoiceDate.AddDays(6), "PAY-AFTER-DIRECT-SETTLEMENT", "PROVIDER-STATEMENT-003"),
+            CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(exceedsResidual);
+
         await using var verify = db.NewContext(companyId, userId);
         var payments = await verify.SupplierFinanceProviderPayments
             .Where(x => x.CompanyId == companyId && x.SupplierFinanceLiabilityId == liabilityId)
