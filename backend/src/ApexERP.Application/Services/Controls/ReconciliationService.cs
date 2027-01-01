@@ -3389,6 +3389,11 @@ namespace ApexERP.Application.Services
 
                         var recalculatedDifference = Math.Round(
                             certificate.StatementBalance - (bookBalance + unmatchedNet), 2);
+                        if (Math.Abs(certificate.Difference) > Tolerance)
+                        {
+                            bankIssues.Add($"{bank.Name}: certified statement-to-book reconciliation retains an unexplained difference of {certificate.Difference:N2}; reviewer notes do not resolve it.");
+                            hasBlockingExceptions = true;
+                        }
                         if (Math.Abs(recalculatedDifference - certificate.Difference) > Tolerance)
                         {
                             bankIssues.Add($"{bank.Name}: statement-to-book reconciliation changed after certification.");
