@@ -1000,22 +1000,42 @@ namespace ApexERP.Application.Services
             await Db.SaveChangesAsync(ct); return run;
         }
 
-        public async Task<EclProvisionRun> ApproveRunAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Provision run not found.");
-            if (r.Status != "Draft") throw new InvalidOperationException("Only draft runs can be approved.");
-            await RequireApprovalAsync(companyId, approver, "EclProvision", Math.Abs(r.Movement), r.CreatedBy, ct);
-            r.Status = "Approved"; r.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "Ecl.Approved", "AR", nameof(EclProvisionRun), r.Id, null, new { r.Movement });
-            await Db.SaveChangesAsync(ct); return r;
-        }
+        public Task<EclProvisionRun> ApproveRunAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"ar:ecl-provision-run:{companyId:N}:{id:N}", token);
+                var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Provision run not found.");
+                await Db.Entry(r).ReloadAsync(token);
+                if (r.Status != "Draft")
+                    throw new InvalidOperationException("Only draft runs can be approved.");
+                if (approver == Guid.Empty || approver == r.CreatedBy)
+                    throw new InvalidOperationException("The ECL preparer and approver must be different authenticated users.");
+                await RequireApprovalAsync(companyId, approver, "EclProvision", Math.Abs(r.Movement), r.CreatedBy, token);
+                r.Status = "Approved";
+                r.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "Ecl.Approved", "AR", nameof(EclProvisionRun),
+                    r.Id, null, new { r.Movement });
+                await Db.SaveChangesAsync(token);
+                return r;
+            }, ct);
 
         public Task<EclProvisionRun> PostRunAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
-                var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token) ?? throw new InvalidOperationException("Provision run not found.");
-                if (r.Status != "Approved") throw new InvalidOperationException("Only approved runs can be posted.");
+                await Db.AcquireTransactionLockAsync($"ar:ecl-provision-run:{companyId:N}:{id:N}", token);
+                var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Provision run not found.");
+                await Db.Entry(r).ReloadAsync(token);
+                if (r.Status != "Approved" || !r.ApprovedBy.HasValue)
+                    throw new InvalidOperationException("Only independently approved ECL runs can be posted.");
+                if (userId == Guid.Empty || userId == r.CreatedBy ||
+                    userId == r.ApprovedBy || r.CreatedBy == r.ApprovedBy)
+                    throw new InvalidOperationException("The ECL preparer, approver and posting user must be independent authenticated users.");
                 if (r.Movement != 0m)
                 {
                     var functionalCurrency = await Db.Companies.Where(c => c.Id == companyId)
@@ -1025,18 +1045,42 @@ namespace ApexERP.Application.Services
                         functionalCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z'))
                         throw new InvalidOperationException("A valid company functional currency is required for ECL posting.");
                     functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
-                    var amt = Math.Abs(r.Movement); var increase = r.Movement > 0;
-                    var je = await Gl.PostAsync(companyId, r.AsOfDate, JournalSource.Provision, "Expected credit loss allowance", $"ECL-{r.AsOfDate:yyyyMMdd}-{r.Id.ToString("N")[..6]}",
+
+                    var expenseAccountId = r.BadDebtExpenseAccountId
+                        ?? throw new InvalidOperationException("The ECL run has no bad-debt expense account.");
+                    var allowanceAccountId = r.AllowanceAccountId
+                        ?? throw new InvalidOperationException("The ECL run has no loss-allowance account.");
+                    var accounts = await Db.GlAccounts.Where(account =>
+                        account.CompanyId == companyId &&
+                        (account.Id == expenseAccountId || account.Id == allowanceAccountId) &&
+                        account.IsActive && account.IsPostable).ToListAsync(token);
+                    var expense = accounts.SingleOrDefault(account => account.Id == expenseAccountId);
+                    var allowance = accounts.SingleOrDefault(account => account.Id == allowanceAccountId);
+                    if (expense == null || expense.Type != GlAccountType.Expense)
+                        throw new InvalidOperationException("The ECL bad-debt account must remain active, postable, same-company and Expense type.");
+                    if (allowance == null || allowance.Type != GlAccountType.Asset)
+                        throw new InvalidOperationException("The ECL loss-allowance account must remain active, postable, same-company and Asset type.");
+                    if (expenseAccountId == allowanceAccountId)
+                        throw new InvalidOperationException("The ECL expense and loss-allowance accounts must be different.");
+
+                    var amt = Math.Abs(r.Movement);
+                    var increase = r.Movement > 0;
+                    var je = await Gl.PostAsync(companyId, r.AsOfDate, JournalSource.Provision,
+                        "Expected credit loss allowance", $"ECL-{r.AsOfDate:yyyyMMdd}-{r.Id.ToString("N")[..6]}",
                         new[]
                         {
-                            new GlLineRequest(increase ? r.BadDebtExpenseAccountId!.Value : r.AllowanceAccountId!.Value, amt, 0, functionalCurrency, 1m, null, "ECL movement"),
-                            new GlLineRequest(increase ? r.AllowanceAccountId!.Value : r.BadDebtExpenseAccountId!.Value, 0, amt, functionalCurrency, 1m, null, "ECL movement")
+                            new GlLineRequest(increase ? expenseAccountId : allowanceAccountId,
+                                amt, 0, functionalCurrency, 1m, null, "ECL movement"),
+                            new GlLineRequest(increase ? allowanceAccountId : expenseAccountId,
+                                0, amt, functionalCurrency, 1m, null, "ECL movement")
                         }, token, userId);
                     r.JournalEntryId = je.Id;
                 }
                 r.Status = "Posted";
-                Audit.Record(companyId, userId, "Ecl.Posted", "AR", nameof(EclProvisionRun), r.Id, null, new { r.Movement });
-                await Db.SaveChangesAsync(token); return r;
+                Audit.Record(companyId, userId, "Ecl.Posted", "AR", nameof(EclProvisionRun),
+                    r.Id, null, new { r.Movement });
+                await Db.SaveChangesAsync(token);
+                return r;
             }, ct);
 
         public Task<List<EclProvisionRun>> ListRunsAsync(Guid companyId, CancellationToken ct = default) =>
