@@ -191,6 +191,8 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var journal = await ctx.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Id == disposed.DisposalJournalEntryId);
         Assert.DoesNotContain(journal.Lines, x => x.GlAccountId == Guid.Empty);
+        Assert.DoesNotContain(journal.Lines, x => x.GlAccountId == accumulated);
+        Assert.All(journal.Lines, x => Assert.True(x.Debit > 0m || x.Credit > 0m));
         Assert.DoesNotContain(journal.Lines, x => x.GlAccountId == bank && x.Debit > 0m);
         Assert.Equal(journal.Lines.Sum(x => x.Debit), journal.Lines.Sum(x => x.Credit));
         Assert.Equal(100m, journal.Lines.Single(x => x.GlAccountId == expense).Debit);
