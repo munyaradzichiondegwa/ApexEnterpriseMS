@@ -1033,6 +1033,23 @@ namespace ApexERP.Application.Services
                 if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
                     throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo} or is not positive.");
 
+                // Provider-paid supplier amounts are still part of the invoice's open
+                // supplier-payable ceiling until the provider liability is repaid. Prevent
+                // an ordinary AP payment from settling the same amount a second time.
+                var supplierFinanceLiabilityId = await _db.SupplierFinanceLiabilities
+                    .Where(x => x.CompanyId == companyId && x.ApInvoiceId == invoice.Id)
+                    .Select(x => (Guid?)x.Id).SingleOrDefaultAsync(ct);
+                if (supplierFinanceLiabilityId.HasValue)
+                {
+                    var providerPaid = await _db.SupplierFinanceProviderPayments
+                        .Where(x => x.CompanyId == companyId &&
+                            x.SupplierFinanceLiabilityId == supplierFinanceLiabilityId.Value)
+                        .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+                    if (providerPaid + appliedAmount > invoice.Outstanding + 0.000001m)
+                        throw new InvalidOperationException(
+                            $"AP settlement plus supplier-finance provider payments would exceed the remaining supplier payable on invoice {invoice.InvoiceNo}.");
+                }
+
                 var projectCostCentreId = await GetProjectCostCentreIdAsync(companyId, invoice.ProjectId, ct);
                 var controlLines = await _db.JournalLines.Where(l => l.JournalEntryId == sourceJournal.Id &&
                     l.GlAccountId == apControlAccountId && l.Narrative == "AP: " + invoice.InvoiceNo &&
