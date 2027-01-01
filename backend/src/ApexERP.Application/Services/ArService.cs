@@ -348,6 +348,8 @@ namespace ApexERP.Application.Services
             Guid arControlAccountId, Dictionary<Guid, decimal> allocations, CancellationToken ct,
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null)
         {
+            if (!Enum.IsDefined(typeof(PaymentMethod), method))
+                throw new InvalidOperationException("A supported AR receipt method is required.");
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (amount <= 0m || receiptDate == default || normalisedCurrency.Length != 3 ||
                 normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z') ||
