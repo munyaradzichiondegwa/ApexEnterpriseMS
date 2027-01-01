@@ -558,8 +558,10 @@ namespace ApexERP.Application.Services
             BuildSupplierFinanceDisclosuresAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
         {
             var arrangements = await _db.SupplierFinanceArrangements.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && x.EffectiveFrom.Date <= periodEnd.Date &&
-                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= periodStart.Date))
+                // Contract expiry does not extinguish outstanding liabilities. Retain
+                // historical arrangements until their linked balances and movements have
+                // been assessed; otherwise an expired facility can disappear from notes.
+                .Where(x => x.CompanyId == companyId && x.EffectiveFrom.Date <= periodEnd.Date)
                 .OrderBy(x => x.ArrangementReference).ToListAsync(ct);
             if (arrangements.Count == 0)
                 return (new List<SupplierFinanceArrangementDisclosureLine>(),
