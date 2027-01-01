@@ -600,8 +600,12 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only a posted, unpaid AP invoice with its original GL journal can be reversed.");
                 var hasPayments = await _db.ApPaymentAllocations.AnyAsync(x => x.ApInvoiceId == invoiceId, token);
                 var hasComponentSettlements = await _db.SettlementComponentAllocations.AnyAsync(x => x.CompanyId == companyId && x.SettlementKind == "AP" && x.InvoiceId == invoiceId, token);
-                if (hasPayments || hasComponentSettlements || invoice.Outstanding != invoice.Total - invoice.WhtAmount)
-                    throw new InvalidOperationException("An AP invoice cannot be reversed after any supplier payment or settlement-component allocation. Unwind the settlement through its own controlled workflow first.");
+                var hasSupplierFinanceLiability = await _db.SupplierFinanceLiabilities.AnyAsync(x =>
+                    x.CompanyId == companyId && x.ApInvoiceId == invoiceId, token);
+                if (hasPayments || hasComponentSettlements || hasSupplierFinanceLiability ||
+                    invoice.Outstanding != invoice.Total - invoice.WhtAmount)
+                    throw new InvalidOperationException(
+                        "An AP invoice cannot be reversed after supplier payments, settlement-component allocations or supplier-finance liability linkage. Unwind each linked settlement through its controlled workflow first.");
                 var actorId = userId ?? _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated actor is required to reverse an AP invoice.");
                 if (invoice.PurchaseOrderId.HasValue)
                 {
