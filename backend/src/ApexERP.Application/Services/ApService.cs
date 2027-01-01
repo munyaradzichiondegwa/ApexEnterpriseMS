@@ -44,6 +44,8 @@ namespace ApexERP.Application.Services
             Guid? fundCentreId, Guid? grantId, Guid? commitmentId, CancellationToken ct,
             string? supplierInvoiceNo, Guid? purchaseOrderId) 
         {
+            if (invoiceDate == default)
+                throw new InvalidOperationException("AP invoice date is required.");
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
                 throw new InvalidOperationException("AP invoice currency must be a valid three-letter ISO currency code.");
