@@ -405,5 +405,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         Assert.Equal(40m, json.GetProperty("TotalOutstanding").GetDecimal());
         Assert.Single(json.GetProperty("Items").EnumerateArray());
         Assert.Contains("not a historical", json.GetProperty("Basis").GetString());
+        Assert.Equal("USD", json.GetProperty("OutstandingByCurrency")[0].GetProperty("Currency").GetString());
+        Assert.Equal(40m, json.GetProperty("OutstandingByCurrency")[0].GetProperty("Amount").GetDecimal());
     }
 }
