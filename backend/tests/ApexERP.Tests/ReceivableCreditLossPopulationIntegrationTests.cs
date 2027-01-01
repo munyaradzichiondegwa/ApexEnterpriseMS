@@ -362,8 +362,9 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         var service = new ReceivablesControlService(context, new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
         var stale = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PostRunAsync(companyId, staleId, poster));
         Assert.Contains("opening allowance", stale.Message, StringComparison.OrdinalIgnoreCase);
-        var earlier = await context.EclProvisionRuns.SingleAsync(x => x.Id == earlierId);
-        earlier.AsOfDate = date.AddDays(1);
+        context.EclProvisionRuns.Add(new EclProvisionRun { Id = Guid.NewGuid(), CompanyId = companyId,
+            AsOfDate = date.AddDays(1), Status = "Posted", CreatedBy = preparer, ApprovedBy = approver,
+            RequiredAllowance = 50m, MatrixSnapshotJson = "{}" });
         await context.SaveChangesAsync();
         var sequence = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PostRunAsync(companyId, staleId, poster));
         Assert.Contains("later or same-date", sequence.Message, StringComparison.OrdinalIgnoreCase);
