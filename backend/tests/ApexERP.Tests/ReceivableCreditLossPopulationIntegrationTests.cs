@@ -332,4 +332,41 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
                 Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
         Assert.Contains("no later than today", future.Message, StringComparison.OrdinalIgnoreCase);
     }
+    [PostgresFact]
+    public async Task Ecl_posting_rejects_stale_opening_allowance_and_later_posted_runs()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var poster = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+        var staleId = Guid.NewGuid();
+        var earlierId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "ECL sequence test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.EclProvisionRuns.AddRange(
+                new EclProvisionRun { Id = staleId, CompanyId = companyId, AsOfDate = date,
+                    Status = "Approved", CreatedBy = preparer, ApprovedBy = approver,
+                    PreviousAllowance = 0m, RequiredAllowance = 100m, Movement = 100m, MatrixSnapshotJson = "{}" },
+                new EclProvisionRun { Id = earlierId, CompanyId = companyId, AsOfDate = date.AddDays(-1),
+                    Status = "Posted", CreatedBy = preparer, ApprovedBy = approver,
+                    RequiredAllowance = 50m, MatrixSnapshotJson = "{}" });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var governance = new GovernanceService(context, audit, new SettingsService(context));
+        var service = new ReceivablesControlService(context, new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
+        var stale = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PostRunAsync(companyId, staleId, poster));
+        Assert.Contains("opening allowance", stale.Message, StringComparison.OrdinalIgnoreCase);
+        var earlier = await context.EclProvisionRuns.SingleAsync(x => x.Id == earlierId);
+        earlier.AsOfDate = date.AddDays(1);
+        await context.SaveChangesAsync();
+        var sequence = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PostRunAsync(companyId, staleId, poster));
+        Assert.Contains("later or same-date", sequence.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
 }
