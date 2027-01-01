@@ -40,13 +40,13 @@ namespace ApexERP.Application.Services
             Math.Abs(UnallocatedChanges) < 0.01m && AmbiguousCashSourceReferences.Count == 0;
     }
 
-    internal static class SupplierFinanceDisclosureEvidence
+    public static class SupplierFinanceDisclosureEvidence
     {
-        internal static bool PaymentPredatesInvoiceOrArrangement(
+        public static bool PaymentPredatesInvoiceOrArrangement(
             DateTime paymentDate, DateTime invoiceDate, DateTime arrangementStart) =>
             paymentDate.Date < invoiceDate.Date || paymentDate.Date < arrangementStart.Date;
 
-        internal static bool HasUnconvertedForeignCurrencyProviderPayments(
+        public static bool HasUnconvertedForeignCurrencyProviderPayments(
             string functionalCurrency, IEnumerable<(string InvoiceCurrency, decimal Amount)> payments)
         {
             if (string.IsNullOrWhiteSpace(functionalCurrency))
@@ -55,7 +55,7 @@ namespace ApexERP.Application.Services
                 !string.Equals(x.InvoiceCurrency?.Trim(), functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase));
         }
 
-        internal static decimal SumFunctionalCurrencyProviderPayments(
+        public static decimal SumFunctionalCurrencyProviderPayments(
             string functionalCurrency, IEnumerable<(string InvoiceCurrency, decimal Amount)> payments)
         {
             if (string.IsNullOrWhiteSpace(functionalCurrency))
