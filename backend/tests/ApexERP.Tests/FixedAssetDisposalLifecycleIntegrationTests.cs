@@ -59,6 +59,12 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var result = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(result.Reconciled, string.Join("; ", result.Rows.SelectMany(x => x.Exceptions)));
 
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DisposeAsync(
+            company, asset.Id, date.AddDays(2), 80m, cost, expense));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DisposeAsync(
+            company, asset.Id, date.AddDays(2), 80m, accumulated, expense));
+        Assert.Equal(AssetStatus.Active, asset.Status);
+
         var disposed = await service.DisposeAsync(company, asset.Id, date.AddDays(2), 80m, bank, expense);
         Assert.Equal(AssetStatus.Disposed, disposed.Status);
         Assert.Equal(line, disposed.AcquisitionJournalLineId);
