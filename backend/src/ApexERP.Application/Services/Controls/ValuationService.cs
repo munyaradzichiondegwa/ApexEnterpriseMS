@@ -1113,10 +1113,14 @@ namespace ApexERP.Application.Services
         public async Task<object> StatementAsync(Guid companyId, Guid customerId, DateTime asOf, CancellationToken ct = default)
         {
             var c = await Db.Customers.FirstOrDefaultAsync(x => x.Id == customerId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Customer not found.");
-            var open = await Db.ArInvoices.Where(i => i.CompanyId == companyId && i.CustomerId == customerId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).OrderBy(i => i.InvoiceDate).ToListAsync(ct);
+            var endExclusive = ReportingDates.EndExclusive(asOf);
+            // This operational statement uses current outstanding balances, not a historical ledger reconstruction.
+            // Exclude invoices not yet issued at the requested date and expose the basis to callers.
+            var open = await Db.ArInvoices.Where(i => i.CompanyId == companyId && i.CustomerId == customerId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && (i.Status == InvoiceStatus.Posted || i.Status == InvoiceStatus.Partial)).OrderBy(i => i.InvoiceDate).ToListAsync(ct);
             return new
             {
                 Customer = new { c.Id, c.Name, c.Code }, AsOf = asOf.Date, CreditLimit = c.CreditLimit,
+                Basis = "Current outstanding balances for invoices issued by the requested date; not a historical balance reconstruction.",
                 Items = open.Select(i => new { i.InvoiceNo, i.InvoiceDate, i.DueDate, i.Total, i.Outstanding, DaysOverdue = Math.Max(0, (asOf.Date - i.DueDate.Date).Days) }),
                 TotalOutstanding = open.Sum(i => i.Outstanding)
             };
