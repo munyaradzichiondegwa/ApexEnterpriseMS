@@ -1282,7 +1282,9 @@ namespace ApexERP.Application.Services
                     journal.CompanyId == companyId && journal.Source == JournalSource.Procurement &&
                     journal.Reference == receipt.GrnNo &&
                     journal.EntryDate.Date == receipt.ReceiptDate.Date &&
-                    journal.Status == JournalStatus.Posted
+                    journal.Status == JournalStatus.Posted && !journal.ReversalOfId.HasValue &&
+                    !_db.JournalEntries.Any(reversal => reversal.CompanyId == companyId &&
+                        reversal.ReversalOfId == journal.Id)
                 select returnLine.Id).Distinct().CountAsync(ct);
             if (evidenced != supplierReturnLineIds.Distinct().Count())
                 throw new InvalidOperationException("The supplier credit return lines must retain exact source GRN lines, inventory movements and posted GRN journals.");
