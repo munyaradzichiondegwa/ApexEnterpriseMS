@@ -582,14 +582,26 @@ namespace ApexERP.Application.Services
             await Db.SaveChangesAsync(ct); return o;
         }
 
-        public async Task<CreditLimitOverride> ApproveOverrideAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var o = await Db.CreditLimitOverrides.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Override not found.");
-            await RequireApprovalAsync(companyId, approver, "CreditLimitOverride", o.TemporaryLimit, o.CreatedBy, ct);
-            o.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "CreditLimit.OverrideApproved", "AR", nameof(CreditLimitOverride), o.Id, null, new { o.TemporaryLimit });
-            await Db.SaveChangesAsync(ct); return o;
-        }
+        public Task<CreditLimitOverride> ApproveOverrideAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"credit-limit-override:{companyId:N}:{id:N}", token);
+                var o = await Db.CreditLimitOverrides.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Override not found.");
+                await Db.Entry(o).ReloadAsync(token);
+                if (o.ApprovedBy.HasValue || o.ExpiresAt <= DateTime.UtcNow)
+                    throw new InvalidOperationException("Only an unapproved, unexpired credit-limit override can be approved.");
+                if (approver == Guid.Empty || o.CreatedBy == Guid.Empty || approver == o.CreatedBy)
+                    throw new InvalidOperationException("Credit-limit override preparation and approval require independent authenticated users.");
+                if (!await Db.Customers.AnyAsync(x => x.Id == o.CustomerId && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The credit-limit override customer must remain active in this company.");
+                await RequireApprovalAsync(companyId, approver, "CreditLimitOverride", o.TemporaryLimit, o.CreatedBy, token);
+                o.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "CreditLimit.OverrideApproved", "AR", nameof(CreditLimitOverride), o.Id, null, new { o.TemporaryLimit });
+                await Db.SaveChangesAsync(token);
+                return o;
+            }, ct);
 
         // ---- credit notes ----
         public Task<ArCreditNote> CreateCreditNoteAsync(Guid companyId, Guid invoiceId, decimal amount, string reason, Guid revenueReversalAccountId, Guid arControlAccountId,
