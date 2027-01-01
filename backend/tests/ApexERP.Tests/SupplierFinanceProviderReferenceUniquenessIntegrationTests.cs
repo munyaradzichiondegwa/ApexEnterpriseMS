@@ -284,10 +284,25 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
         // Simulate subsequent direct AP settlements reducing the remaining supplier-payable
         // balance below the provider amount already recorded. Further provider payments must
         // use the residual AP balance, not the invoice's original gross payable.
-        var invoiceAfterDirectSettlement = await actionContext.ApInvoices.SingleAsync(x => x.Id == invoiceId);
+        await using var residualContext = db.NewContext(companyId, userId);
+        var invoiceAfterDirectSettlement = await residualContext.ApInvoices.SingleAsync(x => x.Id == invoiceId);
         invoiceAfterDirectSettlement.Outstanding = 20m;
-        await actionContext.SaveChangesAsync();
-        var exceedsResidual = await controller.RecordSupplierFinanceProviderPayment(
+        await residualContext.SaveChangesAsync();
+        var residualController = new ApController(residualContext, null!, null!, null!, null!, null!, null!)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("sub", userId.ToString())
+                    }, "integration-test"))
+                }
+            }
+        };
+        var exceedsResidual = await residualController.RecordSupplierFinanceProviderPayment(
             liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
                 1m, invoiceDate.AddDays(6), "PAY-AFTER-DIRECT-SETTLEMENT", "PROVIDER-STATEMENT-003"),
             CancellationToken.None);
