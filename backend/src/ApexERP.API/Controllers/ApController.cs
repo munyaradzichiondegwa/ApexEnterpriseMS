@@ -147,8 +147,10 @@ namespace ApexERP.API.Controllers
                     x.Id == invoice.JournalEntryId.Value && x.CompanyId == CompanyId, token);
                 if (sourceJournal == null || sourceJournal.Source != JournalSource.AP ||
                     sourceJournal.Status != JournalStatus.Posted || sourceJournal.Reference != invoice.InvoiceNo ||
-                    sourceJournal.ReversalOfId.HasValue || sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
-                    return Conflict(new { error = "The invoice does not have a valid posted AP source journal." });
+                    sourceJournal.ReversalOfId.HasValue || sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date ||
+                    await _db.JournalEntries.AnyAsync(x => x.CompanyId == CompanyId &&
+                        x.ReversalOfId == sourceJournal.Id, token))
+                    return Conflict(new { error = "The invoice does not have a valid posted AP source journal with no direct reversal sibling." });
                 if (invoice.InvoiceDate.Date < arrangement.EffectiveFrom.Date ||
                     (arrangement.EffectiveTo.HasValue && invoice.InvoiceDate.Date > arrangement.EffectiveTo.Value.Date))
                     return Conflict(new { error = "The invoice date falls outside the arrangement's effective period." });
