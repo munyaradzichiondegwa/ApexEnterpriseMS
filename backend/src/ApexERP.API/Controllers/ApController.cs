@@ -207,8 +207,14 @@ namespace ApexERP.API.Controllers
                         await _db.JournalEntries.AnyAsync(x => x.CompanyId == CompanyId &&
                             x.ReversalOfId == sourceJournal.Id, token))
                         return Conflict(new { error = "Provider payments require the exact original AP journal to remain posted and unreversed." });
-                    if (request.PaymentDate.Date < invoice.InvoiceDate.Date)
-                        return BadRequest(new { error = "Provider payment date cannot precede the supplier invoice date." });
+                    var arrangement = await _db.SupplierFinanceArrangements.FirstOrDefaultAsync(x =>
+                        x.Id == liability.ArrangementId && x.CompanyId == CompanyId, token);
+                    if (arrangement == null || invoice.InvoiceDate.Date < arrangement.EffectiveFrom.Date ||
+                        (arrangement.EffectiveTo.HasValue && invoice.InvoiceDate.Date > arrangement.EffectiveTo.Value.Date))
+                        return Conflict(new { error = "The linked invoice must belong to the same-company arrangement's effective period." });
+                    if (SupplierFinanceDisclosureEvidence.PaymentPredatesInvoiceOrArrangement(
+                        request.PaymentDate, invoice.InvoiceDate, arrangement.EffectiveFrom))
+                        return BadRequest(new { error = "Provider payment date cannot precede the supplier invoice or arrangement." });
                     var existing = await _db.SupplierFinanceProviderPayments.Where(x =>
                         x.CompanyId == CompanyId && x.SupplierFinanceLiabilityId == liability.Id).ToListAsync(token);
                     if (existing.Any(x => x.ProviderReference.Equals(request.ProviderReference.Trim(), StringComparison.OrdinalIgnoreCase)))
