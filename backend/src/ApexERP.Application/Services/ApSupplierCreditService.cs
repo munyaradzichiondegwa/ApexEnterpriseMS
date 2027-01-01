@@ -40,6 +40,8 @@ namespace ApexERP.Application.Services
                 var returnedLines = supplierReturn.Lines.Where(x => x.ApInvoiceLineId.HasValue).ToList();
                 if (returnedLines.Count == 0)
                     throw new InvalidOperationException("This supplier return contains no invoiced goods requiring an AP credit note.");
+                if (returnedLines.Any(x => x.Quantity <= 0m))
+                    throw new InvalidOperationException("Every invoiced supplier return line must have a positive quantity.");
                 await EnsurePostedSourceGrnEvidenceAsync(companyId, supplierReturn,
                     returnedLines.Select(x => x.Id).ToArray(), token);
                 var sourceLineIds = returnedLines.Select(x => x.ApInvoiceLineId!.Value).Distinct().ToArray();
