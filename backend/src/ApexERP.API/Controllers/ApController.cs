@@ -134,6 +134,13 @@ namespace ApexERP.API.Controllers
 
             return await _db.InTransactionAsync<IActionResult>(async token =>
             {
+                // Serialize liability linking against AP invoice reversal using the same lock
+                // order as ReverseInvoiceAsync: company configuration, invoice reversal, settlement.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"ap-invoice-reversal:{CompanyId:N}:{request.ApInvoiceId:N}", token);
+                await _db.AcquireTransactionLockAsync(
+                    $"ap-settlement:{CompanyId:N}:{request.ApInvoiceId:N}", token);
                 var arrangement = await _db.SupplierFinanceArrangements.FirstOrDefaultAsync(x =>
                     x.Id == arrangementId && x.CompanyId == CompanyId && x.IsActive, token);
                 if (arrangement == null) return NotFound(new { error = "Active supplier-finance arrangement not found." });
