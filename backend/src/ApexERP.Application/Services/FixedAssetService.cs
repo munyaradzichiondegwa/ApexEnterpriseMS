@@ -655,10 +655,9 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("The disposal gain or loss account must be active, postable and of the appropriate type in this company.");
                 }
 
-                var glLines = new List<GlLineRequest>
-                {
-                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation")
-                };
+                var glLines = new List<GlLineRequest>();
+                if (asset.AccumulatedDepreciation > 0m)
+                    glLines.Add(new GlLineRequest(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation"));
                 if (proceeds > 0m)
                     glLines.Add(new GlLineRequest(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m,
                         asset.CostCentreId, "Disposal proceeds"));
