@@ -390,6 +390,12 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
                 ApInvoiceId = invoiceId, EntityPaymentDueDate = invoiceDate.AddDays(45),
                 StatementOfFinancialPositionLineItem = "Trade and other payables"
             });
+            seedLiability.SupplierFinanceProviderPayments.Add(new SupplierFinanceProviderPayment
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, SupplierFinanceLiabilityId = liabilityId,
+                Amount = 25m, PaymentDate = invoiceDate.AddDays(1),
+                ProviderReference = "PAY-REV-001", EvidenceReference = "PROVIDER-STATEMENT-REV-001"
+            });
             await seedLiability.SaveChangesAsync();
         }
 
@@ -423,9 +429,11 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
 
         Assert.IsType<ConflictObjectResult>(result);
         await using var verify = db.NewContext(companyId, userId);
-        Assert.Empty(await verify.SupplierFinanceProviderPayments
+        var preservedProviderPayments = await verify.SupplierFinanceProviderPayments
             .Where(x => x.CompanyId == companyId && x.SupplierFinanceLiabilityId == liabilityId)
-            .ToListAsync());
+            .ToListAsync();
+        Assert.Single(preservedProviderPayments);
+        Assert.Equal("PAY-REV-001", preservedProviderPayments[0].ProviderReference);
     }
 
     private sealed class ConcurrentProviderPaymentInsertInterceptor(
