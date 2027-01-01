@@ -413,4 +413,30 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         Assert.Equal(40m, balances["USD"]);
         Assert.Equal(30m, balances["EUR"]);
     }
+
+    [PostgresFact]
+    public async Task Historical_ageing_rejects_posted_invoices_without_source_journals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Ageing evidence", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId, Code = "C1", Name = "Customer", Currency = "USD", IsActive = true });
+            seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyId, Code = "S1", Name = "Supplier", Currency = "USD", IsActive = true, PaymentTermsDays = 30 });
+            seed.ArInvoices.Add(new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-MISSING", InvoiceDate = date, DueDate = date, Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted });
+            seed.ApInvoices.Add(new ApInvoice { Id = Guid.NewGuid(), CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-MISSING", InvoiceDate = date, DueDate = date, Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var arError = await Assert.ThrowsAsync<InvalidOperationException>(() => new ArService(context, gl).GetAgeingAsync(companyId, date));
+        var apError = await Assert.ThrowsAsync<InvalidOperationException>(() => new ApService(context, gl).GetAgeingAsync(companyId, date));
+        Assert.Contains("without a source journal", arError.Message);
+        Assert.Contains("without a source journal", apError.Message);
+    }
 }
