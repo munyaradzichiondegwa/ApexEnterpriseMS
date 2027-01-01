@@ -524,7 +524,8 @@ namespace ApexERP.Application.Services
                      (x.Status == InvoiceStatus.Cancelled && x.JournalEntryId.HasValue)))
                 .ToListAsync(ct);
             if (invoiceCandidates.Any(x => !x.JournalEntryId.HasValue))
-                throw new InvalidOperationException("AR ageing is blocked by an invoice without a source journal.");
+                var unjournaledInvoice = invoiceCandidates.First(x => !x.JournalEntryId.HasValue);
+                throw new InvalidOperationException($"AR ageing is blocked by invoice {unjournaledInvoice.InvoiceNo} without a source journal.");
             if (invoiceCandidates.Count == 0)
                 return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
             var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
