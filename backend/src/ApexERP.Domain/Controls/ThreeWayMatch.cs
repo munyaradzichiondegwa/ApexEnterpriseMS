@@ -24,6 +24,14 @@ namespace ApexERP.Domain.Controls
 
             foreach (var l in lines)
             {
+                // Invalid source quantities or prices must never be treated as a clean match.
+                // Credits and returns require their own controlled workflow.
+                if (l.OrderedQty < 0m || l.ReceivedQty < 0m || l.InvoicedQty < 0m ||
+                    l.OrderedUnitPrice < 0m || l.InvoicedUnitPrice < 0m)
+                {
+                    issues.Add(new(l.ItemKey, "Matching quantities and unit prices cannot be negative."));
+                    continue;
+                }
                 if (l.InvoicedQty > l.ReceivedQty)
                 {
                     if (Within(l.InvoicedQty, l.ReceivedQty, quantityTolerancePct)) withinTolerance = true;
