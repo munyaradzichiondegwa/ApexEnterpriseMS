@@ -520,8 +520,10 @@ namespace ApexERP.Application.Services
             var invoiceCandidates = await _db.ArInvoices.IgnoreQueryFilters().Include(x => x.Customer)
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
-                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) && x.JournalEntryId.HasValue)
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled))
                 .ToListAsync(ct);
+            if (invoiceCandidates.Any(x => !x.JournalEntryId.HasValue))
+                throw new InvalidOperationException("AR ageing is blocked by an invoice without a source journal.");
             if (invoiceCandidates.Count == 0)
                 return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
             var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
