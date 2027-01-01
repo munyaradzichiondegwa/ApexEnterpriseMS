@@ -70,7 +70,7 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.DisposeAsync(
             company, asset.Id, date.AddDays(2), 80m, foreignAssetAccount, expense));
         Assert.Equal(AssetStatus.Active, asset.Status);
-        Assert.Empty(await ctx.BankTransactions.Where(x => x.CompanyId == company && x.JournalEntryId == null).ToListAsync());
+        Assert.Empty(await ctx.BankTransactions.Where(x => x.CompanyId == company).ToListAsync());
 
         var disposed = await service.DisposeAsync(company, asset.Id, date.AddDays(2), 80m, bank, expense);
         Assert.Equal(AssetStatus.Disposed, disposed.Status);
