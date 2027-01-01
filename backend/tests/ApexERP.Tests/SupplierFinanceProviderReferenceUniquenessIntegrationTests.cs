@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using ApexERP.API.Controllers;
+using ApexERP.Application.Services;
+using ApexERP.Domain.Controls;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -365,6 +367,14 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
         }
 
         await using var context = db.NewContext(companyId, userId);
+        var apService = new ApService(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        var reversalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apService.ReverseInvoiceAsync(companyId, invoiceId, invoiceDate.AddDays(3),
+                "Supplier-finance liability must be unwound first", userId));
+        Assert.Contains("supplier-finance liability linkage", reversalError.Message,
+            StringComparison.OrdinalIgnoreCase);
+
         var controller = new ApController(context, null!, null!, null!, null!, null!, null!)
         {
             ControllerContext = new ControllerContext
