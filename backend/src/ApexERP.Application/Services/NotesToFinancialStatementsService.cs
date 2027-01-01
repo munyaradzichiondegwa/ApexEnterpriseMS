@@ -789,6 +789,8 @@ namespace ApexERP.Application.Services
             var eligibleCashIds = cashAccountIds
                 .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
                 .Select(a => a.Id).ToHashSet();
+            var start = ReportingDates.StartInclusive(periodStart);
+            var end = ReportingDates.EndExclusive(periodEnd);
             // IAS 7.44A financing-liability movements must not independently consume cash
             // journals that the entity cash-flow engine would reject for draft, duplicate,
             // altered or otherwise invalid reversal siblings. Reuse the same ledger guard.
@@ -806,8 +808,6 @@ namespace ApexERP.Application.Services
             var openingByCode = openingTb.ToDictionary(x => x.Code, x => x.Credit - x.Debit, StringComparer.OrdinalIgnoreCase);
             var closingByCode = closingTb.ToDictionary(x => x.Code, x => x.Credit - x.Debit, StringComparer.OrdinalIgnoreCase);
 
-            var start = ReportingDates.StartInclusive(periodStart);
-            var end = ReportingDates.EndExclusive(periodEnd);
             var rows = await _db.JournalLines
                 .Where(line => financingAccountIds.Contains(line.GlAccountId) &&
                     line.JournalEntry!.CompanyId == companyId &&
