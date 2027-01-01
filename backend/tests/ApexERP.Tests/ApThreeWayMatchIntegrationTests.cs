@@ -105,6 +105,21 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task AP_capture_rejects_missing_invoice_date_before_creating_a_document()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            await using var ctx = db.NewContext(f.CompanyId);
+            var (ap, _) = Services(ctx);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId, default, "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Invoice", 1m, 10m, null, f.ExpenseAccountId) }));
+            Assert.Contains("date", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(await ctx.ApInvoices.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+        }
+
+        [PostgresFact]
         public async Task AP_match_does_not_average_away_price_variances_between_duplicate_item_PO_lines_and_posting_persists_block()
         {
             await using var db = await TestDb.CreateAsync();
