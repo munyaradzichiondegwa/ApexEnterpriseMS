@@ -1719,9 +1719,19 @@ public sealed class GroupFinancialStatementPackService
         using var crossTenant = _db.CrossTenantScope();
 
         var schedules = new List<GroupEntityNotesDisclosure>();
+        var exceptions = new List<string>();
         foreach (var company in group.OrderBy(x => x.Name))
         {
-            var source = await _notes.GetNotesAsync(company.Id, periodStart, periodEnd, ct);
+            NotesToFinancialStatementsResult source;
+            try
+            {
+                source = await _notes.GetNotesAsync(company.Id, periodStart, periodEnd, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                exceptions.Add($"Financial-statement notes for {company.Name} are incomplete: {ex.Message}");
+                continue;
+            }
             var externalRelatedParties = source.RelatedPartyTransactions
                 .Where(x => !names.Contains(x.CounterpartyCompanyName)).ToList();
             schedules.Add(new GroupEntityNotesDisclosure(company.Id, company.Name,
@@ -1735,7 +1745,6 @@ public sealed class GroupFinancialStatementPackService
             .ToListAsync(ct);
         var translated = new List<GroupNoteTranslatedAmount>();
         var rateEvidence = new List<GroupNoteRateEvidence>();
-        var exceptions = new List<string>();
         foreach (var entity in schedules)
         {
             var status = entity.Notes.SupplierFinanceDisclosureStatus;
