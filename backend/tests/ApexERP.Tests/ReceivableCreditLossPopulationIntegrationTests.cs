@@ -287,7 +287,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         run.Status = "Approved";
         run.ApprovedBy = Guid.NewGuid();
         await context.SaveChangesAsync();
-        var posted = await service.PostRunAsync(companyId, run.Id, userId);
+        var posted = await service.PostRunAsync(companyId, run.Id, Guid.NewGuid());
         var journal = await context.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Id == posted.JournalEntryId);
         Assert.Equal(JournalStatus.Posted, journal.Status);
