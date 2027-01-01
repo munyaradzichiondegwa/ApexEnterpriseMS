@@ -771,10 +771,10 @@ namespace ApexERP.Application.Services
                         openingDates.Length == 0 ? null : openingDates.Max(),
                         closingDates.Length == 0 ? null : closingDates.Min(),
                         closingDates.Length == 0 ? null : closingDates.Max(),
-                        openingComparableDueDates.Length == 0 ? null : openingComparableDueDates.Min(),
-                        openingComparableDueDates.Length == 0 ? null : openingComparableDueDates.Max(),
-                        closingComparableDueDates.Length == 0 ? null : closingComparableDueDates.Min(),
-                        closingComparableDueDates.Length == 0 ? null : closingComparableDueDates.Max(),
+                        openingComparableDueDates.Count == 0 ? null : openingComparableDueDates.Min(),
+                        openingComparableDueDates.Count == 0 ? null : openingComparableDueDates.Max(),
+                        closingComparableDueDates.Count == 0 ? null : closingComparableDueDates.Min(),
+                        closingComparableDueDates.Count == 0 ? null : closingComparableDueDates.Max(),
                         selectedPayments.Count, exceptions));
                 }
             }
