@@ -600,12 +600,17 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only a posted, unpaid AP invoice with its original GL journal can be reversed.");
                 var hasPayments = await _db.ApPaymentAllocations.AnyAsync(x => x.ApInvoiceId == invoiceId, token);
                 var hasComponentSettlements = await _db.SettlementComponentAllocations.AnyAsync(x => x.CompanyId == companyId && x.SettlementKind == "AP" && x.InvoiceId == invoiceId, token);
-                var hasSupplierFinanceLiability = await _db.SupplierFinanceLiabilities.AnyAsync(x =>
-                    x.CompanyId == companyId && x.ApInvoiceId == invoiceId, token);
-                if (hasPayments || hasComponentSettlements || hasSupplierFinanceLiability ||
+                var hasSupplierFinanceProviderPayments = await (
+                    from liability in _db.SupplierFinanceLiabilities
+                    join providerPayment in _db.SupplierFinanceProviderPayments
+                        on liability.Id equals providerPayment.SupplierFinanceLiabilityId
+                    where liability.CompanyId == companyId && liability.ApInvoiceId == invoiceId &&
+                        providerPayment.CompanyId == companyId
+                    select providerPayment.Id).AnyAsync(token);
+                if (hasPayments || hasComponentSettlements || hasSupplierFinanceProviderPayments ||
                     invoice.Outstanding != invoice.Total - invoice.WhtAmount)
                     throw new InvalidOperationException(
-                        "An AP invoice cannot be reversed after supplier payments, settlement-component allocations or supplier-finance liability linkage. Unwind each linked settlement through its controlled workflow first.");
+                        "An AP invoice cannot be reversed after supplier payments, settlement-component allocations or finance-provider payments. Unwind each linked settlement through its controlled workflow first.");
                 var actorId = userId ?? _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated actor is required to reverse an AP invoice.");
                 if (invoice.PurchaseOrderId.HasValue)
                 {
