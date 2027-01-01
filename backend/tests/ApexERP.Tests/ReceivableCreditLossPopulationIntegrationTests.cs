@@ -439,4 +439,32 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         Assert.Contains("without a source journal", arError.Message);
         Assert.Contains("without a source journal", apError.Message);
     }
+
+    [PostgresFact]
+    public async Task Ecl_population_rejects_cancelled_invoice_without_original_source_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "ECL cancellation evidence",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId,
+                Code = "C1", Name = "Customer", Currency = "USD", IsActive = true });
+            seed.ArInvoices.Add(new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId,
+                CustomerId = customerId, InvoiceNo = "AR-CANCELLED-MISSING", InvoiceDate = date,
+                DueDate = date, Currency = "USD", ExchangeRate = 1m, Subtotal = 100m,
+                Total = 100m, Outstanding = 0m, Status = InvoiceStatus.Cancelled });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(context, new ArService(context, gl), new ApService(context, gl));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => notes.GetReceivableCreditLossPopulationAsync(companyId, date));
+        Assert.Contains("without source journals", error.Message);
+    }
 }
