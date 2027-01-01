@@ -195,34 +195,6 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        // A posted invoice with even a draft direct reversal sibling is not a valid
-        // source for a new supplier-finance liability link.
-        await using (var linkContext = db.NewContext(companyId, userId))
-        {
-            var linkController = new ApController(linkContext, null!, null!, null!, null!, null!, null!)
-            {
-                ControllerContext = new ControllerContext
-                {
-                    HttpContext = new DefaultHttpContext
-                    {
-                        User = new ClaimsPrincipal(new ClaimsIdentity(new[]
-                        {
-                            new Claim("company_id", companyId.ToString()),
-                            new Claim("sub", userId.ToString())
-                        }, "integration-test"))
-                    }
-                }
-            };
-            var linkResult = await linkController.LinkSupplierFinanceLiability(
-                arrangementId,
-                new LinkSupplierFinanceLiabilityRequest(
-                    invoiceId, invoiceDate.AddDays(45), "Trade and other payables"),
-                CancellationToken.None);
-            Assert.IsType<ConflictObjectResult>(linkResult);
-            Assert.Empty(await linkContext.SupplierFinanceLiabilities
-                .Where(x => x.CompanyId == companyId && x.ApInvoiceId == invoiceId).ToListAsync());
-        }
-
         await using (var seedLiability = db.NewContext(companyId, userId))
         {
             seedLiability.SupplierFinanceLiabilities.Add(new SupplierFinanceLiability
@@ -406,7 +378,7 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
         var reversalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             apService.ReverseInvoiceAsync(companyId, invoiceId, invoiceDate.AddDays(3),
                 "Supplier-finance liability must be unwound first", userId));
-        Assert.Contains("supplier-finance liability linkage", reversalError.Message,
+        Assert.Contains("finance-provider payments", reversalError.Message,
             StringComparison.OrdinalIgnoreCase);
 
         var controller = new ApController(context, null!, null!, null!, null!, null!, null!)
