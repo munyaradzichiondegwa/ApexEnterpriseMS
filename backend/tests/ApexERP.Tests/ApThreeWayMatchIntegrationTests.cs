@@ -133,12 +133,16 @@ namespace ApexERP.Tests
                 purchaseOrderId: f.PurchaseOrderId);
 
             var po = await ctx.PurchaseOrders.SingleAsync(x => x.Id == f.PurchaseOrderId);
+            // Purchase-order currency is immutable once recorded. Verify the database
+            // rejects a contractual currency mutation, then reload the authoritative PO
+            // before testing the independent supplier/vendor crosswalk control.
             po.Currency = "EUR";
-            await ctx.SaveChangesAsync();
-            var currencyError = await Assert.ThrowsAsync<InvalidOperationException>(() => match.EvaluateAsync(f.CompanyId, invoice));
-            Assert.Contains("currency", currencyError.Message, StringComparison.OrdinalIgnoreCase);
+            await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+            await ctx.Entry(po).ReloadAsync();
+            Assert.Equal("USD", po.Currency);
+            var currencyMatch = await match.EvaluateAsync(f.CompanyId, invoice);
+            Assert.Equal(MatchOutcome.Matched, currencyMatch.Outcome);
 
-            po.Currency = "USD";
             var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
             supplier.ProcurementVendorId = null;
             await ctx.SaveChangesAsync();
