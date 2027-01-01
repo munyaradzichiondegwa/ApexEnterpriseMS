@@ -39,12 +39,12 @@ namespace ApexERP.Application.Services
             var supplier = await _db.Suppliers.AsNoTracking().FirstOrDefaultAsync(s =>
                 s.CompanyId == companyId && s.Id == invoice.SupplierId, ct);
             if (supplier == null || supplier.ProcurementVendorId != po.VendorId)
-                issues.Add(new MatchIssue(po.Id.ToString(), "The invoice supplier no longer matches the purchase-order vendor."));
+                throw new InvalidOperationException("The invoice supplier no longer matches the purchase-order vendor.");
             if (string.IsNullOrWhiteSpace(po.Currency) ||
                 !string.Equals(invoice.Currency, po.Currency, StringComparison.OrdinalIgnoreCase))
-                issues.Add(new MatchIssue(po.Id.ToString(), "The invoice currency no longer matches the purchase-order currency."));
+                throw new InvalidOperationException("The invoice currency no longer matches the purchase-order currency.");
             if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled))
-                issues.Add(new MatchIssue(po.Id.ToString(), "The purchase order is no longer eligible for invoice matching."));
+                throw new InvalidOperationException("The purchase order is no longer eligible for invoice matching.");
             var allInvoiceLines = new List<(ApInvoiceLine Line, string InvoiceNo, bool Current)>();
             allInvoiceLines.AddRange(invoiceLines.Select(x => (x, invoice.InvoiceNo, true)));
             allInvoiceLines.AddRange(otherInvoices.SelectMany(i =>
