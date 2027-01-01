@@ -370,4 +370,40 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         Assert.Contains("later or same-date", sequence.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+
+    [PostgresFact]
+    public async Task Customer_statement_excludes_future_invoices_and_identifies_current_balance_basis()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var cutoff = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Statement test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId,
+                Code = "C1", Name = "Customer", Currency = "USD", IsActive = true });
+            seed.ArInvoices.AddRange(
+                new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId,
+                    InvoiceNo = "EARLY", InvoiceDate = cutoff, DueDate = cutoff.AddDays(10),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
+                    Outstanding = 40m, Status = InvoiceStatus.Partial },
+                new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId,
+                    InvoiceNo = "FUTURE", InvoiceDate = cutoff.AddDays(1), DueDate = cutoff.AddDays(20),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 200m, Total = 200m,
+                    Outstanding = 200m, Status = InvoiceStatus.Posted });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var governance = new GovernanceService(context, audit, new SettingsService(context));
+        var service = new ReceivablesControlService(context,
+            new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
+        var result = await service.StatementAsync(companyId, customerId, cutoff);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(result);
+        Assert.Equal(40m, json.GetProperty("TotalOutstanding").GetDecimal());
+        Assert.Single(json.GetProperty("Items").EnumerateArray());
+        Assert.Contains("not a historical", json.GetProperty("Basis").GetString());
+    }
 }
