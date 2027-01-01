@@ -46,6 +46,15 @@ namespace ApexERP.Application.Services
             DateTime paymentDate, DateTime invoiceDate, DateTime arrangementStart) =>
             paymentDate.Date < invoiceDate.Date || paymentDate.Date < arrangementStart.Date;
 
+        public static IReadOnlyList<DateTime> ComparableSupplierDueDates(
+            IEnumerable<(Guid SupplierId, DateTime DueDate)> candidatePayables,
+            IEnumerable<Guid> arrangementSupplierIds)
+        {
+            var supplierIds = arrangementSupplierIds.Where(x => x != Guid.Empty).ToHashSet();
+            return candidatePayables.Where(x => supplierIds.Contains(x.SupplierId))
+                .Select(x => x.DueDate.Date).ToArray();
+        }
+
         public static bool HasUnconvertedForeignCurrencyProviderPayments(
             string functionalCurrency, IEnumerable<(string InvoiceCurrency, decimal Amount)> payments)
         {
@@ -613,16 +622,9 @@ namespace ApexERP.Application.Services
 
             var allInvoiceDates = await _db.ApInvoices.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId)
-                .Select(x => new { x.Id, x.InvoiceNo, x.DueDate })
+                .Select(x => new { x.Id, x.InvoiceNo, x.DueDate, x.SupplierId })
                 .ToListAsync(ct);
             var invoiceByNumber = allInvoiceDates.ToDictionary(x => x.InvoiceNo, StringComparer.OrdinalIgnoreCase);
-            var linkedInvoiceIds = liabilities.Select(x => x.ApInvoiceId).ToHashSet();
-            var openingComparableDueDates = openingOutstanding.Keys
-                .Where(number => invoiceByNumber.TryGetValue(number, out var invoice) && !linkedInvoiceIds.Contains(invoice.Id))
-                .Select(number => invoiceByNumber[number].DueDate.Date).ToArray();
-            var closingComparableDueDates = closingOutstanding.Keys
-                .Where(number => invoiceByNumber.TryGetValue(number, out var invoice) && !linkedInvoiceIds.Contains(invoice.Id))
-                .Select(number => invoiceByNumber[number].DueDate.Date).ToArray();
 
             var lines = new List<SupplierFinanceArrangementDisclosureLine>();
             foreach (var arrangement in arrangements)
@@ -705,6 +707,17 @@ namespace ApexERP.Application.Services
                             ? "Unclassified" : x.StatementOfFinancialPositionLineItem.Trim(),
                             lineItem, StringComparison.OrdinalIgnoreCase)).ToList();
                     var selectedPayments = paymentsByLiability.Where(x => selected.Any(l => l.Id == x.SupplierFinanceLiabilityId)).ToList();
+                    var arrangementSupplierIds = selected
+                        .Where(x => invoiceById.ContainsKey(x.ApInvoiceId))
+                        .Select(x => invoiceById[x.ApInvoiceId].SupplierId).ToHashSet();
+                    var openingComparableDueDates = SupplierFinanceDisclosureEvidence.ComparableSupplierDueDates(
+                        openingOutstanding.Keys.Where(number => invoiceByNumber.ContainsKey(number))
+                            .Select(number => (invoiceByNumber[number].SupplierId, invoiceByNumber[number].DueDate)),
+                        arrangementSupplierIds);
+                    var closingComparableDueDates = SupplierFinanceDisclosureEvidence.ComparableSupplierDueDates(
+                        closingOutstanding.Keys.Where(number => invoiceByNumber.ContainsKey(number))
+                            .Select(number => (invoiceByNumber[number].SupplierId, invoiceByNumber[number].DueDate)),
+                        arrangementSupplierIds);
                     var hasUnconvertedForeignCurrencyProviderPayments =
                         SupplierFinanceDisclosureEvidence.HasUnconvertedForeignCurrencyProviderPayments(
                             companyCurrency,
