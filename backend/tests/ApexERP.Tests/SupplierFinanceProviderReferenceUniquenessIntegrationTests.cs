@@ -396,6 +396,12 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
             }
         };
 
+        var futurePayment = await controller.RecordSupplierFinanceProviderPayment(
+            liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
+                25m, DateTime.UtcNow.Date.AddDays(1), "PAY-FUTURE", "PROVIDER-STATEMENT-FUTURE"),
+            CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(futurePayment);
+
         var result = await controller.RecordSupplierFinanceProviderPayment(
             liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
                 25m, invoiceDate.AddDays(5), "PAY-AFTER-REVERSAL", "PROVIDER-STATEMENT-002"), CancellationToken.None);
