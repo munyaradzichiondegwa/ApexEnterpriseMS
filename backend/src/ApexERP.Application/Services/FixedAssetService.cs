@@ -1401,7 +1401,10 @@ namespace ApexERP.Application.Services
                         disposalEvidenceComplete = journalEvidenceComplete &&
                             acquisitionSourceEvidenceComplete && category != null &&
                             disposalLinesUseFunctionalCurrency &&
-                            assetCredits.Count == 1 && accumulatedDebits.Count == 1 &&
+                            assetCredits.Count == 1 &&
+                            (expectedDisposedAccumulatedDepreciation == 0m
+                                ? accumulatedDebits.Count == 0
+                                : accumulatedDebits.Count == 1) &&
                             proceedsMatch && expectedGainLossLine && onlyExpectedAccounts &&
                             lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
                             disposedGrossCost > 0m && disposedGrossCost == expectedDisposedGrossCost &&
