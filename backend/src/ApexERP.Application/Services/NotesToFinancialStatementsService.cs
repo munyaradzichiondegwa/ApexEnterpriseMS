@@ -293,7 +293,7 @@ namespace ApexERP.Application.Services
             var postedInvoicesWithoutJournal = await _db.ArInvoices.IgnoreQueryFilters()
                 .AnyAsync(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
-                     x.Status == InvoiceStatus.Paid) && !x.JournalEntryId.HasValue, ct);
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) && !x.JournalEntryId.HasValue, ct);
             if (postedInvoicesWithoutJournal)
                 throw new InvalidOperationException("Posted, partially paid or paid AR invoices without source journals prevent a complete ECL exposure population.");
 
