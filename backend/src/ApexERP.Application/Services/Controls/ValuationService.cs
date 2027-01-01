@@ -1119,10 +1119,11 @@ namespace ApexERP.Application.Services
             var open = await Db.ArInvoices.Where(i => i.CompanyId == companyId && i.CustomerId == customerId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && (i.Status == InvoiceStatus.Posted || i.Status == InvoiceStatus.Partial)).OrderBy(i => i.InvoiceDate).ToListAsync(ct);
             return new
             {
-                Customer = new { c.Id, c.Name, c.Code }, AsOf = asOf.Date, CreditLimit = c.CreditLimit,
+                Customer = new { c.Id, c.Name, c.Code }, AsOf = asOf.Date, CreditLimit = c.CreditLimit, Currency = c.Currency,
                 Basis = "Current outstanding balances for invoices issued by the requested date; not a historical balance reconstruction.",
-                Items = open.Select(i => new { i.InvoiceNo, i.InvoiceDate, i.DueDate, i.Total, i.Outstanding, DaysOverdue = Math.Max(0, (asOf.Date - i.DueDate.Date).Days) }),
-                TotalOutstanding = open.Sum(i => i.Outstanding)
+                Items = open.Select(i => new { i.InvoiceNo, i.InvoiceDate, i.DueDate, i.Currency, i.Total, i.Outstanding, DaysOverdue = Math.Max(0, (asOf.Date - i.DueDate.Date).Days) }),
+                OutstandingByCurrency = open.GroupBy(i => i.Currency).Select(g => new { Currency = g.Key, Amount = g.Sum(i => i.Outstanding) }).ToArray(),
+                TotalOutstanding = open.Select(i => i.Currency).Distinct().Count() <= 1 ? (decimal?)open.Sum(i => i.Outstanding) : null
             };
         }
     }
