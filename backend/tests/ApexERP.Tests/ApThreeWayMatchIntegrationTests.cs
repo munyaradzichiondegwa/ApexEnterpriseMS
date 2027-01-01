@@ -120,6 +120,33 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task AP_match_rejects_changed_contract_currency_and_supplier_identity()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            await using var ctx = db.NewContext(f.CompanyId);
+            var (ap, match) = Services(ctx);
+            var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                new DateTime(2026, 12, 20), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("PO line", 1m, 10m, null, f.ExpenseAccountId,
+                    f.InventoryItemId, PurchaseOrderLineId: f.FirstPoLineId) },
+                purchaseOrderId: f.PurchaseOrderId);
+
+            var po = await ctx.PurchaseOrders.SingleAsync(x => x.Id == f.PurchaseOrderId);
+            po.Currency = "EUR";
+            await ctx.SaveChangesAsync();
+            var currencyError = await Assert.ThrowsAsync<InvalidOperationException>(() => match.EvaluateAsync(f.CompanyId, invoice));
+            Assert.Contains("currency", currencyError.Message, StringComparison.OrdinalIgnoreCase);
+
+            po.Currency = "USD";
+            var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+            supplier.ProcurementVendorId = null;
+            await ctx.SaveChangesAsync();
+            var supplierError = await Assert.ThrowsAsync<InvalidOperationException>(() => match.EvaluateAsync(f.CompanyId, invoice));
+            Assert.Contains("supplier", supplierError.Message, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [PostgresFact]
         public async Task AP_match_does_not_average_away_price_variances_between_duplicate_item_PO_lines_and_posting_persists_block()
         {
             await using var db = await TestDb.CreateAsync();
