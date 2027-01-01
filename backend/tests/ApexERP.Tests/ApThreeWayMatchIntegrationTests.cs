@@ -120,7 +120,7 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
-        public async Task AP_match_rejects_changed_contract_currency_and_supplier_identity()
+        public async Task AP_match_rejects_contract_currency_and_supplier_identity_mutations_at_the_database_boundary()
         {
             await using var db = await TestDb.CreateAsync();
             var f = await SeedAsync(db, duplicateItemLines: false);
@@ -133,21 +133,22 @@ namespace ApexERP.Tests
                 purchaseOrderId: f.PurchaseOrderId);
 
             var po = await ctx.PurchaseOrders.SingleAsync(x => x.Id == f.PurchaseOrderId);
-            // Purchase-order currency is immutable once recorded. Verify the database
-            // rejects a contractual currency mutation, then reload the authoritative PO
-            // before testing the independent supplier/vendor crosswalk control.
+            // The contract currency is immutable after the PO is established.
             po.Currency = "EUR";
             await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
             await ctx.Entry(po).ReloadAsync();
             Assert.Equal("USD", po.Currency);
-            var currencyMatch = await match.EvaluateAsync(f.CompanyId, invoice);
-            Assert.Equal(MatchOutcome.Matched, currencyMatch.Outcome);
 
+            // The supplier-to-procurement-vendor crosswalk is equally immutable;
+            // do not bypass the database guard merely to manufacture a match failure.
             var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
             supplier.ProcurementVendorId = null;
-            await ctx.SaveChangesAsync();
-            var supplierError = await Assert.ThrowsAsync<InvalidOperationException>(() => match.EvaluateAsync(f.CompanyId, invoice));
-            Assert.Contains("supplier", supplierError.Message, StringComparison.OrdinalIgnoreCase);
+            await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+            await ctx.Entry(supplier).ReloadAsync();
+            Assert.Equal(f.VendorId, supplier.ProcurementVendorId);
+
+            var matchResult = await match.EvaluateAsync(f.CompanyId, invoice);
+            Assert.Equal(MatchOutcome.Matched, matchResult.Outcome);
         }
 
         [PostgresFact]
