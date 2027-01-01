@@ -1226,9 +1226,10 @@ namespace ApexERP.Application.Services
             var invoiceCandidates = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
                 .Where(x => x.CompanyId == companyId && (!supplierFilter.HasValue || x.SupplierId == supplierFilter.Value) && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
-                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) &&
-                    x.JournalEntryId.HasValue)
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled))
                 .ToListAsync(ct);
+            if (invoiceCandidates.Any(x => !x.JournalEntryId.HasValue))
+                throw new InvalidOperationException("AP ageing is blocked by an invoice without a source journal.");
             var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)
