@@ -19,6 +19,7 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var accumulated = Guid.NewGuid();
         var expense = Guid.NewGuid();
         var bank = Guid.NewGuid();
+        var foreignAssetAccount = Guid.NewGuid();
         var bankRegister = Guid.NewGuid();
         var line = Guid.NewGuid();
         var journal = Guid.NewGuid();
@@ -33,7 +34,8 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
                 new GlAccount { Id = cost, CompanyId = company, Code = "1500", Name = "Cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = accumulated, CompanyId = company, Code = "1590", Name = "Accumulated", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expense, CompanyId = company, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true });
+                new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true },
+                new GlAccount { Id = foreignAssetAccount, CompanyId = company, Code = "1190", Name = "Foreign-currency receivable", Type = GlAccountType.Asset, Currency = "EUR", IsActive = true, IsPostable = true });
             seed.BankAccounts.Add(new BankAccount
             {
                 Id = bankRegister, CompanyId = company, Name = "Disposal proceeds bank",
@@ -64,6 +66,11 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.DisposeAsync(
             company, asset.Id, date.AddDays(2), 80m, accumulated, expense));
         Assert.Equal(AssetStatus.Active, asset.Status);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DisposeAsync(
+            company, asset.Id, date.AddDays(2), 80m, foreignAssetAccount, expense));
+        Assert.Equal(AssetStatus.Active, asset.Status);
+        Assert.Empty(await ctx.BankTransactions.Where(x => x.CompanyId == company && x.JournalEntryId == null).ToListAsync());
 
         var disposed = await service.DisposeAsync(company, asset.Id, date.AddDays(2), 80m, bank, expense);
         Assert.Equal(AssetStatus.Disposed, disposed.Status);
