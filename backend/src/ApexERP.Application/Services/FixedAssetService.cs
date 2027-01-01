@@ -634,6 +634,11 @@ namespace ApexERP.Application.Services
                         a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
                         a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, token)
                         ?? throw new InvalidOperationException("Disposal proceeds require an active, postable same-company asset account.");
+                    if (proceedsAccount.Id == category.AssetAccountId ||
+                        proceedsAccount.Id == category.AccumulatedDepreciationAccountId)
+                        throw new InvalidOperationException("Disposal proceeds cannot use the asset-cost or accumulated-depreciation control account.");
+                    if (!string.Equals(proceedsAccount.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Asset disposal proceeds must use a functional-currency GL account.");
                     if (proceedsAccount.IsBankAccount)
                     {
                         var bankRegisters = await _db.BankAccounts.Where(x =>
