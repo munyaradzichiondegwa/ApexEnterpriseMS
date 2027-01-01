@@ -190,6 +190,8 @@ namespace ApexERP.API.Controllers
                 string.IsNullOrWhiteSpace(request.ProviderReference) ||
                 string.IsNullOrWhiteSpace(request.EvidenceReference))
                 return BadRequest(new { error = "A positive amount, payment date, provider reference and provider-settlement evidence reference are required." });
+            if (request.PaymentDate.Date > DateTime.UtcNow.Date)
+                return BadRequest(new { error = "A supplier-finance provider payment must record an actual payment date and cannot be future-dated." });
             try
             {
                 return await _db.InTransactionAsync<IActionResult>(async token =>
