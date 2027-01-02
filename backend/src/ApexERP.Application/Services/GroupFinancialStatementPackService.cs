@@ -1795,7 +1795,9 @@ public sealed class GroupFinancialStatementPackService
 
         foreach (var company in group)
         {
-            var source = schedules.Single(x => x.CompanyId == company.Id).Notes;
+            var schedule = schedules.SingleOrDefault(x => x.CompanyId == company.Id);
+            if (schedule == null) continue; // The source failure is already recorded in translation exceptions.
+            var source = schedule.Notes;
             var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
 
             // Reuse the notes service's validated, dated subledger ageing. This avoids a
