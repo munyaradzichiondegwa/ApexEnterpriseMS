@@ -134,6 +134,13 @@ namespace ApexERP.API.Controllers
 
             return await _db.InTransactionAsync<IActionResult>(async token =>
             {
+                // Serialize liability linking against AP invoice reversal using the same lock
+                // order as ReverseInvoiceAsync: company configuration, invoice reversal, settlement.
+                await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                await _db.AcquireTransactionLockAsync(
+                    $"ap-invoice-reversal:{CompanyId:N}:{request.ApInvoiceId:N}", token);
+                await _db.AcquireTransactionLockAsync(
+                    $"ap-settlement:{CompanyId:N}:{request.ApInvoiceId:N}", token);
                 var arrangement = await _db.SupplierFinanceArrangements.FirstOrDefaultAsync(x =>
                     x.Id == arrangementId && x.CompanyId == CompanyId && x.IsActive, token);
                 if (arrangement == null) return NotFound(new { error = "Active supplier-finance arrangement not found." });
@@ -141,14 +148,17 @@ namespace ApexERP.API.Controllers
                     x.Id == request.ApInvoiceId && x.CompanyId == CompanyId, token);
                 if (invoice == null) return NotFound(new { error = "AP invoice not found in this company." });
                 if (!invoice.JournalEntryId.HasValue ||
-                    (invoice.Status != InvoiceStatus.Posted && invoice.Status != InvoiceStatus.Partial && invoice.Status != InvoiceStatus.Paid))
-                    return Conflict(new { error = "Only an invoice with a posted AP source journal can be linked to a supplier-finance arrangement." });
+                    invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
+                    invoice.Outstanding <= 0m)
+                    return Conflict(new { error = "Only an unpaid or partially unpaid AP invoice with a positive supplier-payable balance and posted source journal can be linked to a supplier-finance arrangement." });
                 var sourceJournal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
                     x.Id == invoice.JournalEntryId.Value && x.CompanyId == CompanyId, token);
                 if (sourceJournal == null || sourceJournal.Source != JournalSource.AP ||
                     sourceJournal.Status != JournalStatus.Posted || sourceJournal.Reference != invoice.InvoiceNo ||
-                    sourceJournal.ReversalOfId.HasValue || sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date)
-                    return Conflict(new { error = "The invoice does not have a valid posted AP source journal." });
+                    sourceJournal.ReversalOfId.HasValue || sourceJournal.EntryDate.Date != invoice.InvoiceDate.Date ||
+                    await _db.JournalEntries.AnyAsync(x => x.CompanyId == CompanyId &&
+                        x.ReversalOfId == sourceJournal.Id, token))
+                    return Conflict(new { error = "The invoice does not have a valid posted AP source journal with no direct reversal sibling." });
                 if (invoice.InvoiceDate.Date < arrangement.EffectiveFrom.Date ||
                     (arrangement.EffectiveTo.HasValue && invoice.InvoiceDate.Date > arrangement.EffectiveTo.Value.Date))
                     return Conflict(new { error = "The invoice date falls outside the arrangement's effective period." });
@@ -180,24 +190,37 @@ namespace ApexERP.API.Controllers
                 string.IsNullOrWhiteSpace(request.ProviderReference) ||
                 string.IsNullOrWhiteSpace(request.EvidenceReference))
                 return BadRequest(new { error = "A positive amount, payment date, provider reference and provider-settlement evidence reference are required." });
+            if (request.PaymentDate.Date > DateTime.UtcNow.Date)
+                return BadRequest(new { error = "A supplier-finance provider payment must record an actual payment date and cannot be future-dated." });
             try
             {
                 return await _db.InTransactionAsync<IActionResult>(async token =>
                 {
-                    // All provider settlements for one liability must read the cumulative amount
-                    // under the same transaction lock; otherwise distinct references can race
-                    // past the invoice-level supplier-payable ceiling.
+                    // Use the shared accounting lock and AP invoice locks so provider settlements
+                    // serialize with direct AP payments, invoice reversals and liability linking.
+                    await _db.AcquireCompanyAccountingConfigurationLockAsync(CompanyId, token);
+                    var linkedInvoiceId = await _db.SupplierFinanceLiabilities
+                        .Where(x => x.Id == liabilityId && x.CompanyId == CompanyId)
+                        .Select(x => (Guid?)x.ApInvoiceId).SingleOrDefaultAsync(token);
+                    if (!linkedInvoiceId.HasValue)
+                        return NotFound(new { error = "Supplier-finance liability not found." });
+                    await _db.AcquireTransactionLockAsync(
+                        $"ap-invoice-reversal:{CompanyId:N}:{linkedInvoiceId.Value:N}", token);
+                    await _db.AcquireTransactionLockAsync(
+                        $"ap-settlement:{CompanyId:N}:{linkedInvoiceId.Value:N}", token);
                     await _db.AcquireTransactionLockAsync(
                         $"supplier-finance-liability:{CompanyId:N}:{liabilityId:N}", token);
                     var liability = await _db.SupplierFinanceLiabilities.FirstOrDefaultAsync(x =>
                         x.Id == liabilityId && x.CompanyId == CompanyId, token);
-                    if (liability == null) return NotFound(new { error = "Supplier-finance liability not found." });
+                    if (liability == null || liability.ApInvoiceId != linkedInvoiceId.Value)
+                        return Conflict(new { error = "Supplier-finance liability changed while the settlement was being prepared." });
                     var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
                         x.Id == liability.ApInvoiceId && x.CompanyId == CompanyId, token);
                     if (invoice == null) return Conflict(new { error = "The linked AP invoice is no longer available in this company." });
                     if (!invoice.JournalEntryId.HasValue ||
-                        invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid))
-                        return Conflict(new { error = "Provider payments require the linked AP invoice to remain posted and unsettled by reversal." });
+                        invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial) ||
+                        invoice.Outstanding <= 0m)
+                        return Conflict(new { error = "Provider payments require a posted AP invoice with a positive remaining supplier-payable balance." });
                     var sourceJournal = await _db.JournalEntries.FirstOrDefaultAsync(x =>
                         x.Id == invoice.JournalEntryId.Value && x.CompanyId == CompanyId, token);
                     if (sourceJournal == null || sourceJournal.Source != JournalSource.AP ||
@@ -207,15 +230,24 @@ namespace ApexERP.API.Controllers
                         await _db.JournalEntries.AnyAsync(x => x.CompanyId == CompanyId &&
                             x.ReversalOfId == sourceJournal.Id, token))
                         return Conflict(new { error = "Provider payments require the exact original AP journal to remain posted and unreversed." });
-                    if (request.PaymentDate.Date < invoice.InvoiceDate.Date)
-                        return BadRequest(new { error = "Provider payment date cannot precede the supplier invoice date." });
+                    var arrangement = await _db.SupplierFinanceArrangements.FirstOrDefaultAsync(x =>
+                        x.Id == liability.ArrangementId && x.CompanyId == CompanyId, token);
+                    if (arrangement == null || invoice.InvoiceDate.Date < arrangement.EffectiveFrom.Date ||
+                        (arrangement.EffectiveTo.HasValue && invoice.InvoiceDate.Date > arrangement.EffectiveTo.Value.Date))
+                        return Conflict(new { error = "The linked invoice must belong to the same-company arrangement's effective period." });
+                    if (SupplierFinanceDisclosureEvidence.PaymentPredatesInvoiceOrArrangement(
+                        request.PaymentDate, invoice.InvoiceDate, arrangement.EffectiveFrom))
+                        return BadRequest(new { error = "Provider payment date cannot precede the supplier invoice or arrangement." });
                     var existing = await _db.SupplierFinanceProviderPayments.Where(x =>
                         x.CompanyId == CompanyId && x.SupplierFinanceLiabilityId == liability.Id).ToListAsync(token);
                     if (existing.Any(x => x.ProviderReference.Equals(request.ProviderReference.Trim(), StringComparison.OrdinalIgnoreCase)))
                         return Conflict(new { error = "This provider payment reference has already been recorded for the liability." });
-                    var supplierPayable = invoice.Total - invoice.WhtAmount;
+                    // invoice.Outstanding is the current AP subledger residual after direct
+                    // payments and approved credit applications. Provider events are separate,
+                    // so include prior provider payments to prevent settling the same residual twice.
+                    var supplierPayable = invoice.Outstanding;
                     if (existing.Sum(x => x.Amount) + request.Amount > supplierPayable + 0.000001m)
-                        return BadRequest(new { error = "Cumulative provider payments cannot exceed the invoice supplier-payable amount after withholding tax." });
+                        return BadRequest(new { error = "Cumulative provider payments cannot exceed the remaining supplier-payable balance after direct settlements and approved credits." });
                     var payment = new SupplierFinanceProviderPayment
                     {
                         CompanyId = CompanyId, SupplierFinanceLiabilityId = liability.Id,

@@ -105,6 +105,53 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task AP_capture_rejects_missing_invoice_date_before_creating_a_document()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            await using var ctx = db.NewContext(f.CompanyId);
+            var (ap, _) = Services(ctx);
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId, default, "USD", 1m,
+                    new[] { new ApInvoiceLineRequest("Invoice", 1m, 10m, null, f.ExpenseAccountId) }));
+            Assert.Contains("date", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(await ctx.ApInvoices.Where(x => x.CompanyId == f.CompanyId).ToListAsync());
+        }
+
+        [PostgresFact]
+        public async Task AP_match_rejects_contract_currency_and_supplier_identity_mutations_at_the_database_boundary()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var f = await SeedAsync(db, duplicateItemLines: false);
+            await using var ctx = db.NewContext(f.CompanyId);
+            var (ap, match) = Services(ctx);
+            var invoice = await ap.CreateInvoiceAsync(f.CompanyId, f.SupplierId,
+                new DateTime(2026, 12, 20), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("PO line", 1m, 10m, null, f.ExpenseAccountId,
+                    f.InventoryItemId, PurchaseOrderLineId: f.FirstPoLineId) },
+                purchaseOrderId: f.PurchaseOrderId);
+
+            var po = await ctx.PurchaseOrders.SingleAsync(x => x.Id == f.PurchaseOrderId);
+            // The contract currency is immutable after the PO is established.
+            po.Currency = "EUR";
+            await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+            await ctx.Entry(po).ReloadAsync();
+            Assert.Equal("USD", po.Currency);
+
+            // The supplier-to-procurement-vendor crosswalk is equally immutable;
+            // do not bypass the database guard merely to manufacture a match failure.
+            var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == f.SupplierId);
+            supplier.ProcurementVendorId = null;
+            await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+            await ctx.Entry(supplier).ReloadAsync();
+            Assert.Equal(f.VendorId, supplier.ProcurementVendorId);
+
+            var matchResult = await match.EvaluateAsync(f.CompanyId, invoice);
+            Assert.Equal(MatchOutcome.Matched, matchResult.Outcome);
+        }
+
+        [PostgresFact]
         public async Task AP_match_does_not_average_away_price_variances_between_duplicate_item_PO_lines_and_posting_persists_block()
         {
             await using var db = await TestDb.CreateAsync();

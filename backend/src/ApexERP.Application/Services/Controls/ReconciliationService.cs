@@ -3389,6 +3389,11 @@ namespace ApexERP.Application.Services
 
                         var recalculatedDifference = Math.Round(
                             certificate.StatementBalance - (bookBalance + unmatchedNet), 2);
+                        if (Math.Abs(certificate.Difference) > Tolerance)
+                        {
+                            bankIssues.Add($"{bank.Name}: certified statement-to-book reconciliation retains an unexplained difference of {certificate.Difference:N2}; reviewer notes do not resolve it.");
+                            hasBlockingExceptions = true;
+                        }
                         if (Math.Abs(recalculatedDifference - certificate.Difference) > Tolerance)
                         {
                             bankIssues.Add($"{bank.Name}: statement-to-book reconciliation changed after certification.");
@@ -3940,8 +3945,8 @@ namespace ApexERP.Application.Services
                     Math.Abs(currentDifference - rec.Difference) > Tolerance)
                     throw new InvalidOperationException("The bank ledger or unreconciled cashbook changed after preparation. Prepare a fresh reconciliation before certification.");
 
-                if (Math.Abs(rec.Difference) > Tolerance && string.IsNullOrWhiteSpace(reviewerNotes))
-                    throw new InvalidOperationException($"The reconciliation has an unexplained difference of {rec.Difference:N2}. Resolve it or record the reviewer's explanation.");
+                if (Math.Abs(rec.Difference) > Tolerance)
+                    throw new InvalidOperationException($"The reconciliation has an unexplained difference of {rec.Difference:N2}. A reviewer explanation cannot replace reconciliation; resolve the difference and prepare a fresh reconciliation before certification.");
                 rec.Status = "Certified";
                 rec.ReviewedBy = reviewer;
                 rec.CertifiedAt = DateTime.UtcNow;

@@ -40,13 +40,22 @@ namespace ApexERP.Application.Services
             Math.Abs(UnallocatedChanges) < 0.01m && AmbiguousCashSourceReferences.Count == 0;
     }
 
-    internal static class SupplierFinanceDisclosureEvidence
+    public static class SupplierFinanceDisclosureEvidence
     {
-        internal static bool PaymentPredatesInvoiceOrArrangement(
+        public static bool PaymentPredatesInvoiceOrArrangement(
             DateTime paymentDate, DateTime invoiceDate, DateTime arrangementStart) =>
             paymentDate.Date < invoiceDate.Date || paymentDate.Date < arrangementStart.Date;
 
-        internal static bool HasUnconvertedForeignCurrencyProviderPayments(
+        public static IReadOnlyList<DateTime> ComparableSupplierDueDates(
+            IEnumerable<(Guid SupplierId, DateTime DueDate)> candidatePayables,
+            IEnumerable<Guid> arrangementSupplierIds)
+        {
+            var supplierIds = arrangementSupplierIds.Where(x => x != Guid.Empty).ToHashSet();
+            return candidatePayables.Where(x => supplierIds.Contains(x.SupplierId))
+                .Select(x => x.DueDate.Date).ToArray();
+        }
+
+        public static bool HasUnconvertedForeignCurrencyProviderPayments(
             string functionalCurrency, IEnumerable<(string InvoiceCurrency, decimal Amount)> payments)
         {
             if (string.IsNullOrWhiteSpace(functionalCurrency))
@@ -55,7 +64,7 @@ namespace ApexERP.Application.Services
                 !string.Equals(x.InvoiceCurrency?.Trim(), functionalCurrency.Trim(), StringComparison.OrdinalIgnoreCase));
         }
 
-        internal static decimal SumFunctionalCurrencyProviderPayments(
+        public static decimal SumFunctionalCurrencyProviderPayments(
             string functionalCurrency, IEnumerable<(string InvoiceCurrency, decimal Amount)> payments)
         {
             if (string.IsNullOrWhiteSpace(functionalCurrency))
@@ -293,7 +302,7 @@ namespace ApexERP.Application.Services
             var postedInvoicesWithoutJournal = await _db.ArInvoices.IgnoreQueryFilters()
                 .AnyAsync(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
-                     x.Status == InvoiceStatus.Paid) && !x.JournalEntryId.HasValue, ct);
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) && !x.JournalEntryId.HasValue, ct);
             if (postedInvoicesWithoutJournal)
                 throw new InvalidOperationException("Posted, partially paid or paid AR invoices without source journals prevent a complete ECL exposure population.");
 
@@ -558,8 +567,10 @@ namespace ApexERP.Application.Services
             BuildSupplierFinanceDisclosuresAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
         {
             var arrangements = await _db.SupplierFinanceArrangements.IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.CompanyId == companyId && x.EffectiveFrom.Date <= periodEnd.Date &&
-                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= periodStart.Date))
+                // Contract expiry does not extinguish outstanding liabilities. Retain
+                // historical arrangements until their linked balances and movements have
+                // been assessed; otherwise an expired facility can disappear from notes.
+                .Where(x => x.CompanyId == companyId && x.EffectiveFrom.Date <= periodEnd.Date)
                 .OrderBy(x => x.ArrangementReference).ToListAsync(ct);
             if (arrangements.Count == 0)
                 return (new List<SupplierFinanceArrangementDisclosureLine>(),
@@ -611,16 +622,9 @@ namespace ApexERP.Application.Services
 
             var allInvoiceDates = await _db.ApInvoices.IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.CompanyId == companyId)
-                .Select(x => new { x.Id, x.InvoiceNo, x.DueDate })
+                .Select(x => new { x.Id, x.InvoiceNo, x.DueDate, x.SupplierId })
                 .ToListAsync(ct);
             var invoiceByNumber = allInvoiceDates.ToDictionary(x => x.InvoiceNo, StringComparer.OrdinalIgnoreCase);
-            var linkedInvoiceIds = liabilities.Select(x => x.ApInvoiceId).ToHashSet();
-            var openingComparableDueDates = openingOutstanding.Keys
-                .Where(number => invoiceByNumber.TryGetValue(number, out var invoice) && !linkedInvoiceIds.Contains(invoice.Id))
-                .Select(number => invoiceByNumber[number].DueDate.Date).ToArray();
-            var closingComparableDueDates = closingOutstanding.Keys
-                .Where(number => invoiceByNumber.TryGetValue(number, out var invoice) && !linkedInvoiceIds.Contains(invoice.Id))
-                .Select(number => invoiceByNumber[number].DueDate.Date).ToArray();
 
             var lines = new List<SupplierFinanceArrangementDisclosureLine>();
             foreach (var arrangement in arrangements)
@@ -703,6 +707,17 @@ namespace ApexERP.Application.Services
                             ? "Unclassified" : x.StatementOfFinancialPositionLineItem.Trim(),
                             lineItem, StringComparison.OrdinalIgnoreCase)).ToList();
                     var selectedPayments = paymentsByLiability.Where(x => selected.Any(l => l.Id == x.SupplierFinanceLiabilityId)).ToList();
+                    var arrangementSupplierIds = selected
+                        .Where(x => invoiceById.ContainsKey(x.ApInvoiceId))
+                        .Select(x => invoiceById[x.ApInvoiceId].SupplierId).ToHashSet();
+                    var openingComparableDueDates = SupplierFinanceDisclosureEvidence.ComparableSupplierDueDates(
+                        openingOutstanding.Keys.Where(number => invoiceByNumber.ContainsKey(number))
+                            .Select(number => (invoiceByNumber[number].SupplierId, invoiceByNumber[number].DueDate)),
+                        arrangementSupplierIds);
+                    var closingComparableDueDates = SupplierFinanceDisclosureEvidence.ComparableSupplierDueDates(
+                        closingOutstanding.Keys.Where(number => invoiceByNumber.ContainsKey(number))
+                            .Select(number => (invoiceByNumber[number].SupplierId, invoiceByNumber[number].DueDate)),
+                        arrangementSupplierIds);
                     var hasUnconvertedForeignCurrencyProviderPayments =
                         SupplierFinanceDisclosureEvidence.HasUnconvertedForeignCurrencyProviderPayments(
                             companyCurrency,
@@ -756,10 +771,10 @@ namespace ApexERP.Application.Services
                         openingDates.Length == 0 ? null : openingDates.Max(),
                         closingDates.Length == 0 ? null : closingDates.Min(),
                         closingDates.Length == 0 ? null : closingDates.Max(),
-                        openingComparableDueDates.Length == 0 ? null : openingComparableDueDates.Min(),
-                        openingComparableDueDates.Length == 0 ? null : openingComparableDueDates.Max(),
-                        closingComparableDueDates.Length == 0 ? null : closingComparableDueDates.Min(),
-                        closingComparableDueDates.Length == 0 ? null : closingComparableDueDates.Max(),
+                        openingComparableDueDates.Count == 0 ? null : openingComparableDueDates.Min(),
+                        openingComparableDueDates.Count == 0 ? null : openingComparableDueDates.Max(),
+                        closingComparableDueDates.Count == 0 ? null : closingComparableDueDates.Min(),
+                        closingComparableDueDates.Count == 0 ? null : closingComparableDueDates.Max(),
                         selectedPayments.Count, exceptions));
                 }
             }
@@ -787,6 +802,14 @@ namespace ApexERP.Application.Services
             var eligibleCashIds = cashAccountIds
                 .Where(Ias7CashFlowCategoryResolver.IsCashAndCashEquivalentAccount)
                 .Select(a => a.Id).ToHashSet();
+            var start = ReportingDates.StartInclusive(periodStart);
+            var end = ReportingDates.EndExclusive(periodEnd);
+            // IAS 7.44A financing-liability movements must not independently consume cash
+            // journals that the entity cash-flow engine would reject for draft, duplicate,
+            // altered or otherwise invalid reversal siblings. Reuse the same ledger guard.
+            await ReconciliationService.EnsureCashJournalReversalEvidenceAsync(
+                _db.JournalEntries, _db.JournalLines, _db.GlAccounts,
+                companyId, eligibleCashIds, end, ct, "IAS 7 financing-liability movement disclosure");
             var financingAccountIds = accounts.Select(a => a.Id).ToHashSet();
 
             // Use the same posted-ledger trial-balance engine as the primary statements. The
@@ -798,8 +821,6 @@ namespace ApexERP.Application.Services
             var openingByCode = openingTb.ToDictionary(x => x.Code, x => x.Credit - x.Debit, StringComparer.OrdinalIgnoreCase);
             var closingByCode = closingTb.ToDictionary(x => x.Code, x => x.Credit - x.Debit, StringComparer.OrdinalIgnoreCase);
 
-            var start = ReportingDates.StartInclusive(periodStart);
-            var end = ReportingDates.EndExclusive(periodEnd);
             var rows = await _db.JournalLines
                 .Where(line => financingAccountIds.Contains(line.GlAccountId) &&
                     line.JournalEntry!.CompanyId == companyId &&

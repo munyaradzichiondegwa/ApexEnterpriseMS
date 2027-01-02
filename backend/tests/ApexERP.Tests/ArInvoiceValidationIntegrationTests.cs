@@ -45,6 +45,29 @@ public sealed class ArInvoiceValidationIntegrationTests
         new("Consulting services", 1m, 100m, null, incomeAccountId);
 
     [PostgresFact]
+    public async Task AR_and_AP_settlement_reject_undefined_payment_methods_before_posting()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+        await using var ctx = db.NewContext(f.CompanyId);
+        var gl = new GlPostingService(ctx, new AuditService(ctx), new JournalControlOptions());
+        var invalid = (PaymentMethod)int.MaxValue;
+        var allocations = new Dictionary<Guid, decimal> { [Guid.NewGuid()] = 1m };
+        var arError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ArService(ctx, gl).ReceiveAndAllocateAsync(f.CompanyId, f.CustomerId,
+                new DateTime(2026, 12, 10), "USD", 1m, invalid, null,
+                Guid.NewGuid(), Guid.NewGuid(), allocations));
+        Assert.Contains("supported AR receipt method", arError.Message);
+        var apError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new ApService(ctx, gl).PayAndAllocateAsync(f.CompanyId, Guid.NewGuid(),
+                new DateTime(2026, 12, 10), "USD", 1m, invalid,
+                Guid.NewGuid(), Guid.NewGuid(), allocations));
+        Assert.Contains("supported AP payment method", apError.Message);
+        Assert.False(await ctx.ArReceipts.AnyAsync(x => x.CompanyId == f.CompanyId));
+        Assert.False(await ctx.ApPayments.AnyAsync(x => x.CompanyId == f.CompanyId));
+    }
+
+    [PostgresFact]
     public async Task AR_invoice_creation_rejects_inactive_customer_and_invalid_denominations()
     {
         await using var db = await TestDb.CreateAsync();

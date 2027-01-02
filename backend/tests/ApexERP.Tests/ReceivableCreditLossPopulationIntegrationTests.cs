@@ -287,7 +287,7 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         run.Status = "Approved";
         run.ApprovedBy = Guid.NewGuid();
         await context.SaveChangesAsync();
-        var posted = await service.PostRunAsync(companyId, run.Id, userId);
+        var posted = await service.PostRunAsync(companyId, run.Id, Guid.NewGuid());
         var journal = await context.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Id == posted.JournalEntryId);
         Assert.Equal(JournalStatus.Posted, journal.Status);
@@ -301,4 +301,170 @@ public sealed class ReceivableCreditLossPopulationIntegrationTests
         Assert.Equal(260m, journal.Lines.Sum(x => x.Credit));
     }
 
+    [PostgresFact]
+    public async Task Ecl_calculation_rejects_duplicate_reporting_dates_and_future_reporting_dates()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var asOf = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+        var preparer = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "ECL idempotency test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.EclProvisionRuns.Add(new EclProvisionRun { CompanyId = companyId, AsOfDate = asOf,
+                Status = "Draft", CreatedBy = preparer, MatrixSnapshotJson = "{}" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var settings = new SettingsService(context);
+        var governance = new GovernanceService(context, audit, settings);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var service = new ReceivablesControlService(context, gl, governance, audit);
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CalculateAsync(companyId, asOf, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
+        Assert.Contains("already exists", duplicate.Message, StringComparison.OrdinalIgnoreCase);
+
+        var future = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CalculateAsync(companyId, DateTime.UtcNow.Date.AddDays(1),
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()));
+        Assert.Contains("no later than today", future.Message, StringComparison.OrdinalIgnoreCase);
+    }
+    [PostgresFact]
+    public async Task Ecl_posting_rejects_stale_opening_allowance_and_later_posted_runs()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var poster = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+        var staleId = Guid.NewGuid();
+        var earlierId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "ECL sequence test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.EclProvisionRuns.AddRange(
+                new EclProvisionRun { Id = staleId, CompanyId = companyId, AsOfDate = date,
+                    Status = "Approved", CreatedBy = preparer, ApprovedBy = approver,
+                    PreviousAllowance = 0m, RequiredAllowance = 100m, Movement = 100m, MatrixSnapshotJson = "{}" },
+                new EclProvisionRun { Id = earlierId, CompanyId = companyId, AsOfDate = date.AddDays(-1),
+                    Status = "Posted", CreatedBy = preparer, ApprovedBy = approver,
+                    RequiredAllowance = 50m, MatrixSnapshotJson = "{}" });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var governance = new GovernanceService(context, audit, new SettingsService(context));
+        var service = new ReceivablesControlService(context, new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
+        var stale = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PostRunAsync(companyId, staleId, poster));
+        Assert.Contains("opening allowance", stale.Message, StringComparison.OrdinalIgnoreCase);
+        context.EclProvisionRuns.Add(new EclProvisionRun { Id = Guid.NewGuid(), CompanyId = companyId,
+            AsOfDate = date.AddDays(1), Status = "Posted", CreatedBy = preparer, ApprovedBy = approver,
+            RequiredAllowance = 50m, MatrixSnapshotJson = "{}" });
+        await context.SaveChangesAsync();
+        var sequence = await Assert.ThrowsAsync<InvalidOperationException>(() => service.PostRunAsync(companyId, staleId, poster));
+        Assert.Contains("later or same-date", sequence.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+
+    [PostgresFact]
+    public async Task Customer_statement_excludes_future_invoices_and_identifies_current_balance_basis()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var cutoff = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Statement test",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId,
+                Code = "C1", Name = "Customer", Currency = "USD", IsActive = true });
+            seed.ArInvoices.AddRange(
+                new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId,
+                    InvoiceNo = "EARLY", InvoiceDate = cutoff, DueDate = cutoff.AddDays(10),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m,
+                    Outstanding = 40m, Status = InvoiceStatus.Partial },
+                new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId,
+                    InvoiceNo = "FUTURE", InvoiceDate = cutoff.AddDays(1), DueDate = cutoff.AddDays(20),
+                    Currency = "USD", ExchangeRate = 1m, Subtotal = 200m, Total = 200m,
+                    Outstanding = 200m, Status = InvoiceStatus.Posted },
+                new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId,
+                    InvoiceNo = "EUR", InvoiceDate = cutoff, DueDate = cutoff.AddDays(10),
+                    Currency = "EUR", ExchangeRate = 1.1m, Subtotal = 30m, Total = 30m,
+                    Outstanding = 30m, Status = InvoiceStatus.Posted });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var governance = new GovernanceService(context, audit, new SettingsService(context));
+        var service = new ReceivablesControlService(context,
+            new GlPostingService(context, audit, new JournalControlOptions()), governance, audit);
+        var result = await service.StatementAsync(companyId, customerId, cutoff);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(result);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, json.GetProperty("TotalOutstanding").ValueKind);
+        Assert.Equal(2, json.GetProperty("Items").GetArrayLength());
+        Assert.Contains("not a historical", json.GetProperty("Basis").GetString());
+        var balances = json.GetProperty("OutstandingByCurrency").EnumerateArray().ToDictionary(x => x.GetProperty("Currency").GetString()!, x => x.GetProperty("Amount").GetDecimal());
+        Assert.Equal(40m, balances["USD"]);
+        Assert.Equal(30m, balances["EUR"]);
+    }
+
+    [PostgresFact]
+    public async Task Historical_ageing_rejects_posted_invoices_without_source_journals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Ageing evidence", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId, Code = "C1", Name = "Customer", Currency = "USD", IsActive = true });
+            seed.Suppliers.Add(new Supplier { Id = supplierId, CompanyId = companyId, Code = "S1", Name = "Supplier", Currency = "USD", IsActive = true, PaymentTermsDays = 30 });
+            seed.ArInvoices.Add(new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-MISSING", InvoiceDate = date, DueDate = date, Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted });
+            seed.ApInvoices.Add(new ApInvoice { Id = Guid.NewGuid(), CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-MISSING", InvoiceDate = date, DueDate = date, Currency = "USD", ExchangeRate = 1m, Subtotal = 100m, Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var arError = await Assert.ThrowsAsync<InvalidOperationException>(() => new ArService(context, gl).GetAgeingAsync(companyId, date));
+        var apError = await Assert.ThrowsAsync<InvalidOperationException>(() => new ApService(context, gl).GetAgeingAsync(companyId, date));
+        Assert.Contains("without a source journal", arError.Message);
+        Assert.Contains("without a source journal", apError.Message);
+    }
+
+    [PostgresFact]
+    public async Task Ecl_population_rejects_cancelled_invoice_without_original_source_journal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var date = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "ECL cancellation evidence",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Customers.Add(new Customer { Id = customerId, CompanyId = companyId,
+                Code = "C1", Name = "Customer", Currency = "USD", IsActive = true });
+            seed.ArInvoices.Add(new ArInvoice { Id = Guid.NewGuid(), CompanyId = companyId,
+                CustomerId = customerId, InvoiceNo = "AR-CANCELLED-MISSING", InvoiceDate = date,
+                DueDate = date, Currency = "USD", ExchangeRate = 1m, Subtotal = 100m,
+                Total = 100m, Outstanding = 0m, Status = InvoiceStatus.Cancelled });
+            await seed.SaveChangesAsync();
+        }
+        await using var context = db.NewContext(companyId);
+        var audit = new AuditService(context);
+        var gl = new GlPostingService(context, audit, new JournalControlOptions());
+        var notes = new NotesToFinancialStatementsService(context, new ArService(context, gl), new ApService(context, gl));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => notes.GetReceivableCreditLossPopulationAsync(companyId, date));
+        Assert.Contains("without source journals", error.Message);
+    }
 }

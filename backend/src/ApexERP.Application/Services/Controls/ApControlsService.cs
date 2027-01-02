@@ -34,6 +34,17 @@ namespace ApexERP.Application.Services
                 .ToListAsync(ct);
 
             var issues = new List<MatchIssue>();
+            // Revalidate the contractual currency and counterparty at posting/override,
+            // not only when the draft was captured.
+            var supplier = await _db.Suppliers.AsNoTracking().FirstOrDefaultAsync(s =>
+                s.CompanyId == companyId && s.Id == invoice.SupplierId, ct);
+            if (supplier == null || supplier.ProcurementVendorId != po.VendorId)
+                throw new InvalidOperationException("The invoice supplier no longer matches the purchase-order vendor.");
+            if (string.IsNullOrWhiteSpace(po.Currency) ||
+                !string.Equals(invoice.Currency, po.Currency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The invoice currency no longer matches the purchase-order currency.");
+            if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled))
+                throw new InvalidOperationException("The purchase order is no longer eligible for invoice matching.");
             var allInvoiceLines = new List<(ApInvoiceLine Line, string InvoiceNo, bool Current)>();
             allInvoiceLines.AddRange(invoiceLines.Select(x => (x, invoice.InvoiceNo, true)));
             allInvoiceLines.AddRange(otherInvoices.SelectMany(i =>

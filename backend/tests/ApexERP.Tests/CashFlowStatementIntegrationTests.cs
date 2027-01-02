@@ -20,6 +20,8 @@ public sealed class CashFlowStatementIntegrationTests
         var equityId = Guid.NewGuid();
         var fxIncomeId = Guid.NewGuid();
         var impairmentExpenseId = Guid.NewGuid();
+        var financingImpairmentExpenseId = Guid.NewGuid();
+        var financingImpairmentOffsetId = Guid.NewGuid();
         var accumulatedDepreciationId = Guid.NewGuid();
         var operatingExpenseId = Guid.NewGuid();
         var financingExpenseId = Guid.NewGuid();
@@ -50,6 +52,8 @@ public sealed class CashFlowStatementIntegrationTests
                 new GlAccount { Id = equityId, CompanyId = companyId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.Financing },
                 new GlAccount { Id = fxIncomeId, CompanyId = companyId, Code = "4900", Name = "Unrealised FX gain", Type = GlAccountType.Income },
                 new GlAccount { Id = impairmentExpenseId, CompanyId = companyId, Code = "6100", Name = "Impairment loss", Type = GlAccountType.Expense },
+                new GlAccount { Id = financingImpairmentExpenseId, CompanyId = companyId, Code = "6110", Name = "Financing impairment loss", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.Financing },
+                new GlAccount { Id = financingImpairmentOffsetId, CompanyId = companyId, Code = "2390", Name = "Financing impairment offset", Type = GlAccountType.Liability, CashFlowCategory = CashFlowCategory.Financing },
                 new GlAccount { Id = accumulatedDepreciationId, CompanyId = companyId, Code = "1690", Name = "Accumulated depreciation", Type = GlAccountType.Asset },
                 new GlAccount { Id = operatingExpenseId, CompanyId = companyId, Code = "6200", Name = "Operating supplier expense", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.Operating },
                 new GlAccount { Id = financingExpenseId, CompanyId = companyId, Code = "6300", Name = "Financing interest expense", Type = GlAccountType.Expense, CashFlowCategory = CashFlowCategory.Financing },
@@ -94,13 +98,19 @@ public sealed class CashFlowStatementIntegrationTests
                 EntryDate = new DateTime(2026, 3, 27), Source = JournalSource.Impairment, Status = JournalStatus.Posted,
                 Reference = "NON-CASH-ASSET-IMPAIRMENT"
             };
+            var financingImpairment = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "IMP-FIN-001",
+                EntryDate = new DateTime(2026, 3, 29), Source = JournalSource.Impairment, Status = JournalStatus.Posted,
+                Reference = "NON-CASH-FINANCING-IMPAIRMENT"
+            };
             var mixedActivityPayment = new JournalEntry
             {
                 CompanyId = companyId, PeriodId = periodId, EntryNo = "MIXED-001",
                 EntryDate = new DateTime(2026, 3, 28), Source = JournalSource.Manual, Status = JournalStatus.Posted,
                 Reference = "INTEREST-AND-LOAN-PRINCIPAL"
             };
-            seed.JournalEntries.AddRange(opening, paidAcquisition, creditAcquisition, fxRevaluation, impairment, mixedActivityPayment);
+            seed.JournalEntries.AddRange(opening, paidAcquisition, creditAcquisition, fxRevaluation, impairment, financingImpairment, mixedActivityPayment);
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = opening.Id, GlAccountId = cashId, Debit = 1000m, BaseDebit = 1000m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = opening.Id, GlAccountId = equityId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
@@ -112,6 +122,8 @@ public sealed class CashFlowStatementIntegrationTests
                 new JournalLine { JournalEntryId = fxRevaluation.Id, GlAccountId = fxIncomeId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = impairment.Id, GlAccountId = impairmentExpenseId, Debit = 35m, BaseDebit = 35m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = impairment.Id, GlAccountId = accumulatedDepreciationId, Credit = 35m, BaseCredit = 35m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = financingImpairment.Id, GlAccountId = financingImpairmentExpenseId, Debit = 15m, BaseDebit = 15m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = financingImpairment.Id, GlAccountId = financingImpairmentOffsetId, Credit = 15m, BaseCredit = 15m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = mixedActivityPayment.Id, GlAccountId = operatingExpenseId, Debit = 5m, BaseDebit = 5m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = mixedActivityPayment.Id, GlAccountId = financingExpenseId, Debit = 5m, BaseDebit = 5m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = mixedActivityPayment.Id, GlAccountId = loanPayableId, Debit = 90m, BaseDebit = 90m, Currency = "USD", ExchangeRate = 1m },
@@ -130,9 +142,9 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Equal(-5m, result.NetCashFromOperating);
         Assert.Equal(-95m, Assert.Single(result.FinancingActivities).Amount);
         Assert.Contains(result.OperatingAdjustments,
-            line => line.Label.Contains("Remove investing/financing", StringComparison.Ordinal) && line.Amount == 5m);
+            line => line.Label.Contains("Remove investing/financing", StringComparison.Ordinal) && line.Amount == 20m);
         Assert.Contains(result.OperatingAdjustments,
-            line => line.Label.Contains("Impairment losses", StringComparison.Ordinal) && line.Amount == 35m);
+            line => line.Label.Contains("Impairment losses", StringComparison.Ordinal) && line.Amount == 50m);
         Assert.Equal(-450m, result.NetIncreaseInCash);
         Assert.Equal(0m, result.ReconciliationDifference);
         Assert.Empty(result.ClassificationExceptions);
@@ -145,9 +157,13 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Contains("required; mapping incomplete", missingRequiredIfrs18.OperatingProfitStartingPointLabel,
             StringComparison.OrdinalIgnoreCase);
 
-        var nonCash = Assert.Single(result.NonCashInvestingAndFinancing);
+        Assert.Equal(2, result.NonCashInvestingAndFinancing.Count);
+        var nonCash = Assert.Single(result.NonCashInvestingAndFinancing,
+            line => line.Label.Contains("ASSET-PURCHASE-CREDIT", StringComparison.Ordinal));
         Assert.Equal(250m, nonCash.Amount);
-        Assert.Contains("ASSET-PURCHASE-CREDIT", nonCash.Label);
+        var financingImpairmentDisclosure = Assert.Single(result.NonCashInvestingAndFinancing,
+            line => line.Label.Contains("NON-CASH-FINANCING-IMPAIRMENT", StringComparison.Ordinal));
+        Assert.Equal(15m, financingImpairmentDisclosure.Amount);
     }
 
     [PostgresFact]

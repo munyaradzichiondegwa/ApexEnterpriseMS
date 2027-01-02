@@ -509,7 +509,7 @@ public sealed class InventoryReconciliationIntegrationTests
         assessment.ApprovedBy = Guid.NewGuid();
         await context.SaveChangesAsync();
 
-        var posted = await service.PostAsync(companyId, assessment.Id, userId);
+        var posted = await service.PostAsync(companyId, assessment.Id, Guid.NewGuid());
         var journal = await context.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Id == posted.JournalEntryId);
         Assert.Equal(JournalStatus.Posted, journal.Status);

@@ -348,6 +348,8 @@ namespace ApexERP.Application.Services
             Guid arControlAccountId, Dictionary<Guid, decimal> allocations, CancellationToken ct,
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null)
         {
+            if (!Enum.IsDefined(typeof(PaymentMethod), method))
+                throw new InvalidOperationException("A supported AR receipt method is required.");
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (amount <= 0m || receiptDate == default || normalisedCurrency.Length != 3 ||
                 normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z') ||
@@ -518,8 +520,14 @@ namespace ApexERP.Application.Services
             var invoiceCandidates = await _db.ArInvoices.IgnoreQueryFilters().Include(x => x.Customer)
                 .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
-                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) && x.JournalEntryId.HasValue)
+                     x.Status == InvoiceStatus.Paid ||
+                     (x.Status == InvoiceStatus.Cancelled && x.JournalEntryId.HasValue)))
                 .ToListAsync(ct);
+            if (invoiceCandidates.Any(x => !x.JournalEntryId.HasValue))
+            {
+                var unjournaledInvoice = invoiceCandidates.First(x => !x.JournalEntryId.HasValue);
+                throw new InvalidOperationException($"AR ageing is blocked by invoice {unjournaledInvoice.InvoiceNo} without a source journal.");
+            }
             if (invoiceCandidates.Count == 0)
                 return new List<(Guid, string, decimal, decimal, decimal, decimal, decimal)>();
             var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();

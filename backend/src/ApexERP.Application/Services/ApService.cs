@@ -44,6 +44,8 @@ namespace ApexERP.Application.Services
             Guid? fundCentreId, Guid? grantId, Guid? commitmentId, CancellationToken ct,
             string? supplierInvoiceNo, Guid? purchaseOrderId) 
         {
+            if (invoiceDate == default)
+                throw new InvalidOperationException("AP invoice date is required.");
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
                 throw new InvalidOperationException("AP invoice currency must be a valid three-letter ISO currency code.");
@@ -598,8 +600,17 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only a posted, unpaid AP invoice with its original GL journal can be reversed.");
                 var hasPayments = await _db.ApPaymentAllocations.AnyAsync(x => x.ApInvoiceId == invoiceId, token);
                 var hasComponentSettlements = await _db.SettlementComponentAllocations.AnyAsync(x => x.CompanyId == companyId && x.SettlementKind == "AP" && x.InvoiceId == invoiceId, token);
-                if (hasPayments || hasComponentSettlements || invoice.Outstanding != invoice.Total - invoice.WhtAmount)
-                    throw new InvalidOperationException("An AP invoice cannot be reversed after any supplier payment or settlement-component allocation. Unwind the settlement through its own controlled workflow first.");
+                var hasSupplierFinanceProviderPayments = await (
+                    from liability in _db.SupplierFinanceLiabilities
+                    join providerPayment in _db.SupplierFinanceProviderPayments
+                        on liability.Id equals providerPayment.SupplierFinanceLiabilityId
+                    where liability.CompanyId == companyId && liability.ApInvoiceId == invoiceId &&
+                        providerPayment.CompanyId == companyId
+                    select providerPayment.Id).AnyAsync(token);
+                if (hasPayments || hasComponentSettlements || hasSupplierFinanceProviderPayments ||
+                    invoice.Outstanding != invoice.Total - invoice.WhtAmount)
+                    throw new InvalidOperationException(
+                        "An AP invoice cannot be reversed after supplier payments, settlement-component allocations or finance-provider payments. Unwind each linked settlement through its controlled workflow first.");
                 var actorId = userId ?? _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated actor is required to reverse an AP invoice.");
                 if (invoice.PurchaseOrderId.HasValue)
                 {
@@ -922,6 +933,8 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null,
             string? bankReference = null)
         {
+            if (!Enum.IsDefined(typeof(PaymentMethod), method))
+                throw new InvalidOperationException("A supported AP payment method is required.");
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (amount <= 0m || paymentDate == default || normalisedCurrency.Length != 3 ||
                 normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z') ||
@@ -1024,6 +1037,23 @@ namespace ApexERP.Application.Services
                         _db, companyId, invoice.PurchaseOrderId.Value, invoice.Id, invoice.Total, ct);
                 if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
                     throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo} or is not positive.");
+
+                // Provider-paid supplier amounts are still part of the invoice's open
+                // supplier-payable ceiling until the provider liability is repaid. Prevent
+                // an ordinary AP payment from settling the same amount a second time.
+                var supplierFinanceLiabilityId = await _db.SupplierFinanceLiabilities
+                    .Where(x => x.CompanyId == companyId && x.ApInvoiceId == invoice.Id)
+                    .Select(x => (Guid?)x.Id).SingleOrDefaultAsync(ct);
+                if (supplierFinanceLiabilityId.HasValue)
+                {
+                    var providerPaid = await _db.SupplierFinanceProviderPayments
+                        .Where(x => x.CompanyId == companyId &&
+                            x.SupplierFinanceLiabilityId == supplierFinanceLiabilityId.Value)
+                        .SumAsync(x => (decimal?)x.Amount, ct) ?? 0m;
+                    if (providerPaid + appliedAmount > invoice.Outstanding + 0.000001m)
+                        throw new InvalidOperationException(
+                            $"AP settlement plus supplier-finance provider payments would exceed the remaining supplier payable on invoice {invoice.InvoiceNo}.");
+                }
 
                 var projectCostCentreId = await GetProjectCostCentreIdAsync(companyId, invoice.ProjectId, ct);
                 var controlLines = await _db.JournalLines.Where(l => l.JournalEntryId == sourceJournal.Id &&
@@ -1196,9 +1226,10 @@ namespace ApexERP.Application.Services
             var invoiceCandidates = await _db.ApInvoices.IgnoreQueryFilters().Include(x => x.Supplier)
                 .Where(x => x.CompanyId == companyId && (!supplierFilter.HasValue || x.SupplierId == supplierFilter.Value) && x.InvoiceDate < endExclusive &&
                     (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
-                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled) &&
-                    x.JournalEntryId.HasValue)
+                     x.Status == InvoiceStatus.Paid || x.Status == InvoiceStatus.Cancelled))
                 .ToListAsync(ct);
+            if (invoiceCandidates.Any(x => !x.JournalEntryId.HasValue))
+                throw new InvalidOperationException("AP ageing is blocked by an invoice without a source journal.");
             var candidateJournalIds = invoiceCandidates.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
             var invoiceJournals = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
                 .Include(x => x.Lines)

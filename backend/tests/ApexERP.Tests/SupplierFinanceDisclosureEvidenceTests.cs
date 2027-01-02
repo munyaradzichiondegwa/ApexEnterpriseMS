@@ -74,4 +74,25 @@ public class SupplierFinanceDisclosureEvidenceTests
         Assert.False(SupplierFinanceDisclosureEvidence.PaymentPredatesInvoiceOrArrangement(
             new System.DateTime(2026, 6, 1), invoice, arrangement));
     }
+
+    [Fact]
+    public void Comparable_payment_due_dates_exclude_unrelated_suppliers()
+    {
+        var supplierA = System.Guid.NewGuid();
+        var supplierB = System.Guid.NewGuid();
+        var supplierC = System.Guid.NewGuid();
+        var dates = SupplierFinanceDisclosureEvidence.ComparableSupplierDueDates(
+            new[]
+            {
+                (SupplierId: supplierA, DueDate: new System.DateTime(2026, 3, 10)),
+                (SupplierId: supplierB, DueDate: new System.DateTime(2026, 3, 20)),
+                (SupplierId: supplierC, DueDate: new System.DateTime(2026, 3, 30))
+            },
+            new[] { supplierA, supplierB });
+
+        Assert.Equal(2, dates.Count);
+        Assert.Contains(new System.DateTime(2026, 3, 10), dates);
+        Assert.Contains(new System.DateTime(2026, 3, 20), dates);
+        Assert.DoesNotContain(new System.DateTime(2026, 3, 30), dates);
+    }
 }

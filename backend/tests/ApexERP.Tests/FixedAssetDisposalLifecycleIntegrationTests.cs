@@ -19,6 +19,7 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var accumulated = Guid.NewGuid();
         var expense = Guid.NewGuid();
         var bank = Guid.NewGuid();
+        var foreignAssetAccount = Guid.NewGuid();
         var bankRegister = Guid.NewGuid();
         var line = Guid.NewGuid();
         var journal = Guid.NewGuid();
@@ -33,7 +34,8 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
                 new GlAccount { Id = cost, CompanyId = company, Code = "1500", Name = "Cost", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = accumulated, CompanyId = company, Code = "1590", Name = "Accumulated", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
                 new GlAccount { Id = expense, CompanyId = company, Code = "6100", Name = "Expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true, IsPostable = true },
-                new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true });
+                new GlAccount { Id = bank, CompanyId = company, Code = "1100", Name = "Bank", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true, IsBankAccount = true },
+                new GlAccount { Id = foreignAssetAccount, CompanyId = company, Code = "1190", Name = "Foreign-currency receivable", Type = GlAccountType.Asset, Currency = "EUR", IsActive = true, IsPostable = true });
             seed.BankAccounts.Add(new BankAccount
             {
                 Id = bankRegister, CompanyId = company, Name = "Disposal proceeds bank",
@@ -58,6 +60,17 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => gl.ReverseAsync(company, journal, date, "Attempt reversal"));
         var result = await service.GetLifecycleReconciliationAsync(company);
         Assert.True(result.Reconciled, string.Join("; ", result.Rows.SelectMany(x => x.Exceptions)));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DisposeAsync(
+            company, asset.Id, date.AddDays(2), 80m, cost, expense));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DisposeAsync(
+            company, asset.Id, date.AddDays(2), 80m, accumulated, expense));
+        Assert.Equal(AssetStatus.Active, asset.Status);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.DisposeAsync(
+            company, asset.Id, date.AddDays(2), 80m, foreignAssetAccount, expense));
+        Assert.Equal(AssetStatus.Active, asset.Status);
+        Assert.Empty(await ctx.BankTransactions.Where(x => x.CompanyId == company).ToListAsync());
 
         var disposed = await service.DisposeAsync(company, asset.Id, date.AddDays(2), 80m, bank, expense);
         Assert.Equal(AssetStatus.Disposed, disposed.Status);
@@ -191,6 +204,8 @@ public sealed class FixedAssetDisposalLifecycleIntegrationTests
         var journal = await ctx.JournalEntries.Include(x => x.Lines)
             .SingleAsync(x => x.Id == disposed.DisposalJournalEntryId);
         Assert.DoesNotContain(journal.Lines, x => x.GlAccountId == Guid.Empty);
+        Assert.DoesNotContain(journal.Lines, x => x.GlAccountId == accumulated);
+        Assert.All(journal.Lines, x => Assert.True(x.Debit > 0m || x.Credit > 0m));
         Assert.DoesNotContain(journal.Lines, x => x.GlAccountId == bank && x.Debit > 0m);
         Assert.Equal(journal.Lines.Sum(x => x.Debit), journal.Lines.Sum(x => x.Credit));
         Assert.Equal(100m, journal.Lines.Single(x => x.GlAccountId == expense).Debit);

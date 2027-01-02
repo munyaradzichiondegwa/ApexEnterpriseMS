@@ -818,6 +818,24 @@ public sealed class ApSupplierCreditLifecycleIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Supplier_credit_creation_rejects_non_positive_return_quantity_without_creating_a_note()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db, InvoiceStatus.Posted);
+        await using var ctx = db.NewContext(fixture.CompanyId);
+        var line = await ctx.SupplierReturnLines.SingleAsync(x => x.SupplierReturnId == fixture.SupplierReturnId);
+        line.Quantity = 0m;
+        await ctx.SaveChangesAsync();
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Ap(ctx).CreateSupplierCreditNotesFromReturnAsync(
+                fixture.CompanyId, fixture.SupplierReturnId, new DateTime(2026, 12, 20)));
+        Assert.Contains("positive quantity", error.Message);
+        Assert.Empty(await ctx.ApSupplierCreditNotes.Where(x =>
+            x.CompanyId == fixture.CompanyId && x.SupplierReturnId == fixture.SupplierReturnId).ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Supplier_credit_creation_rejects_a_return_with_a_broken_source_grn_movement_link()
     {
         await using var db = await TestDb.CreateAsync();

@@ -634,6 +634,11 @@ namespace ApexERP.Application.Services
                         a.Id == bankOrReceivableAccountId && a.CompanyId == companyId &&
                         a.IsActive && a.IsPostable && a.Type == GlAccountType.Asset, token)
                         ?? throw new InvalidOperationException("Disposal proceeds require an active, postable same-company asset account.");
+                    if (proceedsAccount.Id == category.AssetAccountId ||
+                        proceedsAccount.Id == category.AccumulatedDepreciationAccountId)
+                        throw new InvalidOperationException("Disposal proceeds cannot use the asset-cost or accumulated-depreciation control account.");
+                    if (!string.Equals(proceedsAccount.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Asset disposal proceeds must use a functional-currency GL account.");
                     if (proceedsAccount.IsBankAccount)
                     {
                         var bankRegisters = await _db.BankAccounts.Where(x =>
@@ -655,10 +660,9 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("The disposal gain or loss account must be active, postable and of the appropriate type in this company.");
                 }
 
-                var glLines = new List<GlLineRequest>
-                {
-                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation")
-                };
+                var glLines = new List<GlLineRequest>();
+                if (asset.AccumulatedDepreciation > 0m)
+                    glLines.Add(new GlLineRequest(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, asset.CostCentreId, "Clear accumulated depreciation"));
                 if (proceeds > 0m)
                     glLines.Add(new GlLineRequest(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m,
                         asset.CostCentreId, "Disposal proceeds"));
@@ -1402,7 +1406,10 @@ namespace ApexERP.Application.Services
                         disposalEvidenceComplete = journalEvidenceComplete &&
                             acquisitionSourceEvidenceComplete && category != null &&
                             disposalLinesUseFunctionalCurrency &&
-                            assetCredits.Count == 1 && accumulatedDebits.Count == 1 &&
+                            assetCredits.Count == 1 &&
+                            (expectedDisposedAccumulatedDepreciation == 0m
+                                ? accumulatedDebits.Count == 0
+                                : accumulatedDebits.Count == 1) &&
                             proceedsMatch && expectedGainLossLine && onlyExpectedAccounts &&
                             lines.Sum(x => x.BaseDebit) == lines.Sum(x => x.BaseCredit) &&
                             disposedGrossCost > 0m && disposedGrossCost == expectedDisposedGrossCost &&

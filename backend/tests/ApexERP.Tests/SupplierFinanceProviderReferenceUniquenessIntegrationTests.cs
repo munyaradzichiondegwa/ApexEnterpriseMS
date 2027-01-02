@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using ApexERP.API.Controllers;
+using ApexERP.Application.Services;
+using ApexERP.Domain.Controls;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -251,6 +253,33 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
                 25m, invoiceDate.AddDays(5), "pay-abc", "PROVIDER-STATEMENT-001"), CancellationToken.None);
         Assert.IsType<ConflictObjectResult>(duplicateReference);
 
+        // Simulate subsequent direct AP settlements reducing the remaining supplier-payable
+        // balance below the provider amount already recorded. Further provider payments must
+        // use the residual AP balance, not the invoice's original gross payable.
+        await using var residualContext = db.NewContext(companyId, userId);
+        var invoiceAfterDirectSettlement = await residualContext.ApInvoices.SingleAsync(x => x.Id == invoiceId);
+        invoiceAfterDirectSettlement.Outstanding = 20m;
+        await residualContext.SaveChangesAsync();
+        var residualController = new ApController(residualContext, null!, null!, null!, null!, null!, null!)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("sub", userId.ToString())
+                    }, "integration-test"))
+                }
+            }
+        };
+        var exceedsResidual = await residualController.RecordSupplierFinanceProviderPayment(
+            liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
+                1m, invoiceDate.AddDays(6), "PAY-AFTER-DIRECT-SETTLEMENT", "PROVIDER-STATEMENT-003"),
+            CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(exceedsResidual);
+
         await using var verify = db.NewContext(companyId, userId);
         var payments = await verify.SupplierFinanceProviderPayments
             .Where(x => x.CompanyId == companyId && x.SupplierFinanceLiabilityId == liabilityId)
@@ -334,9 +363,24 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
                 StatementOfFinancialPositionLineItem = "Trade and other payables"
             });
             await seedLiability.SaveChangesAsync();
+            seedLiability.SupplierFinanceProviderPayments.Add(new SupplierFinanceProviderPayment
+            {
+                Id = Guid.NewGuid(), CompanyId = companyId, SupplierFinanceLiabilityId = liabilityId,
+                Amount = 25m, PaymentDate = invoiceDate.AddDays(1),
+                ProviderReference = "PAY-REV-001", EvidenceReference = "PROVIDER-STATEMENT-REV-001"
+            });
+            await seedLiability.SaveChangesAsync();
         }
 
         await using var context = db.NewContext(companyId, userId);
+        var apService = new ApService(context,
+            new GlPostingService(context, new AuditService(context), new JournalControlOptions()));
+        var reversalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apService.ReverseInvoiceAsync(companyId, invoiceId, invoiceDate.AddDays(3),
+                "Supplier-finance liability must be unwound first", userId));
+        Assert.Contains("finance-provider payments", reversalError.Message,
+            StringComparison.OrdinalIgnoreCase);
+
         var controller = new ApController(context, null!, null!, null!, null!, null!, null!)
         {
             ControllerContext = new ControllerContext
@@ -352,15 +396,23 @@ public sealed class SupplierFinanceProviderReferenceUniquenessIntegrationTests
             }
         };
 
+        var futurePayment = await controller.RecordSupplierFinanceProviderPayment(
+            liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
+                25m, DateTime.UtcNow.Date.AddDays(1), "PAY-FUTURE", "PROVIDER-STATEMENT-FUTURE"),
+            CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(futurePayment);
+
         var result = await controller.RecordSupplierFinanceProviderPayment(
             liabilityId, new RecordSupplierFinanceProviderPaymentRequest(
                 25m, invoiceDate.AddDays(5), "PAY-AFTER-REVERSAL", "PROVIDER-STATEMENT-002"), CancellationToken.None);
 
         Assert.IsType<ConflictObjectResult>(result);
         await using var verify = db.NewContext(companyId, userId);
-        Assert.Empty(await verify.SupplierFinanceProviderPayments
+        var preservedProviderPayments = await verify.SupplierFinanceProviderPayments
             .Where(x => x.CompanyId == companyId && x.SupplierFinanceLiabilityId == liabilityId)
-            .ToListAsync());
+            .ToListAsync();
+        Assert.Single(preservedProviderPayments);
+        Assert.Equal("PAY-REV-001", preservedProviderPayments[0].ProviderReference);
     }
 
     private sealed class ConcurrentProviderPaymentInsertInterceptor(

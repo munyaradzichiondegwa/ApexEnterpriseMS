@@ -22,6 +22,8 @@ namespace ApexERP.Application.Services
                 (valueInUseOverride.HasValue && valueInUseOverride.Value < 0m) ||
                 discountRatePct <= -100m || userId == Guid.Empty)
                 throw new InvalidOperationException("A valid assessment date, non-negative valuation inputs and authenticated preparer are required.");
+            if (!valueInUseOverride.HasValue && (annualCashFlows == null || annualCashFlows.Count == 0))
+                throw new InvalidOperationException("Provide projected cash flows or an explicit value-in-use estimate; missing valuation evidence cannot be treated as zero.");
             if (string.IsNullOrWhiteSpace(indicators))
                 throw new InvalidOperationException("Record the impairment indicators that triggered the assessment.");
             if (string.IsNullOrWhiteSpace(assumptions))
@@ -293,6 +295,7 @@ namespace ApexERP.Application.Services
         private async Task<InventoryNrvAssessment> AssessCoreAsync(Guid companyId, Guid itemId, DateTime date, decimal estimatedSellingPrice, decimal costsToSell,
             string kind, decimal? writeOffQuantity, string reason, Guid writeDownExpenseAccountId, Guid userId, CancellationToken ct = default)
         {
+            if (userId == Guid.Empty) throw new InvalidOperationException("An authenticated inventory assessment preparer is required.");
             if (kind is not ("NrvWriteDown" or "Obsolescence" or "WriteOff")) throw new InvalidOperationException("Kind must be NrvWriteDown, Obsolescence or WriteOff.");
             if (date == default) throw new InvalidOperationException("An inventory valuation date is required.");
             if (estimatedSellingPrice < 0m || costsToSell < 0m)
@@ -375,6 +378,10 @@ namespace ApexERP.Application.Services
                 await Db.AcquireTransactionLockAsync($"inventory:valuation-assessment:{companyId:N}:{id:N}", token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
+                if (userId == Guid.Empty || !a.ApprovedBy.HasValue || a.ApprovedBy.Value == Guid.Empty ||
+                    !a.PreparedBy.HasValue || a.PreparedBy.Value == Guid.Empty || a.PreparedBy.Value == a.ApprovedBy.Value ||
+                    userId == a.PreparedBy || userId == a.ApprovedBy.Value)
+                    throw new InvalidOperationException("Inventory assessment preparation, approval and posting require independent authenticated users.");
                 await Db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{a.InventoryItemId:N}", token);
                 var item = await Db.InventoryItems.FirstAsync(i => i.Id == a.InventoryItemId && i.CompanyId == companyId, token);
                 var currentLayers = item.ValuationMethod == ValuationMethod.FIFO
@@ -582,14 +589,26 @@ namespace ApexERP.Application.Services
             await Db.SaveChangesAsync(ct); return o;
         }
 
-        public async Task<CreditLimitOverride> ApproveOverrideAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var o = await Db.CreditLimitOverrides.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Override not found.");
-            await RequireApprovalAsync(companyId, approver, "CreditLimitOverride", o.TemporaryLimit, o.CreatedBy, ct);
-            o.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "CreditLimit.OverrideApproved", "AR", nameof(CreditLimitOverride), o.Id, null, new { o.TemporaryLimit });
-            await Db.SaveChangesAsync(ct); return o;
-        }
+        public Task<CreditLimitOverride> ApproveOverrideAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"credit-limit-override:{companyId:N}:{id:N}", token);
+                var o = await Db.CreditLimitOverrides.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Override not found.");
+                await Db.Entry(o).ReloadAsync(token);
+                if (o.ApprovedBy.HasValue || o.ExpiresAt <= DateTime.UtcNow)
+                    throw new InvalidOperationException("Only an unapproved, unexpired credit-limit override can be approved.");
+                if (approver == Guid.Empty || o.CreatedBy == Guid.Empty || approver == o.CreatedBy)
+                    throw new InvalidOperationException("Credit-limit override preparation and approval require independent authenticated users.");
+                if (!await Db.Customers.AnyAsync(x => x.Id == o.CustomerId && x.CompanyId == companyId && x.IsActive, token))
+                    throw new InvalidOperationException("The credit-limit override customer must remain active in this company.");
+                await RequireApprovalAsync(companyId, approver, "CreditLimitOverride", o.TemporaryLimit, o.CreatedBy, token);
+                o.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "CreditLimit.OverrideApproved", "AR", nameof(CreditLimitOverride), o.Id, null, new { o.TemporaryLimit });
+                await Db.SaveChangesAsync(token);
+                return o;
+            }, ct);
 
         // ---- credit notes ----
         public Task<ArCreditNote> CreateCreditNoteAsync(Guid companyId, Guid invoiceId, decimal amount, string reason, Guid revenueReversalAccountId, Guid arControlAccountId,
@@ -933,9 +952,16 @@ namespace ApexERP.Application.Services
         public Task<EclProvisionRun> CalculateAsync(Guid companyId, DateTime asOf,
             Guid badDebtExpenseAccountId, Guid allowanceAccountId, Guid userId, CancellationToken ct = default)
         {
+            if (asOf == default || asOf.Date > DateTime.UtcNow.Date || userId == Guid.Empty)
+                throw new InvalidOperationException("An ECL reporting date no later than today and an authenticated preparer are required.");
+            asOf = DateTime.SpecifyKind(asOf.Date, DateTimeKind.Utc);
             return Db.InTransactionAsync(async token =>
             {
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"ar:ecl-provision:{companyId:N}:{asOf:yyyyMMdd}", token);
+                if (await Db.EclProvisionRuns.AnyAsync(run => run.CompanyId == companyId &&
+                    run.AsOfDate == asOf.Date, token))
+                    throw new InvalidOperationException("An ECL provision run already exists for this company and reporting date. Use the controlled correction/reversal workflow rather than creating a duplicate run.");
                 return await CalculateCoreAsync(companyId, asOf, badDebtExpenseAccountId,
                     allowanceAccountId, userId, token);
             }, ct);
@@ -967,8 +993,12 @@ namespace ApexERP.Application.Services
             var matrix = rates.Select(r => new AgeingBucket(r.FromDays, r.ToDays, r.LossRatePct)).ToList();
             var required = ExpectedCreditLoss.Provision(balances, matrix);
             var totalReceivables = population.Exposures.Sum(x => x.Exposure);
-            var previous = await Db.EclProvisionRuns.Where(r => r.CompanyId == companyId && r.Status == "Posted")
-                .OrderByDescending(r => r.AsOfDate).Select(r => (decimal?)r.RequiredAllowance)
+            // A backdated reporting run must roll forward from the latest posted
+            // allowance strictly before its own reporting date, never from a later close.
+            var previous = await Db.EclProvisionRuns.Where(r => r.CompanyId == companyId &&
+                    r.Status == "Posted" && r.AsOfDate < asOf.Date)
+                .OrderByDescending(r => r.AsOfDate)
+                .Select(r => (decimal?)r.RequiredAllowance)
                 .FirstOrDefaultAsync(ct) ?? 0m;
             var run = new EclProvisionRun
             {
@@ -989,22 +1019,53 @@ namespace ApexERP.Application.Services
             await Db.SaveChangesAsync(ct); return run;
         }
 
-        public async Task<EclProvisionRun> ApproveRunAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default)
-        {
-            var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Provision run not found.");
-            if (r.Status != "Draft") throw new InvalidOperationException("Only draft runs can be approved.");
-            await RequireApprovalAsync(companyId, approver, "EclProvision", Math.Abs(r.Movement), r.CreatedBy, ct);
-            r.Status = "Approved"; r.ApprovedBy = approver;
-            Audit.Record(companyId, approver, "Ecl.Approved", "AR", nameof(EclProvisionRun), r.Id, null, new { r.Movement });
-            await Db.SaveChangesAsync(ct); return r;
-        }
+        public Task<EclProvisionRun> ApproveRunAsync(Guid companyId, Guid id, Guid approver, CancellationToken ct = default) =>
+            Db.InTransactionAsync(async token =>
+            {
+                await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
+                await Db.AcquireTransactionLockAsync($"ar:ecl-provision-run:{companyId:N}:{id:N}", token);
+                var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Provision run not found.");
+                await Db.Entry(r).ReloadAsync(token);
+                if (r.Status != "Draft")
+                    throw new InvalidOperationException("Only draft runs can be approved.");
+                if (approver == Guid.Empty || approver == r.CreatedBy)
+                    throw new InvalidOperationException("The ECL preparer and approver must be different authenticated users.");
+                await RequireApprovalAsync(companyId, approver, "EclProvision", Math.Abs(r.Movement), r.CreatedBy, token);
+                r.Status = "Approved";
+                r.ApprovedBy = approver;
+                Audit.Record(companyId, approver, "Ecl.Approved", "AR", nameof(EclProvisionRun),
+                    r.Id, null, new { r.Movement });
+                await Db.SaveChangesAsync(token);
+                return r;
+            }, ct);
 
         public Task<EclProvisionRun> PostRunAsync(Guid companyId, Guid id, Guid userId, CancellationToken ct = default) =>
             Db.InTransactionAsync(async token =>
             {
                 await Db.AcquireCompanyAccountingConfigurationLockAsync(companyId, token);
-                var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, token) ?? throw new InvalidOperationException("Provision run not found.");
-                if (r.Status != "Approved") throw new InvalidOperationException("Only approved runs can be posted.");
+                await Db.AcquireTransactionLockAsync($"ar:ecl-provision-run:{companyId:N}:{id:N}", token);
+                var r = await Db.EclProvisionRuns.FirstOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Provision run not found.");
+                await Db.Entry(r).ReloadAsync(token);
+                if (r.Status != "Approved" || !r.ApprovedBy.HasValue)
+                    throw new InvalidOperationException("Only independently approved ECL runs can be posted.");
+                if (userId == Guid.Empty || userId == r.CreatedBy ||
+                    userId == r.ApprovedBy || r.CreatedBy == r.ApprovedBy)
+                    throw new InvalidOperationException("The ECL preparer, approver and posting user must be independent authenticated users.");
+                // A later posted allowance or a changed opening allowance makes this
+                // snapshot stale. Never post a historical movement out of sequence.
+                if (await Db.EclProvisionRuns.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Status == "Posted" && x.AsOfDate >= r.AsOfDate && x.Id != r.Id, token))
+                    throw new InvalidOperationException("A later or same-date ECL allowance is already posted; use a controlled correction.");
+                var openingAllowance = await Db.EclProvisionRuns.Where(x => x.CompanyId == companyId &&
+                    x.Status == "Posted" && x.AsOfDate < r.AsOfDate)
+                    .OrderByDescending(x => x.AsOfDate).Select(x => (decimal?)x.RequiredAllowance)
+                    .FirstOrDefaultAsync(token) ?? 0m;
+                if (openingAllowance != r.PreviousAllowance || r.Movement != r.RequiredAllowance - openingAllowance)
+                    throw new InvalidOperationException("The ECL opening allowance has changed; recalculate through a controlled correction before posting.");
                 if (r.Movement != 0m)
                 {
                     var functionalCurrency = await Db.Companies.Where(c => c.Id == companyId)
@@ -1014,18 +1075,42 @@ namespace ApexERP.Application.Services
                         functionalCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z'))
                         throw new InvalidOperationException("A valid company functional currency is required for ECL posting.");
                     functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
-                    var amt = Math.Abs(r.Movement); var increase = r.Movement > 0;
-                    var je = await Gl.PostAsync(companyId, r.AsOfDate, JournalSource.Provision, "Expected credit loss allowance", $"ECL-{r.AsOfDate:yyyyMMdd}-{r.Id.ToString("N")[..6]}",
+
+                    var expenseAccountId = r.BadDebtExpenseAccountId
+                        ?? throw new InvalidOperationException("The ECL run has no bad-debt expense account.");
+                    var allowanceAccountId = r.AllowanceAccountId
+                        ?? throw new InvalidOperationException("The ECL run has no loss-allowance account.");
+                    var accounts = await Db.GlAccounts.Where(account =>
+                        account.CompanyId == companyId &&
+                        (account.Id == expenseAccountId || account.Id == allowanceAccountId) &&
+                        account.IsActive && account.IsPostable).ToListAsync(token);
+                    var expense = accounts.SingleOrDefault(account => account.Id == expenseAccountId);
+                    var allowance = accounts.SingleOrDefault(account => account.Id == allowanceAccountId);
+                    if (expense == null || expense.Type != GlAccountType.Expense)
+                        throw new InvalidOperationException("The ECL bad-debt account must remain active, postable, same-company and Expense type.");
+                    if (allowance == null || allowance.Type != GlAccountType.Asset)
+                        throw new InvalidOperationException("The ECL loss-allowance account must remain active, postable, same-company and Asset type.");
+                    if (expenseAccountId == allowanceAccountId)
+                        throw new InvalidOperationException("The ECL expense and loss-allowance accounts must be different.");
+
+                    var amt = Math.Abs(r.Movement);
+                    var increase = r.Movement > 0;
+                    var je = await Gl.PostAsync(companyId, r.AsOfDate, JournalSource.Provision,
+                        "Expected credit loss allowance", $"ECL-{r.AsOfDate:yyyyMMdd}-{r.Id.ToString("N")[..6]}",
                         new[]
                         {
-                            new GlLineRequest(increase ? r.BadDebtExpenseAccountId!.Value : r.AllowanceAccountId!.Value, amt, 0, functionalCurrency, 1m, null, "ECL movement"),
-                            new GlLineRequest(increase ? r.AllowanceAccountId!.Value : r.BadDebtExpenseAccountId!.Value, 0, amt, functionalCurrency, 1m, null, "ECL movement")
+                            new GlLineRequest(increase ? expenseAccountId : allowanceAccountId,
+                                amt, 0, functionalCurrency, 1m, null, "ECL movement"),
+                            new GlLineRequest(increase ? allowanceAccountId : expenseAccountId,
+                                0, amt, functionalCurrency, 1m, null, "ECL movement")
                         }, token, userId);
                     r.JournalEntryId = je.Id;
                 }
                 r.Status = "Posted";
-                Audit.Record(companyId, userId, "Ecl.Posted", "AR", nameof(EclProvisionRun), r.Id, null, new { r.Movement });
-                await Db.SaveChangesAsync(token); return r;
+                Audit.Record(companyId, userId, "Ecl.Posted", "AR", nameof(EclProvisionRun),
+                    r.Id, null, new { r.Movement });
+                await Db.SaveChangesAsync(token);
+                return r;
             }, ct);
 
         public Task<List<EclProvisionRun>> ListRunsAsync(Guid companyId, CancellationToken ct = default) =>
@@ -1035,12 +1120,17 @@ namespace ApexERP.Application.Services
         public async Task<object> StatementAsync(Guid companyId, Guid customerId, DateTime asOf, CancellationToken ct = default)
         {
             var c = await Db.Customers.FirstOrDefaultAsync(x => x.Id == customerId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Customer not found.");
-            var open = await Db.ArInvoices.Where(i => i.CompanyId == companyId && i.CustomerId == customerId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).OrderBy(i => i.InvoiceDate).ToListAsync(ct);
+            var endExclusive = ReportingDates.EndExclusive(asOf);
+            // This operational statement uses current outstanding balances, not a historical ledger reconstruction.
+            // Exclude invoices not yet issued at the requested date and expose the basis to callers.
+            var open = await Db.ArInvoices.Where(i => i.CompanyId == companyId && i.CustomerId == customerId && i.InvoiceDate < endExclusive && i.Outstanding > 0 && (i.Status == InvoiceStatus.Posted || i.Status == InvoiceStatus.Partial)).OrderBy(i => i.InvoiceDate).ToListAsync(ct);
             return new
             {
-                Customer = new { c.Id, c.Name, c.Code }, AsOf = asOf.Date, CreditLimit = c.CreditLimit,
-                Items = open.Select(i => new { i.InvoiceNo, i.InvoiceDate, i.DueDate, i.Total, i.Outstanding, DaysOverdue = Math.Max(0, (asOf.Date - i.DueDate.Date).Days) }),
-                TotalOutstanding = open.Sum(i => i.Outstanding)
+                Customer = new { c.Id, c.Name, c.Code }, AsOf = asOf.Date, CreditLimit = c.CreditLimit, Currency = c.Currency,
+                Basis = "Current outstanding balances for invoices issued by the requested date; not a historical balance reconstruction.",
+                Items = open.Select(i => new { i.InvoiceNo, i.InvoiceDate, i.DueDate, i.Currency, i.Total, i.Outstanding, DaysOverdue = Math.Max(0, (asOf.Date - i.DueDate.Date).Days) }),
+                OutstandingByCurrency = open.GroupBy(i => i.Currency).Select(g => new { Currency = g.Key, Amount = g.Sum(i => i.Outstanding) }).ToArray(),
+                TotalOutstanding = open.Select(i => i.Currency).Distinct().Count() <= 1 ? (decimal?)open.Sum(i => i.Outstanding) : null
             };
         }
     }

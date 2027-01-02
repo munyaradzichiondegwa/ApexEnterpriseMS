@@ -134,7 +134,9 @@ function CustomerStatement() {
         </form>
         {data && (
           <div className="mt-4">
-            <p className="text-sm mb-2"><strong>{data.customer?.name}</strong> as at {fmtDate(data.asOf)}. Credit limit {fmtMoney(data.creditLimit, data.currency ?? user?.functionalCurrency)}. Total outstanding <strong>{fmtMoney(data.totalOutstanding, data.currency ?? user?.functionalCurrency)}</strong>.</p>
+            <p className="text-sm mb-2"><strong>{data.customer?.name}</strong> as at {fmtDate(data.asOf)}. Credit limit {fmtMoney(data.creditLimit, data.currency ?? user?.functionalCurrency)}.</p>
+            <p className="text-sm mb-2">{data.basis}</p>
+            <p className="text-sm mb-2">Outstanding by currency: {(data.outstandingByCurrency ?? []).length === 0 ? "None" : (data.outstandingByCurrency as Row[]).map((r) => `${r.currency}: ${fmtMoney(r.amount, r.currency)}`).join(" · ")}</p>
             <DataTable caption="Open invoices" exportName="customer-statement" rowKey={(r) => r.invoiceNo} rows={(data.items ?? []) as Row[]} empty="Nothing outstanding." columns={[
               { header: "Invoice", cell: (r) => r.invoiceNo }, { header: "Date", cell: (r) => fmtDate(r.invoiceDate) }, { header: "Due", cell: (r) => fmtDate(r.dueDate) }, { header: "Total", align: "right", cell: (r) => fmtMoney(r.total, r.currency ?? data.currency ?? user?.functionalCurrency), csv: (r) => r.total },
               { header: "Outstanding", align: "right", cell: (r) => fmtMoney(r.outstanding, r.currency ?? data.currency ?? user?.functionalCurrency), csv: (r) => r.outstanding }, { header: "Days overdue", align: "right", cell: (r) => r.daysOverdue }]} />

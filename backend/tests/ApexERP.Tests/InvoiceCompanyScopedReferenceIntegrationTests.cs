@@ -426,6 +426,20 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
                 new JournalLine { JournalEntryId = creditNoteJournalId, GlAccountId = f.GlA,
                     Debit = 0m, Credit = 10m, Currency = "USD", ExchangeRate = 1m,
                     BaseDebit = 0m, BaseCredit = 10m });
+            var cancelledJournalId = Guid.NewGuid();
+            var cancelledReversalId = Guid.NewGuid();
+            seed.JournalEntries.AddRange(
+                new JournalEntry { Id = cancelledJournalId, CompanyId = f.CompanyA, EntryNo = "ECL-JE-CANCEL",
+                    EntryDate = new DateTime(2026, 10, 1), PeriodId = receiptPeriodId, Source = JournalSource.AR,
+                    Reference = "ECL-CANCELLED", Status = JournalStatus.Reversed },
+                new JournalEntry { Id = cancelledReversalId, CompanyId = f.CompanyA, EntryNo = "ECL-JE-CANCEL-REV",
+                    EntryDate = new DateTime(2026, 12, 21), PeriodId = receiptPeriodId, Source = JournalSource.AR,
+                    Reference = "ECL-CANCELLED", Status = JournalStatus.Posted, ReversalOfId = cancelledJournalId });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = cancelledJournalId, GlAccountId = f.GlA, Debit = 300m, BaseDebit = 300m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = cancelledJournalId, GlAccountId = f.GlA, Credit = 300m, BaseCredit = 300m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = cancelledReversalId, GlAccountId = f.GlA, Credit = 300m, BaseCredit = 300m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = cancelledReversalId, GlAccountId = f.GlA, Debit = 300m, BaseDebit = 300m, Currency = "USD", ExchangeRate = 1m });
             seed.ArInvoices.AddRange(
                 new ArInvoice
                 {
@@ -446,7 +460,7 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
                     CompanyId = f.CompanyA, InvoiceNo = "ECL-CANCELLED", CustomerId = f.CustomerA,
                     InvoiceDate = new DateTime(2026, 10, 1), DueDate = new DateTime(2026, 11, 14),
                     Currency = "USD", ExchangeRate = 1m, Subtotal = 300m, Total = 300m,
-                    Outstanding = 300m, Status = InvoiceStatus.Cancelled
+                    Outstanding = 300m, Status = InvoiceStatus.Cancelled, JournalEntryId = cancelledJournalId
                 });
             seed.ArReceipts.Add(new ArReceipt
             {
