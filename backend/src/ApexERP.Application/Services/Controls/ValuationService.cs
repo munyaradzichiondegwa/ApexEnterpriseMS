@@ -22,6 +22,8 @@ namespace ApexERP.Application.Services
                 (valueInUseOverride.HasValue && valueInUseOverride.Value < 0m) ||
                 discountRatePct <= -100m || userId == Guid.Empty)
                 throw new InvalidOperationException("A valid assessment date, non-negative valuation inputs and authenticated preparer are required.");
+            if (!valueInUseOverride.HasValue && (annualCashFlows == null || annualCashFlows.Count == 0))
+                throw new InvalidOperationException("Provide projected cash flows or an explicit value-in-use estimate; missing valuation evidence cannot be treated as zero.");
             if (string.IsNullOrWhiteSpace(indicators))
                 throw new InvalidOperationException("Record the impairment indicators that triggered the assessment.");
             if (string.IsNullOrWhiteSpace(assumptions))
