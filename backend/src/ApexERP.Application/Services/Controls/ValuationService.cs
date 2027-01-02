@@ -295,6 +295,7 @@ namespace ApexERP.Application.Services
         private async Task<InventoryNrvAssessment> AssessCoreAsync(Guid companyId, Guid itemId, DateTime date, decimal estimatedSellingPrice, decimal costsToSell,
             string kind, decimal? writeOffQuantity, string reason, Guid writeDownExpenseAccountId, Guid userId, CancellationToken ct = default)
         {
+            if (userId == Guid.Empty) throw new InvalidOperationException("An authenticated inventory assessment preparer is required.");
             if (kind is not ("NrvWriteDown" or "Obsolescence" or "WriteOff")) throw new InvalidOperationException("Kind must be NrvWriteDown, Obsolescence or WriteOff.");
             if (date == default) throw new InvalidOperationException("An inventory valuation date is required.");
             if (estimatedSellingPrice < 0m || costsToSell < 0m)
@@ -377,6 +378,10 @@ namespace ApexERP.Application.Services
                 await Db.AcquireTransactionLockAsync($"inventory:valuation-assessment:{companyId:N}:{id:N}", token);
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
+                if (userId == Guid.Empty || !a.ApprovedBy.HasValue || a.ApprovedBy.Value == Guid.Empty ||
+                    a.PreparedBy == Guid.Empty || a.PreparedBy == a.ApprovedBy.Value ||
+                    userId == a.PreparedBy || userId == a.ApprovedBy.Value)
+                    throw new InvalidOperationException("Inventory assessment preparation, approval and posting require independent authenticated users.");
                 await Db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{a.InventoryItemId:N}", token);
                 var item = await Db.InventoryItems.FirstAsync(i => i.Id == a.InventoryItemId && i.CompanyId == companyId, token);
                 var currentLayers = item.ValuationMethod == ValuationMethod.FIFO
