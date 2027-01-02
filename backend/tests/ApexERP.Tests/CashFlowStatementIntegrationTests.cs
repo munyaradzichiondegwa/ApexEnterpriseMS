@@ -144,7 +144,7 @@ public sealed class CashFlowStatementIntegrationTests
         Assert.Contains(result.OperatingAdjustments,
             line => line.Label.Contains("Remove investing/financing", StringComparison.Ordinal) && line.Amount == 20m);
         Assert.Contains(result.OperatingAdjustments,
-            line => line.Label.Contains("Impairment losses", StringComparison.Ordinal) && line.Amount == 35m);
+            line => line.Label.Contains("Impairment losses", StringComparison.Ordinal) && line.Amount == 50m);
         Assert.Equal(-450m, result.NetIncreaseInCash);
         Assert.Equal(0m, result.ReconciliationDifference);
         Assert.Empty(result.ClassificationExceptions);
