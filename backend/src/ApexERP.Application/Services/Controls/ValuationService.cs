@@ -379,7 +379,7 @@ namespace ApexERP.Application.Services
                 var a = await Load(companyId, id, token);
                 if (a.Status != "Approved") throw new InvalidOperationException("Only approved assessments can be posted.");
                 if (userId == Guid.Empty || !a.ApprovedBy.HasValue || a.ApprovedBy.Value == Guid.Empty ||
-                    a.PreparedBy == Guid.Empty || a.PreparedBy == a.ApprovedBy.Value ||
+                    !a.PreparedBy.HasValue || a.PreparedBy.Value == Guid.Empty || a.PreparedBy.Value == a.ApprovedBy.Value ||
                     userId == a.PreparedBy || userId == a.ApprovedBy.Value)
                     throw new InvalidOperationException("Inventory assessment preparation, approval and posting require independent authenticated users.");
                 await Db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{a.InventoryItemId:N}", token);
